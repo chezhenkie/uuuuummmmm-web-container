@@ -1,30 +1,32 @@
 # Unified internet access container
 
-One container that holds everything which touches the public internet: ungoogled Chromium, a Firefox build and Playwright. It holds nothing else. No agent, no model key, no credential and no business logic. A standalone multitask proxy, with its lifetime governed by the bridge, is the only way out. The gate application, a single Rust binary outside the container, holds the secrets and screens content, and passes work between the container and the agents.
+One container that holds everything which touches the public internet: ungoogled Chromium, a Firefox build and Playwright. It holds nothing else. No agent, no model key, no credential and no business logic. webmoat, a single Rust binary outside the container, owns the credentials, the screen, the model calls and the only route out, and passes work between the container and the agents.
 
 ## Purpose
 
-Research work arrives as subtasks: fetch these pages, answer this question, return quotations and links. The container fetches. The gate application screens what came back and decides what reaches an agent. The agents never reach the internet directly.
+Research work arrives as subtasks: fetch these pages, answer this question, return quotations and links. The container fetches. webmoat screens what came back and decides what reaches an agent. The agents never reach the internet directly.
 
 ## Topology
 
-Three zones.
+Three zones, one supervisor.
 
-The container is the untrusted zone. It renders pages with ungoogled Chromium or Firefox under Playwright, and reaches the internet only through the proxy.
+The container is the untrusted zone. It renders pages with ungoogled Chromium or Firefox under Playwright, and reaches the internet only through webmoat's proxy listener.
 
-The gate application is the trusted zone. It holds the model keys, screens content, and is the only process that speaks to both the container and the agents. It is a single binary, split into isolated crates, and it is supervised by the bridge like the other long-lived services.
+webmoat is the trusted zone: a single binary outside the container, split into isolated crates. It holds the model keys, makes the model calls, screens what comes back, owns the spool and runs the proxy listener that is the container's only route out. It asks the bridge to start and stop the container, and it is supervised by the bridge like the other long-lived services.
 
-The proxy is a standalone multitask service. It runs outside the container and the gate application, keeps its own configuration and rules, and is a component of neither. The bridge supervises it and owns every TTL decision, including expiry; start, health and the restart budget follow the rules for other long-lived services. Other services on the host are separate clients with their own host lists. One process means one log and one place to watch, and it keeps the container from holding a route out of its own.
+The agents sit outside both. They ask webmoat a question about the internet and receive an answer; nothing in the request or the reply names a container, a proxy or a bridge.
 
-The agents sit outside both. They talk to the gate application, never to the container and never to a remote host. Other local services that need the internet are separate clients of the proxy.
+The bridge supervises webmoat and the container, and owns every TTL decision, including the container's. Start, health and restart follow the service rules.
 
-The container's network rules allow exactly one destination: the proxy port. Direct connections to port 80 and 443 are dropped, and DNS is answered only by the proxy, with external resolvers blocked. Normal browsing inside the container works because the proxy carries it; anything that tries to leave by another path fails.
+The container's network rules allow exactly one destination: webmoat's proxy port. Direct connections to port 80 and 443 are dropped, and DNS is answered only by that listener, with external resolvers blocked. Normal browsing inside the container works because the listener carries it; anything that tries to leave by another path fails.
+
+The listener can serve other local clients with their own host lists. One process means one log and one place to watch, and the container keeps no route out of its own.
 
 ## Why the agent stays outside
 
 An agent with internet access and a model key is the combination an injected page needs: a reader that can be instructed, a credential worth taking, and a channel to send it. Putting OpenCode in the container would create exactly that, while placing the filter and the secrets in the same zone as the browser that a page can exploit.
 
-Keeping the agent outside removes the target and the channel in one move. The container then has nothing worth stealing and no way to act on an instruction; the worst it can do is return malicious text, which the gate application screens before any agent reads it.
+Keeping the agent outside removes the target and the channel in one move. The container then has nothing worth stealing and no way to act on an instruction; the worst it can do is return malicious text, which webmoat screens before any agent reads it.
 
 This is also why the container does not carry the injection scanner: a filter inside the zone it filters is advice, not control.
 
@@ -45,16 +47,15 @@ Visual checks of local pages run on the host browser, so nothing inside the cont
 | Ungoogled Chromium | default engine; pinned portable build at a fixed path |
 | Firefox | second engine; Playwright's patched build at the pinned Playwright revision |
 | Playwright | drives both engines for screenshots and rendered text |
-| Proxy | standalone multitask service; the container's only route out; host list per client |
-| Gate application | credential holder, content screen, router to agents; supplies the container's host list |
+| webmoat | trusted single binary: model keys, screen, model calls, spool, egress listener, container lifecycle through the bridge |
 
 Chromium is the default engine. Firefox exists because some sites behave differently by engine, and a second rendering path costs one pinned build rather than a second stack. Playwright finds Chromium through `CHROMIUM_PATH` and uses its own Firefox build; a stock Firefox package cannot be substituted, because Playwright's Firefox speaks a patched protocol.
 
-The gate application is specified in its own document. This one describes only its place in the flow: it holds the model keys, supplies the container's host list, and is the only source of content for the agents. The proxy is the only egress path, and the gate application is one of its clients.
+webmoat is specified in its own document. This one describes only its place in the flow: it holds the model keys, supplies the host list to its own proxy listener, and is the only source of content for the agents. Its proxy listener is the only egress path, and the container is one of its clients.
 
 ## Firecrawl
 
-Firecrawl is not in the first build. A fixed entrypoint script reads task files in order, drives Playwright, writes results and idles until the batch ends; it makes no decisions and holds no state. Its backend sits behind one interface, so Firecrawl can join the image later without changing the task envelope or the gate application.
+Firecrawl is not in the first build. A fixed entrypoint script reads task files in order, drives Playwright, writes results and idles until the batch ends; it makes no decisions and holds no state. Its backend sits behind one interface, so Firecrawl can join the image later without changing the task envelope or webmoat.
 
 Until then, a development profile runs a fixture backend that returns recorded pages, so the screen, the packet and the failure paths can be exercised without a crawl stack. The fixture backend never enters the shipped image.
 
@@ -62,19 +63,19 @@ Firecrawl returns when the workload needs site-level crawling or Markdown conver
 
 ## Network behaviour
 
-Outbound access is ordinary HTTP and HTTPS, carried by the proxy. Playwright and the browsers are configured with the proxy address and cannot connect without it, because the host firewall drops their direct attempts.
+Outbound access is ordinary HTTP and HTTPS, carried by webmoat's proxy listener. Playwright and the browsers are configured with its address and cannot connect without it, because the host firewall drops their direct attempts.
 
-The proxy allows a list of hosts and refuses the rest, logging both outcomes. The list is per client: the container's holds the scraping targets, the package registries used during the build, and nothing else, while another service on the same proxy has its own list. A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
+The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client: the container's holds the scraping targets, the package registries used during the build, and nothing else, while another local service has its own list. A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
 
-For this container the proxy applies destination policy and nothing more. It does not read page bodies and it is not the injection filter; that screen runs inside the gate application on the returned bytes, where it can attach warnings to a packet.
+For this container the listener applies destination policy and nothing more. It does not read page bodies; the screen that reads them runs in webmoat on the returned bytes, where it can attach warnings to a packet.
 
-No TLS interception. The proxy tunnels HTTPS after checking the target host name, so it sees names and byte counts, not page content. Screening happens on the returned bytes inside the gate application. Terminating TLS would break certificate pinning and place the proxy inside the trust boundary of every site, which is a poor trade for content it already receives in clear form.
+No TLS interception. The listener tunnels HTTPS after checking the target host name, so it sees names and byte counts, not page content. Screening happens on the returned bytes inside webmoat. Terminating TLS would break certificate pinning and place the listener inside the trust boundary of every site, which is a poor trade for content it already receives in clear form.
 
-Inbound traffic: nothing is published from the container. It reaches out through the proxy and returns its results to the gate application.
+Inbound traffic: nothing is published from the container. It reaches out through the listener and returns its results to webmoat.
 
 ## Content pipeline
 
-Fetching produces raw bytes inside the container. The bytes go to the gate application, which decodes, cleans, screens and packages them. The agent receives a packet, never a page. Screening is deterministic and never makes a model call.
+Fetching produces raw bytes inside the container. The bytes go to webmoat, which decodes, cleans, screens and packages them. The agent receives a packet, never a page. Screening is deterministic and never makes a model call.
 
 Screening, in order:
 
@@ -90,20 +91,20 @@ The packet is JSON with separate fields for text, links, hidden text, warnings a
 
 ## Output path
 
-Nothing leaves the container except a fetch result addressed to the gate application. The gate application decides what leaves the trusted zone and in which shape: a fixed record with an answer, quotations with source URLs from an allowlisted set of hosts, inherited warnings and hard length caps. HTML, images and free markdown are not forwarded, because they carry data that filters read poorly.
+Nothing leaves the container except a fetch result addressed to webmoat. webmoat decides what leaves the trusted zone and in which shape: a fixed record with an answer, quotations with source URLs from an allowlisted set of hosts, inherited warnings and hard length caps. HTML, images and free markdown are not forwarded, because they carry data that filters read poorly.
 
-The gate application keeps the model keys and makes the model calls. The container never sees a credential, and the agents never see raw fetched bytes.
+webmoat keeps the model keys and makes the model calls. The container never sees a credential, and the agents never see raw fetched bytes.
 
-A result crosses on the spool. The gate application writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body. The gate application validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; the gate application and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so the gate application and the container share a host; a split across hosts belongs to the lifecycle interface that stays open.
+A result crosses on the spool. webmoat writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body. webmoat validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; webmoat and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so webmoat and the container share a host; a split across hosts belongs to the lifecycle interface that stays open.
 
 ## Injection handling
 
 No screen detects every injected instruction. The design assumes some hostile text arrives and limits what it can do.
 
 1. No agent sits inside the container, so fetched text cannot issue an instruction to anything with tools.
-2. The screen marks suspicious content and keeps its flags attached to the packet through the whole pipeline, so the gate application can withhold or downgrade a result whose source carried warnings.
+2. The screen marks suspicious content and keeps its flags attached to the packet through the whole pipeline, so webmoat can withhold or downgrade a result whose source carried warnings.
 3. The screen is a filter with a measured miss rate, not a certificate. The fixture set in the verification section exists to keep that rate visible.
-4. The proxy bounds destinations, which makes exfiltration a matter of reaching an allowlisted host rather than any host.
+4. The listener bounds destinations, which makes exfiltration a matter of reaching an allowlisted host rather than any host.
 5. The agent's prompt marks fetched text as data, and the packet structure keeps text, links and warnings apart, so an instruction cannot masquerade as metadata.
 
 ## Runtime isolation
@@ -113,7 +114,7 @@ No screen detects every injected instruction. The design assumes some hostile te
 - One spool directory from the host, split into `in/` for task requests, read-only, and `out/` for results, writable. No other mount, no home directory, no repository, no container socket, no host credentials.
 - Memory, CPU and process limits, so a runaway browser cannot starve the host.
 - The browser profile lives in tmpfs and disappears with the container.
-- The container keeps no task data across its life: the browser profile and temporary files are tmpfs. Task files live in the host spool and are deleted once the gate application has read them, at the task deadline and on every gate application start. The bridge's TTL policy sets the container's life, and a container runs per batch.
+- The container keeps no task data across its life: the browser profile and temporary files are tmpfs. Task files live in the host spool and are deleted once webmoat has read them, at the task deadline and on every webmoat start. The bridge's TTL policy sets the container's life, and a container runs per batch.
 
 The container is not a virtual machine. The kernel is shared, so a kernel exploit leaves it. Treat it as containment of ordinary compromise, which is what a browser in the internet path produces, not as a boundary against a targeted attacker.
 
@@ -132,41 +133,41 @@ Versions are pinned, the Firefox build is the revision Playwright expects, and t
 
 ## Task flow
 
-1. The gate application accepts a subtask from an agent: URLs or a query, a browser engine, a budget, a deadline and the output schema.
-2. The gate application writes task files into the spool and demands a start; the container fetches through the proxy and writes results back to the spool.
-3. Results return to the gate application, which screens them and builds packets.
-4. The gate application makes the model calls, or hands packets to the agents according to its own policy.
-5. The gate application stops the container when the queue is empty, or the bridge's idle expiry ends an abandoned one, and the audit record stays until it is cleared.
+1. webmoat accepts a subtask from an agent: URLs or a query, a browser engine, a budget, a deadline and the output schema.
+2. webmoat writes task files into the spool and demands a start; the container fetches through the listener and writes results back to the spool.
+3. Results return to webmoat, which screens them and builds packets.
+4. webmoat makes the model calls, or hands packets to the agents according to its own policy.
+5. webmoat stops the container when the queue is empty, or the bridge's idle expiry ends an abandoned one, and the audit record stays until it is cleared.
 
 ## Container lifetime
 
-The bridge sets the lifetime from the container's service definition: an idle expiry of fifteen minutes measured from the start request. A batch is capped at ten minutes and the gate application stops the container when the batch ends, whether the queue drained or not. It does not renew demand, because every start resets the bridge's crash budget, and a repeated ping would hide a crash loop. Expiry therefore lands only on a batch whose gate application crashed or hung.
+The bridge sets the lifetime from the container's service definition: an idle expiry of fifteen minutes measured from the start request. A batch is capped at ten minutes and webmoat stops the container when the batch ends, whether the queue drained or not. It does not renew demand, because every start resets the bridge's crash budget, and a repeated ping would hide a crash loop. Expiry therefore lands only on a batch that webmoat abandoned by crashing or hanging.
 
-Every task carries its own deadline, shorter than the batch cap and enforced by the gate application and by the fetch worker, so a slow page is cut off by the task rather than by expiry. Expiry in the middle of a task is a defined failure: the gate application records the bridge phase, marks the task `container_expired`, ignores any `.part` file and may retry once on a fresh container. The values live in the bridge's service definition; the container cannot extend its own life.
+Every task carries its own deadline, shorter than the batch cap and enforced by webmoat and by the entrypoint, so a slow page is cut off by the task rather than by expiry. Expiry in the middle of a task is a defined failure: webmoat records the bridge phase, marks the task `container_expired`, ignores any `.part` file and may retry once on a fresh container. The values live in the bridge's service definition; the container cannot extend its own life.
 
 ## Failure modes
 
-- Proxy down: every fetch fails fast, and the bridge reports the service down. This is intended, since a permissive fallback would defeat the design.
+- webmoat down: every fetch fails fast, and the bridge reports the service down. This is intended, since a permissive fallback would defeat the design.
 - Host list too narrow: pages load without their subresources, and the log names each denied host.
 - Browser crash under memory pressure: the task fails with a report; the container is recreated rather than repaired in place.
 - Screen unavailable: the task stops rather than passing unscreened content onward, because the screen is the only barrier before an agent.
-- Container returns a malformed or oversized result: the gate application rejects it, logs the reason and keeps the task marked failed rather than partially successful.
-- Container expires mid-task: the gate application reports `container_expired` with the bridge phase, discards partial files and may retry once on a fresh container.
-- Spool residue: requests and results left by a stopped task are deleted by the gate application's startup sweep and when the task ends.
+- Container returns a malformed or oversized result: webmoat rejects it, logs the reason and keeps the task marked failed rather than partially successful.
+- Container expires mid-task: webmoat reports `container_expired` with the bridge phase, discards partial files and may retry once on a fresh container.
+- Spool residue: requests and results left by a stopped task are deleted by webmoat's startup sweep and when the task ends.
 
 ## Verification checklist
 
 - A direct connection from inside the container to a public address fails, and the log shows the drop.
-- A request for an allowlisted host succeeds through the proxy.
+- A request for an allowlisted host succeeds through the listener.
 - A request for an unlisted host fails with the name recorded.
-- The proxy serves a second client under a different host list, and the container's list stays narrower than that client's.
-- The proxy log holds names and byte counts, and no page content.
+- The listener serves a second client under a different host list, and the container's list stays narrower than that client's.
+- The listener log holds names and byte counts, and no page content.
 - The container holds no model key: its environment, its mounts and its image contain none.
 - Both engines launch from their configured paths and render the smoke page.
 - The root filesystem reports read-only; the spool result directory is the only writable path and the request directory is read-only.
 - Resource limits hold under a deliberate browser loop.
-- A container stopped mid-task leaves no readable result and the gate application reports a defined expiry failure.
-- A gate application restart removes leftover request and result files.
+- A container stopped mid-task leaves no readable result and webmoat reports a defined expiry failure.
+- A webmoat restart removes leftover request and result files.
 - The screen fixture set, at least twenty samples across the categories above, produces the expected flags, with misses recorded as a baseline.
 - A packet carries provenance, warnings and truncation markers for a page that triggers each.
 - The agent-facing record refuses a secret-shaped string, an oversized field and a non-allowlisted source URL.
@@ -175,4 +176,4 @@ Every task carries its own deadline, shorter than the batch cap and enforced by 
 ## Open decisions
 
 1. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
-2. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
+2. Container lifecycle interface: the bridge owns supervision and TTL, so webmoat needs a uniform way to ask for a start and a stop and to read status, and an expiry in the middle of a task has to produce a defined failure. The protocol is shared with the bridge project and is bigger than this container: the image and the screen can be built without it, and webmoat cannot be completed until it is settled.

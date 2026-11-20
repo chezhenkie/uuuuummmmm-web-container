@@ -175,13 +175,13 @@
 <main>
 
   <h1>Unified internet access container</h1>
-  <p class="sub">Agents ask, the gate application screens, the container fetches and holds no credential.</p>
+  <p class="sub">Agents ask, webmoat screens, the container fetches and holds no credential.</p>
 
   <section class="diagram d1">
     <div class="head">
       <h2>request path: task to packet</h2>
     </div>
-    <p class="note">Six stages between an agent question and the text it receives. Every stage is inside the gate application except the fetch itself.</p>
+    <p class="note">Six stages between an agent question and the text it receives. Every stage is inside webmoat except the fetch itself.</p>
     <svg viewBox="0 0 1040 700" role="img" aria-label="Six stage request path from agent task to screened packet with a bridge side block and an allowlist side block">
       <defs>
         <marker id="reqHead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -197,7 +197,7 @@
       <text class="d" x="318" y="80">agent sends urls, budget and deadline</text>
 
       <rect class="focus" x="300" y="138" width="470" height="70" rx="3"/>
-      <text class="t" x="318" y="168">Gate app</text>
+      <text class="t" x="318" y="168">webmoat</text>
       <text class="d" x="318" y="188">validates the schema, passes the task on</text>
 
       <line class="arrow-a" x1="535" y1="100" x2="535" y2="128" marker-end="url(#reqHeadA)"/>
@@ -205,7 +205,7 @@
 
       <rect class="card" x="300" y="246" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="276">Container fetch</text>
-      <text class="d" x="318" y="296">Firecrawl or Playwright through the proxy</text>
+      <text class="d" x="318" y="296">Playwright through the listener</text>
 
       <line class="arrow" x1="535" y1="208" x2="535" y2="236" marker-end="url(#reqHead)"/>
       <text class="cap" x="549" y="226">fetch request with both caps</text>
@@ -233,8 +233,8 @@
 
       <rect class="card" x="40" y="138" width="210" height="70" rx="3"/>
       <text class="t" x="56" y="164">Bridge</text>
-      <text class="d" x="56" y="182">starts and watches app,</text>
-      <text class="d" x="56" y="197">proxy and container</text>
+      <text class="d" x="56" y="182">starts and watches</text>
+      <text class="d" x="56" y="197">webmoat and container</text>
       <path class="dash" d="M 250 173 H 290" marker-end="url(#reqHead)"/>
 
       <rect class="card" x="800" y="246" width="220" height="70" rx="3"/>
@@ -244,7 +244,7 @@
       <path class="dash" d="M 770 281 H 796" marker-end="url(#reqHead)"/>
 
       <rect class="tag" x="300" y="668" width="470" height="26" rx="3"/>
-      <text class="side" x="318" y="685">two boundaries: proxy in, screened packet out</text>
+      <text class="side" x="318" y="685">two boundaries: listener in, screened packet out</text>
     </svg>
   </section>
 
@@ -253,7 +253,7 @@
       <h2>attack path: instruction without a target</h2>
     </div>
     <p class="note">A page that carries instructions can make the container reach for a host. It cannot make it hold a secret or send it.</p>
-    <svg viewBox="0 0 1040 592" role="img" aria-label="Five stage attack path where a hostile page fails at the proxy because the container holds no credential">
+    <svg viewBox="0 0 1040 592" role="img" aria-label="Five stage attack path where a hostile page fails at the egress listener because the container holds no credential">
       <defs>
         <marker id="atkHead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
@@ -285,15 +285,15 @@
       <text class="cap" x="549" y="334">connect host not on the list</text>
 
       <rect class="focus" x="300" y="354" width="470" height="70" rx="3"/>
-      <text class="t" x="318" y="384">Proxy denies</text>
+      <text class="t" x="318" y="384">webmoat denies</text>
       <text class="d" x="318" y="404">allowlist check, host written to the log</text>
 
       <line class="arrow" x1="535" y1="424" x2="535" y2="452" marker-end="url(#atkHead)"/>
-      <text class="cap" x="549" y="442">attempt ends at the proxy</text>
+      <text class="cap" x="549" y="442">attempt ends at webmoat</text>
 
       <rect class="card" x="300" y="462" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="492">Nothing to take</text>
-      <text class="d" x="318" y="512">no key, no mount, no session state</text>
+      <text class="d" x="318" y="512">no key, no credential, no session state</text>
 
       <rect class="card" x="40" y="246" width="210" height="70" rx="3"/>
       <text class="t" x="56" y="272">Firewall</text>
@@ -310,8 +310,8 @@
     <div class="head">
       <h2>zones: who holds what</h2>
     </div>
-    <p class="note">The container has internet access and nothing worth taking. The gate application has the credentials; it and the container both leave through the proxy.</p>
-    <svg viewBox="0 0 1040 592" role="img" aria-label="Five stage zone view from agents through the gate application, container and proxy to allowlisted internet">
+    <p class="note">The container has internet access and nothing worth taking. webmoat has the credentials, and both leave through its egress listener.</p>
+    <svg viewBox="0 0 1040 592" role="img" aria-label="Five stage zone view from agents through webmoat, the container and its egress listener to allowlisted internet">
       <defs>
         <marker id="zoneHead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
@@ -329,21 +329,21 @@
       <text class="cap" x="549" y="118">task record in, packet out</text>
 
       <rect class="focus" x="300" y="138" width="470" height="70" rx="3"/>
-      <text class="t" x="318" y="168">Gate app</text>
-      <text class="d" x="318" y="188">secrets, screen, model calls</text>
+      <text class="t" x="318" y="168">webmoat</text>
+      <text class="d" x="318" y="188">secrets, screen, model calls, egress listener</text>
 
       <line class="arrow" x1="535" y1="208" x2="535" y2="236" marker-end="url(#zoneHead)"/>
       <text class="cap" x="549" y="226">fetch requests only</text>
 
       <rect class="card" x="300" y="246" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="276">Container</text>
-      <text class="d" x="318" y="296">browsers, firecrawl, playwright only</text>
+      <text class="d" x="318" y="296">browsers and playwright only</text>
 
       <line class="arrow" x1="535" y1="316" x2="535" y2="344" marker-end="url(#zoneHead)"/>
-      <text class="cap" x="549" y="334">https through the proxy</text>
+      <text class="cap" x="549" y="334">https through the listener</text>
 
       <rect class="card" x="300" y="354" width="470" height="70" rx="3"/>
-      <text class="t" x="318" y="384">Proxy</text>
+      <text class="t" x="318" y="384">webmoat egress</text>
       <text class="d" x="318" y="404">one exit, a host list per client</text>
 
       <line class="arrow" x1="535" y1="424" x2="535" y2="452" marker-end="url(#zoneHead)"/>
@@ -351,7 +351,7 @@
 
       <rect class="card" x="300" y="462" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="492">Internet</text>
-      <text class="d" x="318" y="512">reached only through the proxy</text>
+      <text class="d" x="318" y="512">reached only through webmoat</text>
 
       <rect class="card" x="40" y="138" width="210" height="70" rx="3"/>
       <text class="t" x="56" y="164">Secrets</text>
@@ -368,7 +368,7 @@
       <rect class="card" x="40" y="354" width="210" height="70" rx="3"/>
       <text class="t" x="56" y="384">Bridge</text>
       <text class="d" x="56" y="402">starts and watches</text>
-      <text class="d" x="56" y="417">proxy and app</text>
+      <text class="d" x="56" y="417">webmoat and container</text>
       <path class="dash" d="M 250 389 H 290" marker-end="url(#zoneHead)"/>
 
       <rect class="tag" x="300" y="560" width="470" height="26" rx="3"/>
@@ -376,7 +376,7 @@
     </svg>
   </section>
 
-  <footer>The container holds no credential and no agent; the proxy is the only way out.</footer>
+  <footer>The container holds no credential and no agent; webmoat is the only way out.</footer>
 
 </main>
 
