@@ -44,11 +44,11 @@ Visual checks of local pages run on the host browser, so nothing inside the cont
 | Playwright | drives the browser; takes the executable path from configuration |
 | Firecrawl | crawl and scrape service with Markdown output, self-hosted |
 | Proxy | standalone multitask service; the container's only route out; host list per client |
-| Gate application | credential holder, content screen, router to agents; sets the container's proxy policy |
+| Gate application | credential holder, content screen, router to agents; supplies the container's host list |
 
 Firecrawl is the heaviest piece: an API service, a worker, Redis and a browser worker. Where crawl queues and Markdown conversion are not needed, the browser plus Playwright covers the same fetching with far less surface. The container has room for both because they share the browser.
 
-The gate application is specified in its own document. This one describes only its place in the flow: it holds the model keys, sets the container's proxy policy, and is the only source of content for the agents. The proxy is the only egress path, and the gate application is one of its clients.
+The gate application is specified in its own document. This one describes only its place in the flow: it holds the model keys, supplies the container's host list, and is the only source of content for the agents. The proxy is the only egress path, and the gate application is one of its clients.
 
 ## Network behaviour
 
@@ -157,4 +157,4 @@ Versions are pinned and the finished image is referenced by digest. The build ru
 3. Container lifetime under the bridge's TTL policy: per task, which gives a clean state each time, or long-lived, which keeps browser caches warm and saves startup time. The policy is set in the bridge; the container does not choose it.
 4. Screen strength in the first version: deterministic rules only, or rules plus a model classifier. The fixture set should decide, not preference.
 5. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
-6. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. Fix both before the first build.
+6. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
