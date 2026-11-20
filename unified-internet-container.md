@@ -32,6 +32,8 @@ This is also why the container does not carry the injection scanner: a filter in
 
 Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and screenshots are files, so a graphical stack would add image size and idle processes without serving this workload.
 
+Node is the only extra runtime, because Playwright and Firecrawl need it. Python stays out unless a component proves it necessary. The image's scope is the two browsers, Playwright and Firecrawl, and nothing further.
+
 The base consumes no meaningful CPU at idle. Threads are consumed by the browsers: each runs a process per site and per renderer, and capture throughput stops improving at roughly four cores while memory becomes the limiting factor. Two to four vCPUs and six to eight gigabytes of memory fit this workload.
 
 Visual checks of local pages run on the host browser, so nothing inside the container needs a display.
