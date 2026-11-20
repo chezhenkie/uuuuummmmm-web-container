@@ -84,6 +84,8 @@ Nothing leaves the container except a fetch result addressed to the gate applica
 
 The gate application keeps the model keys and makes the model calls. The container never sees a credential, and the agents never see raw fetched bytes.
 
+A result crosses on the spool. The gate application writes `in/<task-id>.json`; the container reads it read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body. The gate application validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; the gate application and the worker both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so the gate application and the container share a host; a split across hosts belongs to the lifecycle interface that stays open.
+
 ## Injection handling
 
 No screen detects every injected instruction. The design assumes some hostile text arrives and limits what it can do.
@@ -98,10 +100,10 @@ No screen detects every injected instruction. The design assumes some hostile te
 
 - Rootless container, no privileges, all capabilities dropped, `no-new-privileges`.
 - Read-only root filesystem; temporary directories as tmpfs.
-- One bind mount or one result channel to the gate application. No home directory, no repository, no container socket, no host credentials.
+- One spool directory from the host, split into `in/` for task requests, read-only, and `out/` for results, writable. No other mount, no home directory, no repository, no container socket, no host credentials.
 - Memory, CPU and process limits, so a runaway browser cannot starve the host.
 - The browser profile lives in tmpfs and disappears with the container.
-- No task data survives the container's life. The bridge's TTL policy sets that life; a fresh instance per task or per batch is the strict case.
+- The container keeps no task data across its life: the browser profile and temporary files are tmpfs. Task files live in the host spool and are deleted once the gate application has read them, at the task deadline and on every gate application start. The bridge's TTL policy sets the container's life, and a container runs per batch.
 
 The container is not a virtual machine. The kernel is shared, so a kernel exploit leaves it. Treat it as containment of ordinary compromise, which is what a browser in the internet path produces, not as a boundary against a targeted attacker.
 
@@ -122,10 +124,16 @@ Versions are pinned and the finished image is referenced by digest. The build ru
 ## Task flow
 
 1. The gate application accepts a subtask from an agent: URLs or a query, a budget, a deadline and the output schema.
-2. A container is started with the task mounted or posted, its lifetime set by the bridge's TTL policy, and it fetches through the proxy.
+2. The gate application writes task files into the spool and demands a start; the container fetches through the proxy and writes results back to the spool.
 3. Results return to the gate application, which screens them and builds packets.
 4. The gate application makes the model calls, or hands packets to the agents according to its own policy.
-5. The container ends under the bridge's TTL, and the gate application keeps the audit record until it is cleared.
+5. The gate application stops the container when the queue is empty, or the bridge's idle expiry ends an abandoned one, and the audit record stays until it is cleared.
+
+## Container lifetime
+
+The bridge sets the lifetime from the container's service definition: an idle expiry of fifteen minutes measured from the start request. A batch is capped at ten minutes and the gate application stops the container when the batch ends, whether the queue drained or not. It does not renew demand, because every start resets the bridge's crash budget, and a repeated ping would hide a crash loop. Expiry therefore lands only on a batch whose gate application crashed or hung.
+
+Every task carries its own deadline, shorter than the batch cap and enforced by the gate application and by the fetch worker, so a slow page is cut off by the task rather than by expiry. Expiry in the middle of a task is a defined failure: the gate application records the bridge phase, marks the task `container_expired`, ignores any `.part` file and may retry once on a fresh container. The values live in the bridge's service definition; the container cannot extend its own life.
 
 ## Failure modes
 
@@ -134,6 +142,8 @@ Versions are pinned and the finished image is referenced by digest. The build ru
 - Browser crash under memory pressure: the task fails with a report; the container is recreated rather than repaired in place.
 - Screen unavailable: the task stops rather than passing unscreened content onward, because the screen is the only barrier before an agent.
 - Container returns a malformed or oversized result: the gate application rejects it, logs the reason and keeps the task marked failed rather than partially successful.
+- Container expires mid-task: the gate application reports `container_expired` with the bridge phase, discards partial files and may retry once on a fresh container.
+- Spool residue: requests and results left by a stopped task are deleted by the gate application's startup sweep and when the task ends.
 
 ## Verification checklist
 
@@ -143,8 +153,10 @@ Versions are pinned and the finished image is referenced by digest. The build ru
 - The proxy serves a second client under a different host list, and the container's list stays narrower than that client's.
 - The proxy log holds names and byte counts, and no page content.
 - The container holds no model key: its environment, its mounts and its image contain none.
-- The root filesystem reports read-only, and only the task path is writable.
+- The root filesystem reports read-only; the spool result directory is the only writable path and the request directory is read-only.
 - Resource limits hold under a deliberate browser loop.
+- A container stopped mid-task leaves no readable result and the gate application reports a defined expiry failure.
+- A gate application restart removes leftover request and result files.
 - The screen fixture set, at least twenty samples across the categories above, produces the expected flags, with misses recorded as a baseline.
 - A packet carries provenance, warnings and truncation markers for a page that triggers each.
 - The agent-facing record refuses a secret-shaped string, an oversized field and a non-allowlisted source URL.
@@ -153,8 +165,6 @@ Versions are pinned and the finished image is referenced by digest. The build ru
 ## Open decisions
 
 1. Firecrawl in the first build or added later. The browser and Playwright cover fetching; Firecrawl adds crawl queues and Markdown at the cost of Redis and a worker.
-2. Result channel: a shared spool directory with a schema check, or an HTTP endpoint on the gate application. The spool is simpler to inspect; the endpoint makes the boundary explicit and needs a local port on the host.
-3. Container lifetime under the bridge's TTL policy: per task, which gives a clean state each time, or long-lived, which keeps browser caches warm and saves startup time. The policy is set in the bridge; the container does not choose it.
-4. Screen strength in the first version: deterministic rules only, or rules plus a model classifier. The fixture set should decide, not preference.
-5. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
-6. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
+2. Screen strength in the first version: deterministic rules only, or rules plus a model classifier. The fixture set should decide, not preference.
+3. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
+4. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
