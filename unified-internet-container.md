@@ -1,6 +1,6 @@
 # Unified internet access container
 
-One container that holds everything which touches the public internet: a few browsers, Playwright and a Firecrawl server. It holds nothing else. No agent, no model key, no credential and no business logic. A forward proxy, supervised by the bridge, is the only way out. The gate application, a single Rust binary outside the container, holds the secrets and screens content, and passes work between the container and the agents.
+One container that holds everything which touches the public internet: a few browsers, Playwright and a Firecrawl server. It holds nothing else. No agent, no model key, no credential and no business logic. A standalone multitask proxy, with its lifetime governed by the bridge, is the only way out. The gate application, a single Rust binary outside the container, holds the secrets and screens content, and passes work between the container and the agents.
 
 ## Purpose
 
@@ -10,11 +10,11 @@ Research work arrives as subtasks: fetch these pages, answer this question, retu
 
 Three zones.
 
-The container is the untrusted zone. It renders pages, runs Firecrawl and Playwright, and reaches the internet only through the shared proxy.
+The container is the untrusted zone. It renders pages, runs Firecrawl and Playwright, and reaches the internet only through the proxy.
 
 The gate application is the trusted zone. It holds the model keys, screens content, and is the only process that speaks to both the container and the agents. It is a single binary, split into isolated crates, and it is supervised by the bridge like the other long-lived services.
 
-The proxy is shared infrastructure. It runs outside the container and outside the gate application, under the bridge, which starts it, supplies its configuration and reports its health; the bridge is specified in `foton-api-bridge-proj`. Other services on the host use the same process for their own egress, each with its own host list. One process means one rule set, one log and one place to watch, and it keeps the container from holding a route out of its own.
+The proxy is a standalone multitask service. It runs outside the container and the gate application, keeps its own configuration and rules, and is a component of neither. The bridge supervises it and owns every TTL decision, including expiry; start, health and the restart budget follow the rules for other long-lived services. Other services on the host are separate clients with their own host lists. One process means one log and one place to watch, and it keeps the container from holding a route out of its own.
 
 The agents sit outside both. They talk to the gate application, never to the container and never to a remote host. Other local services that need the internet are separate clients of the proxy.
 
@@ -43,7 +43,7 @@ Visual checks of local pages run on the host browser, so nothing inside the cont
 | Chromium based browser | renders pages for Firecrawl and for Playwright screenshots |
 | Playwright | drives the browser; takes the executable path from configuration |
 | Firecrawl | crawl and scrape service with Markdown output, self-hosted |
-| Forward proxy | shared egress with a host list per client, supervised by the bridge |
+| Proxy | standalone multitask service; the container's only route out; host list per client |
 | Gate application | credential holder, content screen, router to agents; sets the container's proxy policy |
 
 Firecrawl is the heaviest piece: an API service, a worker, Redis and a browser worker. Where crawl queues and Markdown conversion are not needed, the browser plus Playwright covers the same fetching with far less surface. The container has room for both because they share the browser.
@@ -52,11 +52,11 @@ The gate application is specified in its own document. This one describes only i
 
 ## Network behaviour
 
-Outbound access is ordinary HTTP and HTTPS, carried by the shared proxy. Firecrawl and Playwright are configured with the proxy address and cannot connect without it, because the host firewall drops their direct attempts.
+Outbound access is ordinary HTTP and HTTPS, carried by the proxy. Firecrawl and Playwright are configured with the proxy address and cannot connect without it, because the host firewall drops their direct attempts.
 
 The proxy allows a list of hosts and refuses the rest, logging both outcomes. The list is per client: the container's holds the scraping targets, the package registries used during the build, and nothing else, while another service on the same proxy has its own list. A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
 
-Destination policy is all the shared proxy decides. It does not read page bodies and it is not the injection filter; that screen runs inside the gate application on the returned bytes, where it can attach warnings to a packet.
+For this container the proxy applies destination policy and nothing more. It does not read page bodies and it is not the injection filter; that screen runs inside the gate application on the returned bytes, where it can attach warnings to a packet.
 
 No TLS interception. The proxy tunnels HTTPS after checking the target host name, so it sees names and byte counts, not page content. Screening happens on the returned bytes inside the gate application. Terminating TLS would break certificate pinning and place the proxy inside the trust boundary of every site, which is a poor trade for content it already receives in clear form.
 
@@ -101,7 +101,7 @@ No screen detects every injected instruction. The design assumes some hostile te
 - One bind mount or one result channel to the gate application. No home directory, no repository, no container socket, no host credentials.
 - Memory, CPU and process limits, so a runaway browser cannot starve the host.
 - The browser profile lives in tmpfs and disappears with the container.
-- A fresh container per task or per batch, so nothing persists between them.
+- No task data survives the container's life. The bridge's TTL policy sets that life; a fresh instance per task or per batch is the strict case.
 
 The container is not a virtual machine. The kernel is shared, so a kernel exploit leaves it. Treat it as containment of ordinary compromise, which is what a browser in the internet path produces, not as a boundary against a targeted attacker.
 
@@ -122,10 +122,10 @@ Versions are pinned and the finished image is referenced by digest. The build ru
 ## Task flow
 
 1. The gate application accepts a subtask from an agent: URLs or a query, a budget, a deadline and the output schema.
-2. It starts the container with the task mounted or posted, and the container fetches through the proxy.
+2. A container is started with the task mounted or posted, its lifetime set by the bridge's TTL policy, and it fetches through the proxy.
 3. Results return to the gate application, which screens them and builds packets.
 4. The gate application makes the model calls, or hands packets to the agents according to its own policy.
-5. The container exits. The gate application keeps the audit record until it is cleared.
+5. The container ends under the bridge's TTL, and the gate application keeps the audit record until it is cleared.
 
 ## Failure modes
 
@@ -154,7 +154,7 @@ Versions are pinned and the finished image is referenced by digest. The build ru
 
 1. Firecrawl in the first build or added later. The browser and Playwright cover fetching; Firecrawl adds crawl queues and Markdown at the cost of Redis and a worker.
 2. Result channel: a shared spool directory with a schema check, or an HTTP endpoint on the gate application. The spool is simpler to inspect; the endpoint makes the boundary explicit and needs a local port on the host.
-3. Container per task, which gives a clean state each time, or a long-lived service, which keeps browser caches warm and saves startup time.
+3. Container lifetime under the bridge's TTL policy: per task, which gives a clean state each time, or long-lived, which keeps browser caches warm and saves startup time. The policy is set in the bridge; the container does not choose it.
 4. Screen strength in the first version: deterministic rules only, or rules plus a model classifier. The fixture set should decide, not preference.
 5. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
-6. Container lifecycle: the task flow above has the gate application start the container, while the bridge specification leaves who manages the container runtime open. Supervision, readiness and result collection follow from that answer, so settle it before the first build.
+6. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. Fix both before the first build.
