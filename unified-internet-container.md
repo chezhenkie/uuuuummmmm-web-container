@@ -72,7 +72,7 @@ Inbound traffic: nothing is published from the container. It reaches out through
 
 ## Content pipeline
 
-Fetching produces raw bytes inside the container. The bytes go to the gate application, which decodes, cleans, screens and packages them. The agent receives a packet, never a page.
+Fetching produces raw bytes inside the container. The bytes go to the gate application, which decodes, cleans, screens and packages them. The agent receives a packet, never a page. Screening is deterministic and never makes a model call.
 
 Screening, in order:
 
@@ -81,7 +81,7 @@ Screening, in order:
 3. Remove zero-width characters, bidirectional controls and the Unicode tag block, and report how many were removed.
 4. Normalise whitespace, cap the length and record the truncation.
 5. List links apart from prose, so a URL cannot pose as a sentence.
-6. Detect injection markers: instructions addressed to a model, "ignore previous" families, HTML comments carrying instructions, near-invisible text, long base64 runs and markdown image URLs with query parameters.
+6. Apply injection detection from a separate crate in the trusted zone. The detector is deterministic code with its own tests and a measured miss rate; its rules are not fixed here, because the mechanism is not known yet.
 7. Attach provenance: final URL, redirect chain, status, content type, sizes and every warning.
 
 The packet is JSON with separate fields for text, links, hidden text, warnings and provenance. The agent reads the packet with its warnings attached, so a result that carries injection markers can be withheld, downgraded or reviewed rather than trusted.
@@ -172,6 +172,5 @@ Every task carries its own deadline, shorter than the batch cap and enforced by 
 
 ## Open decisions
 
-1. Screen strength in the first version: deterministic rules only, or rules plus a model classifier. The fixture set should decide, not preference.
-2. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
-3. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
+1. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
+2. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
