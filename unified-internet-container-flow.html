@@ -233,8 +233,8 @@
 
       <rect class="card" x="40" y="138" width="210" height="70" rx="3"/>
       <text class="t" x="56" y="164">Bridge</text>
-      <text class="d" x="56" y="182">starts and watches both</text>
-      <text class="d" x="56" y="197">app and container</text>
+      <text class="d" x="56" y="182">starts and watches app,</text>
+      <text class="d" x="56" y="197">proxy and container</text>
       <path class="dash" d="M 250 173 H 290" marker-end="url(#reqHead)"/>
 
       <rect class="card" x="800" y="246" width="220" height="70" rx="3"/>
@@ -310,8 +310,8 @@
     <div class="head">
       <h2>zones: who holds what</h2>
     </div>
-    <p class="note">The container has internet access and nothing worth taking. The gate application has the credentials and no internet access of its own beyond the proxy it runs.</p>
-    <svg viewBox="0 0 1040 484" role="img" aria-label="Four stage zone view from agents through the gate application and container to allowlisted internet">
+    <p class="note">The container has internet access and nothing worth taking. The gate application has the credentials; it and the container both leave through the shared proxy.</p>
+    <svg viewBox="0 0 1040 592" role="img" aria-label="Five stage zone view from agents through the gate application, container and shared proxy to allowlisted internet">
       <defs>
         <marker id="zoneHead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
           <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
@@ -330,7 +330,7 @@
 
       <rect class="focus" x="300" y="138" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="168">Gate app</text>
-      <text class="d" x="318" y="188">proxy, secrets, screen, model calls</text>
+      <text class="d" x="318" y="188">secrets, screen, model calls</text>
 
       <line class="arrow" x1="535" y1="208" x2="535" y2="236" marker-end="url(#zoneHead)"/>
       <text class="cap" x="549" y="226">fetch requests only</text>
@@ -343,8 +343,15 @@
       <text class="cap" x="549" y="334">https through the proxy</text>
 
       <rect class="card" x="300" y="354" width="470" height="70" rx="3"/>
-      <text class="t" x="318" y="384">Internet</text>
-      <text class="d" x="318" y="404">allowlisted hosts through the proxy</text>
+      <text class="t" x="318" y="384">Shared proxy</text>
+      <text class="d" x="318" y="404">one exit, a host list per client</text>
+
+      <line class="arrow" x1="535" y1="424" x2="535" y2="452" marker-end="url(#zoneHead)"/>
+      <text class="cap" x="549" y="442">allowlisted host names</text>
+
+      <rect class="card" x="300" y="462" width="470" height="70" rx="3"/>
+      <text class="t" x="318" y="492">Internet</text>
+      <text class="d" x="318" y="512">reached only through the proxy</text>
 
       <rect class="card" x="40" y="138" width="210" height="70" rx="3"/>
       <text class="t" x="56" y="164">Secrets</text>
@@ -358,12 +365,18 @@
       <text class="d" x="816" y="305">writable task path</text>
       <path class="dash" d="M 770 281 H 796" marker-end="url(#zoneHead)"/>
 
-      <rect class="tag" x="300" y="452" width="470" height="26" rx="3"/>
-      <text class="side" x="318" y="469">one egress path, one credential holder</text>
+      <rect class="card" x="40" y="354" width="210" height="70" rx="3"/>
+      <text class="t" x="56" y="384">Bridge</text>
+      <text class="d" x="56" y="402">starts and watches</text>
+      <text class="d" x="56" y="417">proxy and app</text>
+      <path class="dash" d="M 250 389 H 290" marker-end="url(#zoneHead)"/>
+
+      <rect class="tag" x="300" y="560" width="470" height="26" rx="3"/>
+      <text class="side" x="318" y="577">shared egress, separate credentials</text>
     </svg>
   </section>
 
-  <footer>The container holds no credential and no agent; the gate application is the only process that speaks to both zones.</footer>
+  <footer>The container holds no credential and no agent; the shared proxy is the only way out.</footer>
 
 </main>
 
