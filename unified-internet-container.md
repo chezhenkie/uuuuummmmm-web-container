@@ -1,6 +1,6 @@
 # Unified internet access container
 
-One container that holds everything which touches the public internet: a few browsers, Playwright and a Firecrawl server. It holds nothing else. No agent, no model key, no credential and no business logic. A standalone multitask proxy, with its lifetime governed by the bridge, is the only way out. The gate application, a single Rust binary outside the container, holds the secrets and screens content, and passes work between the container and the agents.
+One container that holds everything which touches the public internet: ungoogled Chromium, a Firefox build and Playwright. It holds nothing else. No agent, no model key, no credential and no business logic. A standalone multitask proxy, with its lifetime governed by the bridge, is the only way out. The gate application, a single Rust binary outside the container, holds the secrets and screens content, and passes work between the container and the agents.
 
 ## Purpose
 
@@ -10,7 +10,7 @@ Research work arrives as subtasks: fetch these pages, answer this question, retu
 
 Three zones.
 
-The container is the untrusted zone. It renders pages, runs Firecrawl and Playwright, and reaches the internet only through the proxy.
+The container is the untrusted zone. It renders pages with ungoogled Chromium or Firefox under Playwright, and reaches the internet only through the proxy.
 
 The gate application is the trusted zone. It holds the model keys, screens content, and is the only process that speaks to both the container and the agents. It is a single binary, split into isolated crates, and it is supervised by the bridge like the other long-lived services.
 
@@ -30,9 +30,9 @@ This is also why the container does not carry the injection scanner: a filter in
 
 ## Base image
 
-Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browser runs headless and screenshots are files, so a graphical stack would add image size and idle processes without serving this workload.
+Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and screenshots are files, so a graphical stack would add image size and idle processes without serving this workload.
 
-The base consumes no meaningful CPU at idle. Threads are consumed by the browser: Chromium runs a process per site and per renderer, and capture throughput stops improving at roughly four cores while memory becomes the limiting factor. Two to four vCPUs and six to eight gigabytes of memory fit this workload.
+The base consumes no meaningful CPU at idle. Threads are consumed by the browsers: each runs a process per site and per renderer, and capture throughput stops improving at roughly four cores while memory becomes the limiting factor. Two to four vCPUs and six to eight gigabytes of memory fit this workload.
 
 Visual checks of local pages run on the host browser, so nothing inside the container needs a display.
 
@@ -40,19 +40,27 @@ Visual checks of local pages run on the host browser, so nothing inside the cont
 
 | Component | Role |
 |---|---|
-| Chromium based browser | renders pages for Firecrawl and for Playwright screenshots |
-| Playwright | drives the browser; takes the executable path from configuration |
-| Firecrawl | crawl and scrape service with Markdown output, self-hosted |
+| Ungoogled Chromium | default engine; pinned portable build at a fixed path |
+| Firefox | second engine; Playwright's patched build at the pinned Playwright revision |
+| Playwright | drives both engines for screenshots and rendered text |
 | Proxy | standalone multitask service; the container's only route out; host list per client |
 | Gate application | credential holder, content screen, router to agents; supplies the container's host list |
 
-Firecrawl is the heaviest piece: an API service, a worker, Redis and a browser worker. Where crawl queues and Markdown conversion are not needed, the browser plus Playwright covers the same fetching with far less surface. The container has room for both because they share the browser.
+Chromium is the default engine. Firefox exists because some sites behave differently by engine, and a second rendering path costs one pinned build rather than a second stack. Playwright finds Chromium through `CHROMIUM_PATH` and uses its own Firefox build; a stock Firefox package cannot be substituted, because Playwright's Firefox speaks a patched protocol.
 
 The gate application is specified in its own document. This one describes only its place in the flow: it holds the model keys, supplies the container's host list, and is the only source of content for the agents. The proxy is the only egress path, and the gate application is one of its clients.
 
+## Firecrawl
+
+Firecrawl is not in the first build. A fixed entrypoint script reads task files in order, drives Playwright, writes results and idles until the batch ends; it makes no decisions and holds no state. Its backend sits behind one interface, so Firecrawl can join the image later without changing the task envelope or the gate application.
+
+Until then, a development profile runs a fixture backend that returns recorded pages, so the screen, the packet and the failure paths can be exercised without a crawl stack. The fixture backend never enters the shipped image.
+
+Firecrawl returns when the workload needs site-level crawling or Markdown conversion that rendered text does not provide. It would add an API service, a worker, Redis and a browser worker to the image.
+
 ## Network behaviour
 
-Outbound access is ordinary HTTP and HTTPS, carried by the proxy. Firecrawl and Playwright are configured with the proxy address and cannot connect without it, because the host firewall drops their direct attempts.
+Outbound access is ordinary HTTP and HTTPS, carried by the proxy. Playwright and the browsers are configured with the proxy address and cannot connect without it, because the host firewall drops their direct attempts.
 
 The proxy allows a list of hosts and refuses the rest, logging both outcomes. The list is per client: the container's holds the scraping targets, the package registries used during the build, and nothing else, while another service on the same proxy has its own list. A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
 
@@ -84,7 +92,7 @@ Nothing leaves the container except a fetch result addressed to the gate applica
 
 The gate application keeps the model keys and makes the model calls. The container never sees a credential, and the agents never see raw fetched bytes.
 
-A result crosses on the spool. The gate application writes `in/<task-id>.json`; the container reads it read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body. The gate application validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; the gate application and the worker both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so the gate application and the container share a host; a split across hosts belongs to the lifecycle interface that stays open.
+A result crosses on the spool. The gate application writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body. The gate application validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; the gate application and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so the gate application and the container share a host; a split across hosts belongs to the lifecycle interface that stays open.
 
 ## Injection handling
 
@@ -109,21 +117,20 @@ The container is not a virtual machine. The kernel is shared, so a kernel exploi
 
 ## Image and build
 
-Base: minimal `ubuntu:26.04`, pinned by digest. The Chromium and Playwright dependency chain expects glibc, which is the practical reason Alpine is not used.
+Base: minimal `ubuntu:26.04`, pinned by digest. The browser and Playwright dependency chains expect glibc, which is the practical reason Alpine is not used.
 
 Build stages:
 
-1. System packages for the browser and for Firecrawl, from pinned Ubuntu repositories.
+1. System packages for the browsers, from pinned Ubuntu repositories.
 2. Node and the Playwright package at fixed versions.
-3. The browser from a pinned package source or portable build at a fixed path, with the Playwright configuration that points at it.
-4. Firecrawl services from pinned images or a pinned source tag.
-5. A build-time smoke test: render a local data URL, write a PNG, compare its size against a threshold, and fail the build below it.
+3. Ungoogled Chromium from a pinned package source or portable build at a fixed path, and Playwright's Firefox build at the revision matching the pinned Playwright package.
+4. A build-time smoke test: render a local data URL in both engines, write a PNG from each, compare each size against a threshold, and fail the build below it.
 
-Versions are pinned and the finished image is referenced by digest. The build runs detached with logs, since it exceeds a minute.
+Versions are pinned, the Firefox build is the revision Playwright expects, and the finished image is referenced by digest. The build runs detached with logs, since it exceeds a minute.
 
 ## Task flow
 
-1. The gate application accepts a subtask from an agent: URLs or a query, a budget, a deadline and the output schema.
+1. The gate application accepts a subtask from an agent: URLs or a query, a browser engine, a budget, a deadline and the output schema.
 2. The gate application writes task files into the spool and demands a start; the container fetches through the proxy and writes results back to the spool.
 3. Results return to the gate application, which screens them and builds packets.
 4. The gate application makes the model calls, or hands packets to the agents according to its own policy.
@@ -153,6 +160,7 @@ Every task carries its own deadline, shorter than the batch cap and enforced by 
 - The proxy serves a second client under a different host list, and the container's list stays narrower than that client's.
 - The proxy log holds names and byte counts, and no page content.
 - The container holds no model key: its environment, its mounts and its image contain none.
+- Both engines launch from their configured paths and render the smoke page.
 - The root filesystem reports read-only; the spool result directory is the only writable path and the request directory is read-only.
 - Resource limits hold under a deliberate browser loop.
 - A container stopped mid-task leaves no readable result and the gate application reports a defined expiry failure.
@@ -164,7 +172,6 @@ Every task carries its own deadline, shorter than the batch cap and enforced by 
 
 ## Open decisions
 
-1. Firecrawl in the first build or added later. The browser and Playwright cover fetching; Firecrawl adds crawl queues and Markdown at the cost of Redis and a worker.
-2. Screen strength in the first version: deterministic rules only, or rules plus a model classifier. The fixture set should decide, not preference.
-3. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
-4. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
+1. Screen strength in the first version: deterministic rules only, or rules plus a model classifier. The fixture set should decide, not preference.
+2. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
+3. Container lifecycle interface: the bridge owns supervision and TTL, so the gate application needs a way to hand over a task and receive results, and an expiry in the middle of a task has to produce a defined failure. The interface stays open: the image and the screen can be built without it, and the gate application cannot be completed until it is settled.
