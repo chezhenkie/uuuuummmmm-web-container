@@ -1,6 +1,6 @@
 # Agent-facing web service: decisions 2026-11-28
 
-Status: decision record for the service above webmoat. It supersedes the raw session notes of the same date. `unified-internet-container.md` remains normative; the accepted items are folded into it. Cross-project answers come from the bridge and ntfy reviews of 2026-11-28.
+Status: decision record for the service above webmoat. It supersedes the raw session notes of the same date. `unified-internet-container.md` remains normative; the accepted items are folded into it. Cross-project answers come from the bridge and ntfy reviews of 2026-11-28. The stable sync copy is `AGENT-NOTES-WEBCONTAINER.md`; the private repo is https://github.com/chezhenkie/uuuuummmmm-web-container.
 
 ## Scope and chain
 

@@ -223,4 +223,4 @@ The stack ships in both shapes and both are permanent. Standalone, the OS servic
 
 The plan-level open items are page capture details (the network-idle threshold, the hard page cap, the screenshot policy and the engine switch) and the image's exact HEALTHCHECK command and timing.
 
-The service-level open items are recorded in `AGENT-NOTES-2026-11-28.md` under Open: process stop and task cancellation, the ready condition, the task envelope fields, binaries and install, the token CLI, config secrets, the status command's timing, the web role forwarder, and digest reproducibility. The bridge interfaces are `docs/service-control-contract.md` and `fotonAPIbridge-v2-specsheet.md` in the bridge project.
+The service-level open items are recorded in `AGENT-NOTES-WEBCONTAINER.md` under Open: process stop and task cancellation, the ready condition, the task envelope fields, binaries and install, the token CLI, config secrets, the status command's timing, the web role forwarder, and digest reproducibility. The bridge interfaces are `docs/service-control-contract.md` and `fotonAPIbridge-v2-specsheet.md` in the bridge project.
