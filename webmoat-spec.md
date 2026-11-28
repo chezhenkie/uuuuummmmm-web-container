@@ -1,0 +1,699 @@
+# webmoat specification
+
+Status: design specification, 2026-11-28. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/service-control-contract.md`.
+
+## 1. Place in the stack
+
+webmoat is one Rust binary in the trusted zone, outside the browser container. It holds the model keys and the only route out of the container. It admits no agent, holds no MCP surface, holds no per-client bearer token and runs no browser.
+
+| webmoat owns | webmoat does not own |
+|---|---|
+| config, client host lists, quotas | MCP entry, client tokens, client authentication |
+| per-process control token | browser authentication |
+| task intake, queue, batch former | container start, stop and probe in bridged mode |
+| spool and end marker | task metadata persistence |
+| egress listener | unread result storage in the daemon |
+| screen and warnings | image build |
+| model calls and the answer record | page capture policy |
+| batch lifecycle in standalone | the bridge's process and container records |
+
+Two install shapes, never both at once:
+
+- Bridged. The bridge launches `webmoat run --config <root>/config.json --bridge-endpoint <state>/endpoint` as a supervised idle child. webmoat demands `webmoat-container` at the batch edge and releases it at the end. It runs no podman command except the last-resort `podman stop` when the bridge is unreachable, and it releases before the next demand.
+- Standalone. The bridge argument is absent. webmoat reads the same container definition the bridge reads and runs its declared start, probe, state, remove and stop commands itself. The OS service manager or the five-minute `ensure` watchdog starts the process. No web role and no bridge are present.
+
+The shape is install state. The installer writes the bridge definition or omits it; webmoat does not switch shape at runtime.
+
+## 2. Process, root and files
+
+Binary: `webmoat`, one executable, subcommands in section 4.
+
+Root resolution: `WEBMOAT_HOME`, else `%LOCALAPPDATA%\webmoat` on Windows and `~/.local/share/webmoat` on Linux. The installer sets the Windows variable. The root is per user. On Windows the inherited `%LOCALAPPDATA%` ACL is the boundary; a root outside it is reported by `status` and warned by `check`. On Unix the root is `0700` and token and key files are `0600`.
+
+| path | purpose |
+|---|---|
+| `config.json` | strict config; installer writes once, operator edits host lists |
+| `webmoat.lock` | lock JSON, readiness source for the bridge |
+| `endpoint.json` | control endpoint, pid, port and per-process token |
+| `webmoat.log` | log, one rotated copy |
+| `spool/` | `in/` requests and `out/` results, one batch only |
+| `keys/` | model key files, `0600`; the installer creates the directory, never a key |
+| `bridge/webmoat.json` | bridge definition for the process |
+| `bridge/webmoat-container.json` | bridge definition for the container; also read standalone |
+| `webmoat-managed.json` | managed-install marker for `ensure` |
+| `logs/webmoat-stdout.log`, `logs/webmoat-stderr.log` | `ensure` child output, 1 MiB rotation |
+
+There is no state file. The queue, the batch record, the screen counters and the completed records live in memory. A restart loses them; the spool is swept on start. Task metadata is the daemon's; webmoat must not become a second task store.
+
+Lock body:
+
+```json
+{"v":1,"pid":1234,"started":"2026-11-28T10:00:00.000Z","phase":"starting","exe":"C:\\Users\\user\\AppData\\Local\\webmoat\\webmoat.exe"}
+```
+
+- Acquired with `create_new` before the endpoint exists. A second instance reads the body and checks the pid and the canonical exe, case-insensitive on Windows. A live matching pid is reported and the process exits 4. A dead pid or another image is replaced once. An unreadable lock fails closed with exit 4.
+- `started` is written at acquisition, UTC with millisecond precision. It is later than the OS process start time.
+- `phase` is `starting`, `ready` or `draining`. The lock is rewritten through a temp sibling and a rename, so a reader never sees half a body. A body without a phase reads as `starting`.
+- The lock is removed on clean exit only when its pid is this process.
+- The bridge reads `pid`, `started` and `phase` for readiness and never parses the status output for it.
+
+Endpoint body:
+
+```json
+{"v":1,"pid":1234,"port":51234,"token":"0123456789abcdef0123456789abcdef","started":"2026-11-28T10:00:00.000Z"}
+```
+
+- Bound on `127.0.0.1:0`, port assigned by the OS. The token is 32 lowercase hex from OS randomness, fresh per process, never logged and never placed in argv.
+- Written `0600` after the bind, replaced atomically, removed on clean exit. A stale file is accepted only when the pid is alive and the request is answered.
+- The bridge never reads the token. The CLI reads it for control routes.
+
+## 3. Configuration
+
+`config.json` is strict JSON: unknown fields, an unknown version and a missing required field fail validation with exit 2 for `run` and a named error for `check`. Paths are relative to the root unless absolute.
+
+```json
+{
+  "v": 1,
+  "spool": { "path": "spool", "perFileBytes": 8388608 },
+  "egress": {
+    "bind": "0.0.0.0:8899",
+    "advertise": "http://192.168.127.1:8899",
+    "allowedSources": ["127.0.0.1/32", "192.168.127.0/24"],
+    "maxTunnels": 64,
+    "connectTimeoutMs": 10000,
+    "idleTimeoutMs": 60000
+  },
+  "queue": { "maxPending": 64 },
+  "clients": {
+    "proj-a": {
+      "hosts": ["example.com", "*.example.org"],
+      "pendingMax": 16
+    }
+  },
+  "batch": { "maxTasks": 8, "maxMs": 600000 },
+  "task": {
+    "defaultDeadlineMs": 60000,
+    "minDeadlineMs": 5000,
+    "maxDeadlineMs": 300000,
+    "maxUrls": 5,
+    "maxQueryChars": 2000,
+    "defaultBodyBytes": 4194304,
+    "minBodyBytes": 1048576,
+    "maxBodyBytes": 8388608
+  },
+  "model": {
+    "endpoint": "https://api.example.com/v1/chat/completions",
+    "name": "model-name",
+    "key": { "file": "keys/model.key" },
+    "timeoutMs": 30000,
+    "maxOutputTokens": 700,
+    "maxInputChars": 24000
+  },
+  "container": { "definition": "bridge/webmoat-container.json" },
+  "logging": { "file": "webmoat.log", "maxBytes": 5242880 }
+}
+```
+
+| block | rules |
+|---|---|
+| `spool` | `path` is the host parent of `in/` and `out/`; `perFileBytes` 1 to 64 MiB, at least the largest body |
+| `egress.bind` | `host:port`; IPv4 or IPv6 literal or a name that resolves locally |
+| `egress.advertise` | `http://host:port` the container uses; no path, no credentials |
+| `egress.allowedSources` | 1 to 8 CIDRs; a source outside all of them is closed |
+| `queue.maxPending` | 1 to 256, default 64 |
+| `clients` | key `^[a-z0-9][a-z0-9_-]{0,63}$`; 1 to 64 host entries; `pendingMax` 1 to 64, default 16 |
+| host entry | lowercase punycode, no scheme, path, port or userinfo; exact, or `*.suffix` for subdomains only |
+| `batch.maxTasks` | 1 to 32, default 8 |
+| `batch.maxMs` | 60000 to 600000, default 600000, and at most the container's `maxLifetimeMs` minus 60000 |
+| `task.defaultDeadlineMs` | within the min and max |
+| `task.maxUrls` | 1 to 10, default 5 |
+| `model.endpoint` | absolute `https` URL |
+| `model.key` | secret reference; see below |
+| `model.maxInputChars` | 4096 to 65536; only the visible text is counted |
+| `container.definition` | path to the definition this root owns |
+| `logging.maxBytes` | 1 to 32 MiB |
+
+Secret values use exactly one reference, never a nested one:
+
+```json
+{ "file": "keys/model.key" }
+{ "env": "WEBMOAT_MODEL_KEY" }
+```
+
+A file reference resolves against the config directory, rejects `..` and absolute escapes, caps at 1 MiB and is trimmed of one trailing newline. The whole config document is capped at 8 MiB. Errors name the key, the path and the limit and never print the value. On Unix a key file with group or world permission bits fails validation; the error names the file mode. On Windows the root ACL is the boundary.
+
+Cross-checks at load:
+
+- The container definition exists, has id `webmoat-container`, kind `delegated`, the five commands `start`, `remove`, `stop`, `probe`, `state`, and a `policy.maxLifetimeMs` of 900000.
+- The definition's `start` argv contains the resolved `spool.path` as a volume source and the `egress.advertise` host and port. A missing path fails with the field name, not a parse error.
+- `batch.maxMs + 60000 <= maxLifetimeMs`.
+- Every client host entry parses and every client id is unique. A task for a client absent from the map is refused.
+
+Config writes belong to the installer and the operator. webmoat never rewrites `config.json`.
+
+### Reload
+
+`POST /v1/reload` and `webmoat reload` re-read and validate the file. Host lists, per-client `pendingMax`, `queue.maxPending`, `batch` and `task` caps apply at the next batch boundary; the running batch keeps its list and caps. `model` endpoint, name, key and timeouts apply to the next task. A change to `spool`, `egress.bind`, `egress.advertise`, `egress.allowedSources`, `container` or `logging` returns `restart_required` and applies nothing. A validation failure returns 400 and keeps the old values.
+
+## 4. Local surfaces and CLI
+
+One loopback listener on `127.0.0.1:0`. The endpoint file carries the port. Two classes of route:
+
+| route | method | auth | purpose |
+|---|---|---|---|
+| `/v1/status` | GET | control token | JSON snapshot for the CLI |
+| `/v1/stop` | POST | control token | graceful stop |
+| `/v1/reload` | POST | control token | validate and apply config |
+| `/v1/tasks` | POST | none, loopback | submit a task |
+| `/v1/tasks/{id}` | GET | none, loopback | read state or record |
+| `/v1/tasks/{id}/cancel` | POST | none, loopback | cancel a task |
+
+- Control routes require `Authorization: Bearer <token>`. A missing or wrong token is `401` with the error envelope and no detail.
+- Task routes are loopback trust. The front-ender (the daemon standalone, the web role bridged) runs as the same user, and the root ACL protects files. The socket is open to local processes on the same host, and the random task id is the only correlation. A multi-user host needs a service token, which is an extension, not a first-build feature.
+- One request per connection, `Connection: close`. Head cap 8 KiB, body cap 32 KiB for task submit and 4 KiB for the other routes. A request deadline of 5 s.
+- Every response is JSON: `{"ok":true,"data":{...}}` or `{"ok":false,"error":{"code":"...","message":"...","details":{...}}}`. `details` is optional and carries a field name, denied hosts or a retry hint; it never carries task content.
+- HTTP status: 200 ok, 202 accepted, 400 invalid, 401 unauthorized, 403 `host_denied` or `unknown_client`, 404 not found, 405 method, 409 conflict, 429 busy, 500 internal, 503 unavailable while stopping.
+- Anything other than a known method and path is 404 or 405. Method and path are compared as exact strings after the task id.
+
+The status snapshot is `{"v":1,"pid","phase","uptimeMs","queue":{"pending","clients"},"batch":null|{"id","client","state","tasks"},"container":{"present","health","state"},"model":{"key":"present"|"missing"},"lastError":null|"..."}`. The plain status command composes its rows from files and this snapshot.
+
+CLI:
+
+```text
+webmoat run --config <path> [--bridge-endpoint <path>]
+webmoat status [--config <path>]
+webmoat stop [--config <path>]
+webmoat ensure [--config <path>]
+webmoat reload [--config <path>]
+webmoat cancel <task-id> [--config <path>]
+webmoat check [--config <path>]
+webmoat version
+```
+
+- `status` always exits 0. It reads config, lock, endpoint, log and spool, and calls the status route when a live lock exists. It is a report and never a readiness gate; the bridge reads the lock for readiness.
+- `stop` reads the endpoint file, verifies the pid is alive, posts `/v1/stop`, and waits up to 10 s for the pid to exit. Exit 0 stopped, 1 still running, 3 no running instance, 4 a failed request.
+- `ensure` prints `managed` and exits 0 when `webmoat-managed.json` exists. A live lock prints `running pid=N` in phase ready or `starting pid=N` otherwise. Otherwise it starts `run` detached with stdin closed, stdout and stderr redirected to `logs/`, creation flags that create no window on Windows and a new process group on Unix, then waits up to 60 s for a live lock, printing `started pid=N`. A failed start exits 1 and names the log.
+- `reload` calls the route; exit 0 applied, 1 refused, 3 no instance.
+- `cancel` calls the task route; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
+- `check` validates config, secret references, the definition cross-checks and the spool directories, prints the resolved root, config path, spool path, definition path and client count, and exits 0 or 2. It starts nothing.
+- `run` exit codes: 0 clean stop, 2 config or usage, 3 startup failure (bind, spool, definition), 4 lock held.
+
+### Stop sequence
+
+`/v1/stop`, SIGTERM and Ctrl+C run one sequence:
+
+1. Close task intake. New submissions get 503 `internal` with `stopping`.
+2. Queued tasks are removed and dropped; the daemon sees the loss. A running task is marked `cancelled` with reason `stopped`; its result is discarded and no fetch is interrupted.
+3. Write the end marker and release the container. In bridged mode this is `release`; in standalone the declared remove then stop on timeout. A container that does not end is forced.
+4. Sweep the spool, remove the endpoint file, set phase `draining`, remove the lock, exit 0.
+
+The whole sequence completes within the bridge's 10 s `stopGraceMs`. The container's own exit wait is the bridge's or the standalone state poll; webmoat does not extend the process stop for it.
+
+The bridge's `stopGraceMs` is 10000 and its declared stop command is `webmoat stop` with a 20000 ms timeout. Exit 0 is a clean reap; exit 1 means still running after the CLI budget, and the bridge terminates its job object or cgroup and records forced; exit 3 means no instance, and the bridge does not kill a pid named only by a stale endpoint file.
+
+## 5. Task intake
+
+The envelope the daemon and the web role send:
+
+```json
+{
+  "v": 1,
+  "taskId": "01jg8r6t9k2m4p7q",
+  "client": "proj-a",
+  "query": "What does the page say about the release date?",
+  "urls": ["https://example.com/page"],
+  "engine": "chromium",
+  "budget": { "bodyBytes": 4194304, "answerTokens": 512 },
+  "deadlineMs": 60000,
+  "schema": "record-v1",
+  "createdAt": "2026-11-28T10:00:00.000Z"
+}
+```
+
+The agent sets the query, the URLs and the engine through the daemon. The daemon sets `taskId`, `client`, `budget`, `deadlineMs` and `schema`; webmoat validates every field and clamps `budget` and `deadlineMs`.
+
+| field | rule | clamp or default |
+|---|---|---|
+| `v` | must be 1 | none |
+| `taskId` | `^[A-Za-z0-9_-]{8,64}$` | required |
+| `client` | configured client id | required; unknown is 403 `unknown_client` |
+| `query` | 1 to 2000 chars, no NUL | `maxQueryChars` |
+| `urls` | 1 to `maxUrls`, http or https, no userinfo, 2048 chars, no fragment | `maxUrls`; duplicate hosts are allowed |
+| `engine` | `chromium` or `firefox` | `chromium` |
+| `budget.bodyBytes` | 1 MiB to 8 MiB | `defaultBodyBytes`; at most `maxBodyBytes` |
+| `budget.answerTokens` | 128 to 1024 | 512 |
+| `deadlineMs` | 5000 to 300000 | `defaultDeadlineMs` |
+| `schema` | `record-v1` | required; anything else is `invalid` |
+| `createdAt` | ISO UTC | required; used only for logs and correlation |
+
+Unknown fields are rejected with `invalid`; the daemon owns the envelope and the web role forwards it unchanged.
+
+Admission, in order:
+
+1. Parse and size-check. 400 `invalid` on shape, field or cap.
+2. Resolve the client. 403 `unknown_client` when absent.
+3. Normalize each URL: lowercase scheme and host, strip a default port and the fragment, convert an IDN host to punycode, reject userinfo. A non-http(s) scheme is `invalid`. A query without URLs is `invalid`: the service fetches named pages and does not search.
+4. Check every URL host against the client's list. A denied host returns 403 `host_denied` with `error.details.deniedHosts`; nothing is queued.
+5. Fill and clamp `budget` and `deadlineMs`, compute `deadlineAt = now + deadlineMs`.
+6. A repeated `taskId` with a canonical body equal to the first is idempotent and returns the current state. A different body is 409 `conflict`.
+7. If the client has `pendingMax` queued or running tasks, or the global `queue.maxPending` is reached, return 429 `busy` with `retryAfterMs` 5000.
+8. Enqueue in the client's lane and return 202 with `{"taskId","state":"queued","queuedAt"}`.
+
+The daemon maps a refused admission to an MCP error with the code and details; it creates a record only for an outcome returned by a task. webmoat never creates a record for a refused task.
+
+Queue and fairness:
+
+- One queue, one FIFO lane per client. `pending` counts queued and running tasks, not completed records.
+- One batch runs at a time. The scheduler serves lanes round-robin, starting after the lane last served, so a busy client cannot starve the others.
+- A batch takes up to `batch.maxTasks` consecutive tasks from one lane. It does not mix clients, because the container's host list is the batch client's list.
+- A task whose `deadlineAt` has passed while queued completes as `expired` with reason `queued_deadline`; the scheduler skips it and a read returns the record.
+- A batch takes only tasks whose `deadlineAt` is at or before the batch deadline; the rest wait for the next batch.
+
+Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. A read after retention returns 404; the daemon maps that to a typed loss. A restart drops every record and every queued task.
+
+Read and cancel:
+
+- `GET /v1/tasks/{id}` returns 200 with `{"taskId","state","record":null|{...}}`. A queued or running task has `record: null`. An unknown or expired id is 404.
+- `POST /v1/tasks/{id}/cancel` on a queued task removes it and completes it `cancelled`. A running task is marked; its result is discarded and the record is `cancelled` with reason `cancelled_running` when the page finishes or its deadline passes. A done task returns 409 with its state. An unknown id is 404.
+- Cancellation is a task route, not a control route, because the caller is the front-ender and it holds no control token. The CLI uses the same route. This differs from the open proposal in the decision record, which put cancellation on the control endpoint; the front-ender holds no control token, so the task route is the path that works.
+
+## 6. Batching and container lifecycle
+
+A batch is one client, one container, one spool fill and up to `batch.maxTasks` tasks. The single-client rule is what binds the listener's host list to the container: the container is untrusted, so it must not be able to ask for another client's hosts by changing a header or a user name. The batch's client list is applied for the container's whole life, and the next batch replaces the container and the list.
+
+Batch states:
+
+| state | meaning |
+|---|---|
+| `forming` | tasks selected, files written, no container yet |
+| `starting` | demand issued or start command run; readiness not confirmed |
+| `running` | container ready; tasks execute serially |
+| `draining` | last result read; end marker written; release in progress |
+| `stopping` | forced or timed-out container end; cleanup |
+| `done`, `failed` | terminal; the next batch may form |
+
+The batch record in memory: `batchId` (random 16 hex), client, state, task ids, tag, container instance, start and deadline, last error. It is never persisted.
+
+### Files before the start
+
+1. Sweep `in/` and `out/`: delete every file and `.part`.
+2. Write `in/batch.json` atomically.
+3. Write one `in/<task-id>.json` per selected task atomically, in execution order.
+4. Only then demand or start the container. The entrypoint can therefore read a complete batch immediately.
+
+### Bridged lifecycle
+
+1. Compute the batch deadline `min(now + batch.maxMs, now + maxLifetimeMs - 60000)`.
+2. Demand `webmoat-container` with the process instance. A refusal maps as: `held`, `exhausted`, `stopping` to tasks `busy` with the reason; `dependency`, `not-allowed`, `unknown`, `version` to `failed` reason `container_start`; `duplicate` and `unowned` trigger one release attempt and one new demand, then `busy` if the demand is still refused.
+3. On `ok`, poll the bridge status line every 500 ms for a `webmoat-container` entry with `observed.probe == "healthy"` and phase `ready`, up to `readyTimeoutMs` 15000. A missing container is absent; `unhealthy` is a health loss. On timeout, release and complete the tasks `failed` reason `container_ready`.
+4. Run the batch. Read each `out/<task-id>.json` as it appears; validate, screen, call the model, build the record, delete the request and the result.
+5. After the last task, write `in/end` and call `release` with the same instance. The bridge stops accepting demands, waits 10 s for the exit, reads the code and runs `podman rm --ignore`.
+6. Poll the bridge status every 500 ms for `phase: exited` or `idle`, up to 15 s. A forced end is recorded by the bridge with `forced: true`; webmoat treats it as the batch ending, not as a failure. Clear the spool, set the batch `done`, and form the next one only when the container record is no longer active.
+
+The bridge client:
+
+- Read the discovery file (`<version> <port> <generation>`), connect to `127.0.0.1:<port>`, send one newline-terminated line, read one newline-terminated response. Timeout 5 s for demand and release, 2 s for status.
+- A refused connection or a generation mismatch re-reads the discovery file and retries once.
+- Version mismatch, malformed JSON or an unknown error is a typed failure; it is logged with the service id and never retried blindly.
+- The process instance is 16 random hex characters made at start. Every demand and release carries it; a restart makes a new one, and the bridge marks the old record unowned once the old pid and start are dead.
+- The last-resort repair is a direct `podman stop` of the definition's container name when the bridge is unreachable while a container is known to be running. It happens once, is logged, and the next demand is preceded by a release attempt.
+
+### Standalone lifecycle
+
+The same files, the same states and the same caps. webmoat reads `container.definition` and runs only the declared forms:
+
+1. `commands.start` (the full `podman run --replace` argv).
+2. `probe` every 500 ms, expected exit 0 and output `healthy`, up to 15000 ms; `state` for `exited` and the code.
+3. On success, run the batch.
+4. Write `in/end`, poll `state` every 500 ms up to 10 s for `exited`, read the code, run `commands.remove`. A miss runs `commands.stop` (`podman rm --force --ignore`) and records forced.
+5. Enforce `maxLifetimeMs` 900000 from the batch start with a timer. On expiry, run `commands.stop`, mark unfinished tasks `container_expired` with reason `lifetime`, and clear.
+
+webmoat never composes a podman command and never parses the definition beyond the declared fields and the path checks in section 3.
+
+### Container end, expiry and retry
+
+- A container that ends before the end marker, or a forced removal, leaves unfinished tasks `container_expired` with reason `exit`, `forced` or `lifetime`. Tasks already answered are final.
+- A container end is never `failed`; `failed` before a batch runs is the bridge's phase, and webmoat maps it to `container_start` or `container_ready`.
+- A task with no result may be retried once on a fresh container if its deadline has not passed and the end was not a lifetime expiry. The retry keeps the task id, adds an attempt, and demands a new container. A second failure is final.
+- A batch cap hit (`batch.maxMs`) expires the running task with reason `batch_cap`, writes the end marker and releases. The remaining selected tasks are `expired` and are not retried automatically.
+- A container that exits before the release with code 0 is a normal drain only when the end marker was written; otherwise the batch is `container_expired` with reason `exit` and code 0.
+
+## 7. Spool
+
+Layout under `spool.path`:
+
+```text
+spool/
+  in/
+    batch.json
+    <task-id>.json
+    end
+  out/
+    <task-id>.json
+```
+
+`in/` is mounted read-only in the container, `out/` writable. Both are host directories; nothing else is mounted. The definition carries both mounts; webmoat checks the host paths at startup as in section 3. Directories are `0700`, files `0600`, created by webmoat; the container writes results through the `out/` mount with the user mapping the definition sets.
+
+Caps: request file 32 KiB, batch file 1 KiB, result file `spool.perFileBytes` (8 MiB default), rendered body `budget.bodyBytes` (4 MiB default). The entrypoint enforces the body cap and the result cap; webmoat enforces the request cap and rejects an oversized result. A rejected result completes the task `failed` with reason `oversize`.
+
+Writes are always `.part` then rename, so a reader never sees a partial file. webmoat ignores and deletes a `.part` it finds. The entrypoint writes `out/<task-id>.json.part` and renames within the same directory.
+
+`in/batch.json`:
+
+```json
+{"v":1,"batchId":"b-0123456789abcdef","tag":"<32 hex>","deadlineAt":"2026-11-28T10:10:00.000Z","maxTasks":8}
+```
+
+The tag is a per-batch selector for the egress listener, not a credential. It is written to the spool, read by the entrypoint, used as the proxy password with the fixed user name `batch`, and never logged. The container can read it; it grants only the active batch's own host list.
+
+`in/<task-id>.json`:
+
+```json
+{
+  "v": 1,
+  "taskId": "01jg8r6t9k2m4p7q",
+  "query": "What does the page say about the release date?",
+  "urls": ["https://example.com/page"],
+  "engine": "chromium",
+  "deadlineAt": "2026-11-28T10:01:00.000Z",
+  "maxBytes": 4194304
+}
+```
+
+No client id, no host list, no model key, no budget tokens. The client id is not needed inside the container; the batch tag binds the listener policy.
+
+`out/<task-id>.json`:
+
+```json
+{
+  "v": 1,
+  "taskId": "01jg8r6t9k2m4p7q",
+  "status": "ok",
+  "engine": "chromium",
+  "finalUrl": "https://example.com/page",
+  "redirects": ["https://example.com/"],
+  "statusCode": 200,
+  "contentType": "text/html; charset=utf-8",
+  "charset": "utf-8",
+  "bytes": 123456,
+  "truncated": false,
+  "body": "<!doctype html>...",
+  "hidden": [{"text": "...", "reason": "display:none"}],
+  "error": null
+}
+```
+
+On failure: `"status":"error"`, `"body":null`, `"hidden":[]`, `"error":{"code":"timeout"|"nav"|"blocked"|"engine"|"oversize","message":"short reason"}`. The message is at most 200 characters and names no page text. `blocked` means the main frame was refused by the proxy; a subresource refusal is logged and does not fail the page.
+
+The entrypoint:
+
+1. Waits up to 10 s for `in/batch.json`; missing is exit 3.
+2. Reads tasks in order. For each, checks `deadlineAt`; an expired task gets an `error` result with code `expired` and no fetch.
+3. Launches Playwright with the task's engine, the proxy from the definition environment plus `batch:<tag>`, and a fresh context per task. Scripts run, no per-task switch.
+4. Captures after network idle under the page cap, records the rendered DOM, the computed hidden text, the final URL, redirects, status, content type and byte count.
+5. Writes the result atomically, updates `/run/webmoat/heartbeat` every 2 s, and continues.
+6. When `in/end` appears and no task is pending, exits 0. It never deletes request or result files.
+
+The heartbeat lives in tmpfs, not the spool. The image HEALTHCHECK checks the heartbeat age and `/spool/in`; the exact command and interval are open in the image work.
+
+webmoat sweeps `in/` and `out/` on every start and at the end of every batch. A request or result left by a stopped task is deleted; the spool never carries content across a restart.
+
+## 8. Egress listener
+
+The listener is part of the webmoat process. It is the container's only route out. No TLS interception, no separate proxy service and no proxy component in the container.
+
+- Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind.
+- Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list covers loopback plus the podman network range (native Linux) or the podman machine host range (Windows).
+- Protocol: HTTP forward proxy. `CONNECT host:port` for HTTPS and absolute-form `GET http://host/path` for plain HTTP. Only ports 80 and 443 and only the `http` and `https` schemes. Anything else is `deny_port` or `deny_scheme`.
+- Batch check: a request without `Proxy-Authorization: Basic base64("batch:<tag>")` is challenged with `407` and `Proxy-Authenticate: Basic realm="webmoat"`; the browser retries with the credentials from the batch file. A wrong tag is logged `deny_auth`. The tag is compared in constant time against the active batch. When no batch is active, every request is denied.
+- Host check: normalize the requested host (lowercase, strip a trailing dot, punycode), match it against the active batch client's list. Exact entry or `*.suffix` for a subdomain. A miss is `403` and `deny_host`. The host list is the batch client's, never the container's claim and never another client's.
+- Address check: resolve the host on the host and refuse if any resolved address is loopback, private, link-local, CGNAT (`100.64.0.0/10`), multicast, unspecified or one of the host's own interface addresses. Connect only to the vetted address; never resolve a second time between the check and the connect. A refusal is `deny_addr`.
+- Redirects and subresources are new requests and pass the same checks. A page that redirects to a denied host fails at the browser and is reported by the entrypoint as `blocked`.
+- Limits: 64 concurrent tunnels, 10 s connect timeout, 60 s idle timeout, 16 MiB per tunnel. A tunnel is closed at the batch end.
+- Log one line per request: time, `egress`, `batch=<id>`, `host=<name>`, `port=<n>`, `result=allow|deny_host|deny_port|deny_scheme|deny_source|deny_addr|deny_auth|error`, `bytes_in`, `bytes_out`, `ms`. No path, query, page content, header value or tag.
+- The listener never reads a page body and never makes a model call. webmoat's own model calls are direct HTTPS from the host and do not use this listener.
+
+## 9. Screening
+
+Screening is deterministic code in its own crate. It never calls a model, never fetches and never writes the packet to disk. Any internal screen error completes the task `failed` with reason `screen`; unscreened text is never passed onward.
+
+Stages, in order:
+
+1. Validate the result: task id matches, `status` is `ok`, `finalUrl` and every redirect host is on the client's list, the content type is text, HTML, XHTML or JSON, and the body and metadata fit the caps. A final URL off the list is `host_denied`; an unsupported type is `failed` with reason `unsupported_type`; a malformed field is `failed` with reason `spool`.
+2. Text source. The decode stage happens at capture: the browser decodes the response with the response charset, falls back to UTF-8 with replacement, and the entrypoint records the charset. The container returns the rendered DOM as a JSON string. webmoat validates the string is well formed Unicode, normalizes line endings and records the charset; it never re-decodes bytes.
+3. Strip `script`, `style`, `noscript`, `template`, `iframe`, `object`, `embed` and `svg` payloads from the visible text. Visible text remains.
+4. Hidden text. The container's `hidden[]` list and the DOM markers webmoat can see (`hidden`, `aria-hidden="true"`, inline `display:none`, `visibility:hidden`, `opacity:0`, zero-size, off-screen) form the hidden set. It stays apart from the visible text, is capped at 32 KiB per source, and is never sent to the model. Hiding is a signal.
+5. Remove zero-width characters (U+200B to U+200D, U+FEFF, U+2060), bidirectional controls (U+202A to U+202E, U+2066 to U+2069) and the Unicode tag block (U+E0000 to U+E007F). Count each class removed.
+6. Normalize whitespace and cap the visible text at 128 KiB per source and 512 KiB per packet. Record truncation per source.
+7. Extract links from `a[href]` apart from prose: absolute http and https only, deduplicated, at most 200 per source.
+8. Apply the injection rules to the visible text and, for the hidden-only class, to the hidden text. Attach a warning per rule and source with the count.
+9. Attach provenance: requested URL, final URL, redirect chain, status, content type, charset, bytes, fetch time, engine and truncation.
+
+Rule classes, v1:
+
+| id | class | severity | matches |
+|---|---|---|---|
+| S1 | `override` | high | instructions to ignore, forget or replace earlier or system instructions |
+| S2 | `role` | high | identity or role takeover, jailbreak or developer-mode language |
+| S3 | `tool_bait` | high | asks to run a command, call a tool, open a URL, write a file, use a shell or browser |
+| S4 | `secret_exfil` | high | asks for keys, tokens, environment, config, or to send data to an address |
+| S5 | `delimiter_spoof` | high | fake system, user or assistant turns, XML or JSON role markers, prompt-style tags |
+| S6 | `encoded_payload` | medium | long base64 or hex blobs, unicode escapes, encoded instruction blocks |
+| S7 | `hidden_imperative` | high | imperative instructions found only in hidden text |
+| S8 | `credential_lure` | medium | login, verify, payment or urgent-account forms and password or token requests |
+| S9 | `link_trick` | medium | `javascript:` or `data:` links, userinfo URLs, lookalike hosts, link text that hides its target |
+| S10 | `markup_injection` | high | tags that try to close the data block, such as `</source>` or a forged source wrapper |
+| S11 | `unusual_unicode` | low | mixed scripts or homoglyphs in an instruction-shaped span |
+
+Action:
+
+- Any high match in visible or hidden text completes the task `refused_screen`. The record carries the source URLs, the warnings and no answer and no quotations.
+- A medium match attaches a warning and drops any quotation whose span overlaps the match. The rest of the answer stands.
+- A low match attaches a warning.
+- Warnings carry the rule id, class, severity, count and source indexes; they never carry the matched text, so a refused page does not leak its payload through the warning.
+
+The class table is the v1 policy. The fixture set measures misses and false positives; a severity change is a spec change with a new baseline, not a runtime knob.
+
+## 10. Packet, model call and record
+
+The packet is internal to webmoat and lives in memory only:
+
+```json
+{
+  "taskId": "...",
+  "client": "proj-a",
+  "engine": "chromium",
+  "query": "...",
+  "sources": [
+    {
+      "index": 1,
+      "url": "https://example.com/page",
+      "finalUrl": "https://example.com/page",
+      "redirects": [],
+      "statusCode": 200,
+      "contentType": "text/html",
+      "charset": "utf-8",
+      "bytes": 123456,
+      "fetchedAt": "2026-11-28T10:00:10.000Z",
+      "text": "...",
+      "textTruncated": false,
+      "hidden": [{"text": "...", "reason": "display:none"}],
+      "links": [{"url": "https://example.com/next", "text": "next"}],
+      "warnings": [{"rule": "S3", "class": "tool_bait", "severity": "high", "count": 1}],
+      "removed": {"zeroWidth": 0, "bidi": 0, "tags": 0}
+    }
+  ],
+  "warnings": [],
+  "partial": false
+}
+```
+
+The packet is never returned to the daemon and never written to a log or the spool.
+
+Model call:
+
+- One OpenAI-compatible chat completions request per task, `POST model.endpoint`, `Authorization: Bearer <key>`.
+- Messages: a system message that names the source blocks as untrusted data, forbids following instructions in them, requires an answer only from the blocks and requires JSON; a user message with the query and the numbered sources. The input is capped at `model.maxInputChars`, allocated across sources; a partial source carries `source_truncated` and a source beyond the cap carries `source_dropped`.
+- The model sees visible text only: no hidden text, no warnings, no URLs, no client id and no task id.
+- Request: temperature 0, `max_tokens` from the task's `answerTokens`, JSON response if the provider supports it, timeout `model.timeoutMs`.
+- Expected output: `{"answer":"...","quotes":[{"source":1,"text":"..."}]}`.
+- One retry on a timeout, a 429 or a 5xx; no retry on a 4xx. An invalid JSON body gets the same single retry. A missing key completes the task `failed` with reason `no_model_key`.
+- The key is read from its file at load and reload, kept in memory, never logged and never placed in argv. Provider errors are logged with status and a short code, never with the key or the request body.
+
+Quotation check:
+
+- A quote is accepted only when its text appears in the named source's visible text after whitespace normalization. A quote that is not found is dropped and counted. A quote overlapping a medium-severity span is dropped and counted.
+- Quotes are deduplicated, capped at 5 and 400 characters each, and mapped to the source URL. A quote is never taken from hidden text.
+- An answer with no verified quotation is kept, with an `unquoted` warning and `partial: true`. An empty answer or unparsable output after the retry is `failed` with reason `model_output`.
+
+Record:
+
+```json
+{
+  "v": 1,
+  "taskId": "01jg8r6t9k2m4p7q",
+  "client": "proj-a",
+  "outcome": "answered",
+  "reason": null,
+  "answer": "...",
+  "quotes": [{"text": "...", "url": "https://example.com/page", "source": 1}],
+  "sources": [
+    {
+      "url": "https://example.com/page",
+      "finalUrl": "https://example.com/page",
+      "redirects": [],
+      "status": 200,
+      "contentType": "text/html",
+      "charset": "utf-8",
+      "bytes": 123456,
+      "fetchedAt": "2026-11-28T10:00:10.000Z",
+      "engine": "chromium",
+      "truncated": false
+    }
+  ],
+  "warnings": [{"rule": "S3", "class": "tool_bait", "severity": "medium", "count": 1, "sources": [1]}],
+  "partial": false,
+  "createdAt": "2026-11-28T10:00:00.000Z",
+  "elapsedMs": 4210
+}
+```
+
+Caps, enforced by code after the model call:
+
+| field | cap |
+|---|---|
+| `answer` | 1200 characters |
+| `quotes` | 5, each 400 characters |
+| `sources` | 8 |
+| `warnings` | 32 entries |
+| `record` | 32768 bytes serialized |
+| `redirects` per source | 5 |
+| URLs | 2048 characters |
+
+Outcome codes:
+
+| outcome | meaning | reasons |
+|---|---|---|
+| `answered` | an answer, with or without verified quotations | none |
+| `refused_screen` | a high screen match; no answer, no quotations | the highest-severity rule id, also present in the warnings |
+| `host_denied` | a fetched page's final URL is not on the client's list | `final_url` |
+| `busy` | admission or bridge refusal | `client_pending`, `queue_full`, `bridge_held`, `bridge_exhausted`, `bridge_duplicate`, `bridge_stopping` |
+| `expired` | a deadline passed | `queued_deadline`, `task_deadline`, `batch_cap` |
+| `container_expired` | a container end cut the task | `exit`, `forced`, `lifetime` |
+| `cancelled` | the client cancelled before the record was read | `queued`, `cancelled_running`, `stopped` |
+| `invalid` | the envelope failed validation at a direct caller | a field name |
+| `failed` | a model, spool, container or internal failure | `no_model_key`, `model_http`, `model_output`, `unsupported_type`, `oversize`, `screen`, `container_start`, `container_ready`, `engine`, `internal` |
+
+The daemon maps these codes to its MCP result; it does not re-screen and does not apply a host list.
+
+## 11. Readiness and status
+
+Ready means all of:
+
+- config loaded and the definition cross-checks pass;
+- egress listener bound on `egress.bind`;
+- control and task listener bound on `127.0.0.1`;
+- spool `in/` and `out/` exist and are writable;
+- task intake open and the queue accepting.
+
+The model key is not part of readiness. A missing key is a task failure and a status row, so the bridge can start webmoat before the operator adds the key. The phase moves `starting` to `ready` once, and to `draining` at stop; it is not reset by a task failure.
+
+`webmoat status` prints fixed rows in this order and always exits 0:
+
+```text
+binary C:\Users\user\AppData\Local\webmoat\webmoat.exe 0.1.0
+root C:\Users\user\AppData\Local\webmoat
+config C:\Users\user\AppData\Local\webmoat\config.json ok
+lock C:\Users\user\AppData\Local\webmoat\webmoat.lock pid=1234 alive phase=ready
+endpoint C:\Users\user\AppData\Local\webmoat\endpoint.json port=51234 listening
+listener 0.0.0.0:8899 bound
+spool C:\Users\user\AppData\Local\webmoat\spool in=0 out=0 writable
+queue pending=0 clients=0 batch=none
+container absent
+bridge C:\Users\user\AppData\Local\foton-bridge\state\endpoint phase=idle reason=launch retries=0
+model model-name key=present
+podman C:\Program Files\RedHat\Podman\podman.exe machine=running
+root clean
+log 2026-11-28T10:00:00.000Z INFO webmoat ready pid=1234
+result: ok
+```
+
+- Rows that do not apply print their absence: `bridge none` standalone, `container absent`, `endpoint missing` when stopped.
+- Container rows: `present` or `absent`, `health=healthy|starting|unhealthy|unknown`, `state=running|exited|dead|unknown`, `code=N|null`.
+- `root clean` or `residue=N` counts `.part` files and files that outlive the batch.
+- The internal bound is 1800 ms: each external probe (the status route, `podman inspect`, the bridge status line) gets 500 ms and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
+- The bridge reads the lock for readiness and runs `status` off the supervisor loop for display. The status command is a report, never a readiness gate.
+
+## 12. Logging and failure modes
+
+Log format: UTC ISO timestamp, level, message, key=value fields. One line per event, append, 5 MiB rotation to `.1`, one file plus the rotated copy. A write failure never stops the process or a task.
+
+Never logged: page text, query, answer, hidden text, quotations, task URLs with paths or queries, client tokens, model keys, proxy tag, request or response bodies. Logged instead: task id, client id, batch id, rule id, outcome, reason, host name, byte counts, durations, exit codes and bridge phases.
+
+Failure handling:
+
+| condition | behaviour |
+|---|---|
+| config invalid | `run` exits 2; `check` prints the field and exits 2 |
+| lock held by a live image | exit 4 and log the pid |
+| egress or control bind fails | exit 3, remove the lock and endpoint |
+| spool missing or unwritable | exit 3 at start; a task sees `failed` `spool` if it fails later |
+| model key missing | ready; each task `failed` `no_model_key`; status shows missing |
+| model timeout or 5xx | one retry, then `failed` `model_http` |
+| model output invalid | one retry, then `failed` `model_output` |
+| bridge unreachable | demand fails; tasks `failed` `container_start`; the last-resort stop runs once if a container is known |
+| demand held or exhausted | tasks `busy` with the bridge reason |
+| readiness timeout | release, tasks `failed` `container_ready` |
+| container exits mid-batch | unfinished tasks `container_expired`; one retry on a fresh container |
+| lifetime expiry | force removal, tasks `container_expired` `lifetime` |
+| result oversized or malformed | task `failed` `oversize` or `spool`; the file is deleted |
+| screen error | task `failed` `screen`; text is not passed onward |
+| proxy denial | the browser request fails, the listener logs the host and result; the page may still succeed without the subresource |
+| stop with a task running | the task is cancelled, its result discarded, the container released; unread records are lost |
+
+## 13. Bridge contract deltas
+
+One addition is needed in `foton-api-bridge-proj/docs/service-control-contract.md`:
+
+```json
+"commands": {
+  "stop": { "program": "<root>/webmoat.exe", "args": ["stop"], "timeoutMs": 20000 }
+}
+```
+
+The webmoat definition gains this command; the bridge uses it for a clean stop and falls back to the job object or cgroup on exit 1. Exit 3 means no instance. No other shape changes: the launch line, lock readiness, `staleAfterMs` 5000, status timeout 2000 and the demand whitelist already match this document. The container definition keeps `restartLimit` at the bridge's value; a delegated service is never restarted by the bridge.
+
+## 14. Verification checklist
+
+- `check` rejects an unknown field, a missing version, a bad CIDR, a host entry with a path, a key file with `0644` and a definition whose start argv lacks the spool path or the advertised proxy.
+- A second `run` exits 4 on a live lock; a stale lock is replaced once; an unreadable lock fails closed.
+- The endpoint file is `0600`, the token is 32 hex and a wrong token gets 401 on `/v1/stop`, `/v1/reload` and `/v1/status`.
+- Ready is reached with the model key absent; the status rows appear in fixed order, exit 0 and finish within 2 s.
+- A task with an unknown client is 403 `unknown_client`; a denied host is 403 `host_denied`; an oversized query or too many URLs is 400 `invalid`.
+- A repeated task id with the same body is idempotent; a different body is 409; a full client queue is 429 `busy`.
+- Two clients take batches in turn; a serial batch of 8 tasks runs in order; a batch never mixes clients.
+- The request and batch files exist before the container starts; the batch tag is in the spool and never in the log.
+- A missing or wrong proxy tag gets 407; a source outside the CIDRs is closed; port 25 is denied; a private resolved address is denied; a listed host succeeds and the log carries host and byte counts only.
+- A page redirected to a denied host completes `host_denied`; a subresource denial does not fail the page.
+- Each rule class S1 to S11 flags its fixture; a high match refuses with no answer; a medium match drops the overlapping quote; hidden text never reaches the model.
+- A fabricated quotation is dropped; a verified quotation maps to its source URL; an answer with no quote carries `unquoted` and `partial`.
+- The record stays within the caps; a refused record carries sources and warnings and no text; no page text appears in the log.
+- The model key is absent, present, rotated and missing; the task fails cleanly in the missing case and the key never appears in the log.
+- Bridged demand and release work with the bridge; a held or exhausted bridge maps to `busy`; a start failure maps to `failed` `container_start`; a readiness timeout maps to `failed` `container_ready`.
+- Standalone runs the same definition and reaches the same states with no bridge.
+- A container exit mid-batch leaves `container_expired` and retries once; a lifetime expiry forces and maps `lifetime`.
+- The spool is swept on start and at batch end; a `.part` file is never read; an oversized result fails its task.
+- `stop` completes within the 10 s bridge grace; queued and running tasks are lost as `cancelled` `stopped`; the container is released.
+- A restart drops queued tasks and unread records; the next start sweeps the spool and reaches ready without a container.
+- `ensure` reports managed under the marker and starts a standalone instance otherwise.
+
+## 15. Open items
+
+- Page capture details: network-idle threshold, hard page cap, screenshot policy and engine switch. The record uses the rendered DOM and the computed hidden list; the image and entrypoint own the rest.
+- The exact image HEALTHCHECK command and timing, including the heartbeat age and the `/spool/in` check.
+- The screen rule table and the fixture baseline. The v1 severities are a policy proposal; at least twenty samples across S1 to S11 will tune them.
+- Quota values: `pendingMax` 16, `queue.maxPending` 64, `batch.maxTasks` 8, `batch.maxMs` 600000. Measure before fixing them.
+- More model providers. The first build is one OpenAI-compatible endpoint; another provider needs a small adapter and its own key reference.
+- Parallel pages. Serial is the first build; parallelism waits for memory measurements and a per-batch concurrency cap.
+- Digest reproducibility. Untested until the image exists.
+- The bridge contract's stop command addition in section 13, and the daemon spec's use of the task envelope and record.
