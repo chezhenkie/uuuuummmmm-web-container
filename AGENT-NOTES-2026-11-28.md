@@ -140,9 +140,9 @@ fotonfrontend: deferred. The web role local task-forwarding endpoint and the cli
 
 ## Plan sync
 
-The accepted items are folded into `unified-internet-container.md`: the daemon and web role in the topology and components, the client id and per-client host lists, the answer record versus the internal packet, the wake path and dormancy, the sandboxed client, serial batch concurrency, scripts on, the release sequence and exited record with `forced`, the 5 s poll, the orphan cleanup, hybrid ownership and the install shapes, the definitions registration, the batch cap location, the service control contract name, and the failure modes. The plan's open items now point at this record for the service-level items.
+The accepted items are folded into `unified-internet-container.md`: the daemon and web role in the topology and components, the client id and per-client host lists, the token split, the answer record versus the internal packet, the wake path and dormancy, the sandboxed client, serial batch concurrency, scripts on, the release sequence and exited record with `forced`, the 5 s poll, the orphan cleanup, hybrid ownership and the install shapes, the definitions registration, the batch cap location, the service control contract name, and the failure modes. The plan's open items now point at this record for the service-level items.
 
-The flow page is rebuilt from the simpleflow template: fixed toolbar, nine themes, mode switch, brightness and saturation, and the print view. Three sections hold the request path, the attack path and the zone view; the daemon, web role, record and bridge appear in the cards and side blocks. The page is open for the user's check; the template owns the theme, toolbar and print checks.
+The flow page is rebuilt from the simpleflow template and accepted: fixed toolbar, nine themes, mode switch, brightness and saturation, and the print view. Three sections hold the request path, the attack path and the zone view; the daemon, web role, record, model keys and token owners appear in the cards and side blocks. The template owns the theme, toolbar and print checks.
 
 ## Next steps
 
