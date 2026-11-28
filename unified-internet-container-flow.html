@@ -175,7 +175,7 @@
 <main>
 
   <h1>Unified internet access container</h1>
-  <p class="sub">Agents ask, webmoat screens, the container fetches and holds no credential.</p>
+  <p class="sub">Agents ask their web role, webmoat screens, the container fetches and holds no credential.</p>
 
   <section class="diagram d1">
     <div class="head">
@@ -194,7 +194,7 @@
 
       <rect class="card" x="300" y="30" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="60">Task</text>
-      <text class="d" x="318" y="80">agent sends urls, budget and deadline</text>
+      <text class="d" x="318" y="80">the agent's web role sends the task</text>
 
       <rect class="focus" x="300" y="138" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="168">webmoat</text>
@@ -310,7 +310,7 @@
     <div class="head">
       <h2>zones: who holds what</h2>
     </div>
-    <p class="note">The container has internet access and nothing worth taking. webmoat has the credentials, and both leave through its egress listener.</p>
+    <p class="note">The container has internet access and nothing worth taking. webmoat has the credentials, and the container leaves through its egress listener.</p>
     <svg viewBox="0 0 1040 592" role="img" aria-label="Five stage zone view from agents through webmoat, the container and its egress listener to allowlisted internet">
       <defs>
         <marker id="zoneHead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -326,7 +326,7 @@
       <text class="d" x="318" y="80">outside both zones, no internet route</text>
 
       <line class="arrow-a" x1="535" y1="100" x2="535" y2="128" marker-end="url(#zoneHeadA)"/>
-      <text class="cap" x="549" y="118">task record in, packet out</text>
+      <text class="cap" x="549" y="118">web role forwards task and packet</text>
 
       <rect class="focus" x="300" y="138" width="470" height="70" rx="3"/>
       <text class="t" x="318" y="168">webmoat</text>

@@ -10,17 +10,25 @@ Research work arrives as subtasks: fetch these pages, answer this question, retu
 
 Three zones, one supervisor.
 
-The container is the untrusted zone. It renders pages with ungoogled Chromium or Firefox under Playwright, and reaches the internet only through webmoat's proxy listener.
+The container is the untrusted zone. It renders pages with ungoogled Chromium or Firefox under Playwright, and reaches the internet only through webmoat's egress listener, a forward proxy for HTTP and HTTPS. That listener is part of webmoat's process: it is not a separate service and not a component inside the container.
 
-webmoat is the trusted zone: a single binary outside the container, split into isolated crates. It holds the model keys, makes the model calls, screens what comes back, owns the spool and runs the proxy listener that is the container's only route out. It asks the bridge to start and stop the container, and it is supervised by the bridge like the other long-lived services.
+webmoat is the trusted zone: a single binary outside the container, split into isolated crates. It holds the model keys, makes the model calls, screens what comes back, owns the spool and runs the egress listener that is the container's only route out. It asks the bridge to start the container and releases it when a batch ends; the bridge executes the stop. It is supervised by the bridge like the other long-lived services, which means it stops with them when the bridge goes dormant.
 
-The agents sit outside both. They ask webmoat a question about the internet and receive an answer; nothing in the request or the reply names a container, a proxy or a bridge.
+The agents sit outside both. They ask their web role, which forwards the question to webmoat and returns the answer; nothing in the request or the reply names a container, a proxy or a bridge.
 
-The bridge supervises webmoat and the container, and owns every TTL decision, including the container's. Start, health and restart follow the service rules.
+The bridge supervises webmoat and the container, and owns every TTL decision, including the container's. It starts webmoat when the web role wakes it, and starts or replaces the container when webmoat demands one. Start, health and restart follow the service rules.
 
-The container's network rules allow exactly one destination: webmoat's proxy port. Direct connections to port 80 and 443 are dropped, and DNS is answered only by that listener, with external resolvers blocked. Normal browsing inside the container works because the listener carries it; anything that tries to leave by another path fails.
+This plan is the authority for egress ownership: webmoat owns the listener, the listener is one process, there is no separate egress service, and there is no egress component inside the container.
 
-The listener can serve other local clients with their own host lists. One process means one log and one place to watch, and the container keeps no route out of its own.
+The container's network rules allow exactly one destination: webmoat's egress listener on the host. Direct connections to ports 80 and 443 are dropped, the container runs no resolver, and every request carries its host name to the listener. Normal browsing inside the container works because the listener carries it; anything that tries to leave by another path fails.
+
+The listener can serve other local clients with their own host lists. Each client enters through its own web role, which wakes webmoat and forwards the work. One process means one log and one place to watch, and the container keeps no route out of its own.
+
+### Entry path and dormancy
+
+Agents do not call webmoat. The client's web role is the only wake door: it is the child the dormant bridge keeps, and a wake already warms the services the client needs. webmoat is therefore an idle child that stops with the others, and the bridge starts it when the web role asks. Keeping webmoat resident would make it a second user-facing listener and a second wake door, and would need an exception in the bridge specification, which this project does not own; the forwarding hop is the smaller cost.
+
+Start order follows: web role resident, webmoat started by the bridge on a wake, container demanded by webmoat for a batch. Stop runs in reverse: the container is released first, then webmoat stops with the other idle children, and the web role stays.
 
 ## Why the agent stays outside
 
@@ -34,7 +42,7 @@ This is also why the container does not carry the injection scanner: a filter in
 
 Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and screenshots are files, so a graphical stack would add image size and idle processes without serving this workload.
 
-Node is the only extra runtime, because Playwright and Firecrawl need it. Python stays out unless a component proves it necessary. The image's scope is the two browsers, Playwright and Firecrawl, and nothing further.
+Node is the only extra runtime, because Playwright needs it and Firecrawl would. Python stays out unless a component proves it necessary. The target scope is the two browsers, Playwright and Firecrawl, and nothing further; the first build excludes Firecrawl (see Firecrawl).
 
 The base consumes no meaningful CPU at idle. Threads are consumed by the browsers: each runs a process per site and per renderer, and capture throughput stops improving at roughly four cores while memory becomes the limiting factor. Two to four vCPUs and six to eight gigabytes of memory fit this workload.
 
@@ -47,15 +55,17 @@ Visual checks of local pages run on the host browser, so nothing inside the cont
 | Ungoogled Chromium | default engine; pinned portable build at a fixed path |
 | Firefox | second engine; Playwright's patched build at the pinned Playwright revision |
 | Playwright | drives both engines for screenshots and rendered text |
-| webmoat | trusted single binary: model keys, screen, model calls, spool, egress listener, container lifecycle through the bridge |
+| webmoat | trusted single binary: model keys, screen, model calls, spool, egress listener in the same process, container lifecycle through the bridge |
 
-Chromium is the default engine. Firefox exists because some sites behave differently by engine, and a second rendering path costs one pinned build rather than a second stack. Playwright finds Chromium through `CHROMIUM_PATH` and uses its own Firefox build; a stock Firefox package cannot be substituted, because Playwright's Firefox speaks a patched protocol.
+The table has no egress proxy row, because there is no such component: the listener runs inside webmoat, and the container holds nothing that proxies traffic.
 
-webmoat is specified in its own document. This one describes only its place in the flow: it holds the model keys, supplies the host list to its own proxy listener, and is the only source of content for the agents. Its proxy listener is the only egress path, and the container is one of its clients.
+Chromium is the default engine. Firefox exists because some sites behave differently by engine, and a second rendering path costs one pinned build rather than a second stack. Playwright receives Chromium through the `executablePath` launch option; `CHROMIUM_PATH` is this project's variable and the launcher maps it to that option, because Playwright has no lookup of its own. Firefox is Playwright's own build at the pinned revision; a stock Firefox package cannot be substituted, because Playwright's Firefox speaks a patched protocol.
+
+webmoat is specified in its own document. This one describes only its place in the flow: it holds the model keys, supplies the host list to its own egress listener, and is the only source of content for the agents, which reach it through their web role. The listener is the container's only egress path, and the container is one of its clients.
 
 ## Firecrawl
 
-Firecrawl is not in the first build. A fixed entrypoint script reads task files in order, drives Playwright, writes results and idles until the batch ends; it makes no decisions and holds no state. Its backend sits behind one interface, so Firecrawl can join the image later without changing the task envelope or webmoat.
+Firecrawl is target scope, not first-build scope. A fixed entrypoint script reads task files in order, drives Playwright, writes results and waits for the end marker, then exits; it makes no decisions and holds no state. Its backend sits behind one interface, so Firecrawl can join the image later without changing the task envelope or webmoat.
 
 Until then, a development profile runs a fixture backend that returns recorded pages, so the screen, the packet and the failure paths can be exercised without a crawl stack. The fixture backend never enters the shipped image.
 
@@ -63,15 +73,17 @@ Firecrawl returns when the workload needs site-level crawling or Markdown conver
 
 ## Network behaviour
 
-Outbound access is ordinary HTTP and HTTPS, carried by webmoat's proxy listener. Playwright and the browsers are configured with its address and cannot connect without it, because the host firewall drops their direct attempts.
+Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener. Playwright and the browsers are configured with its address and cannot connect without it, because the host firewall drops their direct attempts.
 
-The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client: the container's holds the scraping targets, the package registries used during the build, and nothing else, while another local service has its own list. A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
+The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client: the container's holds the scraping targets and nothing else, while another local service has its own list. Package registries belong to the build, which runs under its own network policy and is not part of the runtime list; the running container needs no apt, npm or release host. A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
+
+Name resolution: the container has no local resolver and no nameserver. Its `/etc/resolv.conf` lists none, Chromium runs with `--host-resolver-rules="MAP * ~NOTFOUND"` and DNS over HTTPS disabled, and Firefox runs with the proxy set for every protocol and an empty no-proxy list. Names therefore travel in the request to the listener, which resolves them on the host. A program that insists on resolving locally fails, and nothing falls back to a second path.
 
 For this container the listener applies destination policy and nothing more. It does not read page bodies; the screen that reads them runs in webmoat on the returned bytes, where it can attach warnings to a packet.
 
 No TLS interception. The listener tunnels HTTPS after checking the target host name, so it sees names and byte counts, not page content. Screening happens on the returned bytes inside webmoat. Terminating TLS would break certificate pinning and place the listener inside the trust boundary of every site, which is a poor trade for content it already receives in clear form.
 
-Inbound traffic: nothing is published from the container. It reaches out through the listener and returns its results to webmoat.
+Inbound traffic: nothing is published from the container. It reaches out through the listener and returns its results to webmoat. Readiness is checked from the host, so no health port is published either; see Container lifetime.
 
 ## Content pipeline
 
@@ -95,7 +107,7 @@ Nothing leaves the container except a fetch result addressed to webmoat. webmoat
 
 webmoat keeps the model keys and makes the model calls. The container never sees a credential, and the agents never see raw fetched bytes.
 
-A result crosses on the spool. webmoat writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body. webmoat validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; webmoat and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so webmoat and the container share a host; a split across hosts belongs to the lifecycle interface that stays open.
+A result crosses on the spool. webmoat writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body. webmoat validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; webmoat and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so webmoat and the container share a host; a split across hosts is outside this interface.
 
 ## Injection handling
 
@@ -114,7 +126,7 @@ No screen detects every injected instruction. The design assumes some hostile te
 - One spool directory from the host, split into `in/` for task requests, read-only, and `out/` for results, writable. No other mount, no home directory, no repository, no container socket, no host credentials.
 - Memory, CPU and process limits, so a runaway browser cannot starve the host.
 - The browser profile lives in tmpfs and disappears with the container.
-- The container keeps no task data across its life: the browser profile and temporary files are tmpfs. Task files live in the host spool and are deleted once webmoat has read them, at the task deadline and on every webmoat start. The bridge's TTL policy sets the container's life, and a container runs per batch.
+- The container keeps no task data across its life: the browser profile and temporary files are tmpfs. Task files live in the host spool and are deleted once webmoat has read them, at the task deadline and on every webmoat start. The bridge's maximum lifetime is a backstop, and a container runs per batch: it is created or replaced before the batch and removed after it; see Container lifetime.
 
 The container is not a virtual machine. The kernel is shared, so a kernel exploit leaves it. Treat it as containment of ordinary compromise, which is what a browser in the internet path produces, not as a boundary against a targeted attacker.
 
@@ -124,35 +136,44 @@ Base: minimal `ubuntu:26.04`, pinned by digest. The browser and Playwright depen
 
 Build stages:
 
-1. System packages for the browsers, from pinned Ubuntu repositories.
+1. System packages for the browsers, from a dated Ubuntu snapshot.
 2. Node and the Playwright package at fixed versions.
 3. Ungoogled Chromium from a pinned package source or portable build at a fixed path, and Playwright's Firefox build at the revision matching the pinned Playwright package.
 4. A build-time smoke test: render a local data URL in both engines, write a PNG from each, compare each size against a threshold, and fail the build below it.
 
-Versions are pinned, the Firefox build is the revision Playwright expects, and the finished image is referenced by digest. The build runs detached with logs, since it exceeds a minute.
+Versions are pinned, the Firefox build is the revision Playwright expects, and the finished image is referenced by digest. Two builds from the same pins give one digest only when the inputs and the image metadata are fixed: the apt sources point at a dated Ubuntu snapshot rather than the moving archive, every download (Node, Playwright, the Chromium build and the Firefox build) is pinned by checksum, and the build passes `--source-date-epoch` and `--rewrite-timestamp` so the image configuration carries the snapshot date instead of the build time. The build runs under its own network policy, separate from the runtime allowlist: it may reach the snapshot archive, the Node distribution host, the npm registry and the Chromium and Firefox release hosts, and none of those is in the container's runtime list. The build runs detached with logs, since it exceeds a minute.
 
 ## Task flow
 
-1. webmoat accepts a subtask from an agent: URLs or a query, a browser engine, a budget, a deadline and the output schema.
-2. webmoat writes task files into the spool and demands a start; the container fetches through the listener and writes results back to the spool.
+1. webmoat accepts a subtask forwarded by the agent's web role: URLs or a query, a browser engine, a budget, a deadline and the output schema.
+2. webmoat writes task files into the spool and demands a start; the bridge creates or replaces the container, which fetches through the listener and writes results back to the spool.
 3. Results return to webmoat, which screens them and builds packets.
 4. webmoat makes the model calls, or hands packets to the agents according to its own policy.
-5. webmoat stops the container when the queue is empty, or the bridge's idle expiry ends an abandoned one, and the audit record stays until it is cleared.
+5. webmoat releases the container when the queue is empty or the batch cap is reached; the bridge executes stop and removal. The maximum lifetime ends a container webmoat abandoned by crashing or hanging, and the audit record stays until it is cleared.
 
 ## Container lifetime
 
-The bridge sets the lifetime from the container's service definition: an idle expiry of fifteen minutes measured from the start request. A batch is capped at ten minutes and webmoat stops the container when the batch ends, whether the queue drained or not. It does not renew demand, because every start resets the bridge's crash budget, and a repeated ping would hide a crash loop. Expiry therefore lands only on a batch that webmoat abandoned by crashing or hanging.
+One container per batch. The bridge creates it before the batch with `podman run --replace`, so a leftover container from a crash is replaced rather than reused, and removes it with `podman rm` after the release. The create-and-replace path runs only at the demand edge, and a repeated demand while the service is active changes nothing, so the replace never meets a live batch.
 
-Every task carries its own deadline, shorter than the batch cap and enforced by webmoat and by the entrypoint, so a slow page is cut off by the task rather than by expiry. Expiry in the middle of a task is a defined failure: webmoat records the bridge phase, marks the task `container_expired`, ignores any `.part` file and may retry once on a fresh container. The values live in the bridge's service definition; the container cannot extend its own life.
+The lifetime is a maximum, not an idle timer. It is fixed at the demand edge at fifteen minutes and never renewed: a status read, a heartbeat or a repeated demand does not move it. A batch is capped at ten minutes, so the fifteen minutes are a backstop over the batch cap and apply only to a batch that webmoat abandoned by crashing or hanging. The values live in the bridge's service definition; the container cannot extend its own life.
+
+Readiness is the container's health status from `podman inspect`, not a TCP connect. The image defines a HEALTHCHECK that proves the entrypoint is alive and the spool is mounted; it reads the request directory and checks a heartbeat the entrypoint updates in tmpfs, and it does not render a page. Healthy means that check passes. Nothing is published, so no port can be probed, and a healthy egress listener would say nothing about the container.
+
+A container that ends a batch by itself is noticed before the maximum lifetime. webmoat writes an end marker into the spool when the queue drains or the cap is reached, and the entrypoint drains its queue and exits 0. The bridge reads `.State.Status` and `.State.ExitCode` from `podman inspect` on its supervision poll, whose interval is well under the maximum lifetime. An exit before a release ends the batch: the bridge records the code, removes the container, and webmoat reconciles its tasks from the spool. The maximum lifetime is therefore a backstop for a container that neither exits nor is released, not the detector for a normal end.
+
+Every task carries its own deadline, shorter than the batch cap and enforced by webmoat and by the entrypoint, so a slow page is cut off by the task rather than by the lifetime. A lifetime that ends mid-task is a defined failure: webmoat records the bridge phase, marks the task `container_expired`, ignores any `.part` file and may retry once on a fresh container; the retry demands a new container, which the replace creates.
+
+webmoat releases the container; the bridge executes stop. The one exception is the repair for an unreachable bridge: webmoat may run `podman stop` itself as a last resort, and it releases before the next demand so the bridge reconciles its record before anything starts.
 
 ## Failure modes
 
 - webmoat down: every fetch fails fast, and the bridge reports the service down. This is intended, since a permissive fallback would defeat the design.
 - Host list too narrow: pages load without their subresources, and the log names each denied host.
-- Browser crash under memory pressure: the task fails with a report; the container is recreated rather than repaired in place.
+- Browser crash under memory pressure: the task fails with a report; the container is removed and replaced rather than repaired in place.
 - Screen unavailable: the task stops rather than passing unscreened content onward, because the screen is the only barrier before an agent.
 - Container returns a malformed or oversized result: webmoat rejects it, logs the reason and keeps the task marked failed rather than partially successful.
-- Container expires mid-task: webmoat reports `container_expired` with the bridge phase, discards partial files and may retry once on a fresh container.
+- Container ends mid-task by maximum lifetime: webmoat reports `container_expired` with the bridge phase, discards partial files and may retry once on a fresh container.
+- Container exits before release with a non-zero code: the bridge records a failed batch, removes the container, and webmoat marks the unfinished tasks failed.
 - Spool residue: requests and results left by a stopped task are deleted by webmoat's startup sweep and when the task ends.
 
 ## Verification checklist
@@ -166,14 +187,18 @@ Every task carries its own deadline, shorter than the batch cap and enforced by 
 - Both engines launch from their configured paths and render the smoke page.
 - The root filesystem reports read-only; the spool result directory is the only writable path and the request directory is read-only.
 - Resource limits hold under a deliberate browser loop.
-- A container stopped mid-task leaves no readable result and webmoat reports a defined expiry failure.
+- A stopped container fails readiness while the egress listener still answers, so the probe cannot pass on the listener alone.
+- A name lookup inside the container fails; a fetch succeeds only when the host name reaches the listener.
+- A create after a simulated crash replaces the stale container instead of starting it.
+- A container that exits after the end marker is recorded as exited and removed before the maximum lifetime.
+- A container stopped mid-task leaves no readable result and webmoat reports a defined lifetime failure.
 - A webmoat restart removes leftover request and result files.
 - The screen fixture set, at least twenty samples across the categories above, produces the expected flags, with misses recorded as a baseline.
 - A packet carries provenance, warnings and truncation markers for a page that triggers each.
 - The agent-facing record refuses a secret-shaped string, an oversized field and a non-allowlisted source URL.
-- The image builds twice from the same pins and yields the same digest.
+- The image builds twice from the same pins, with the dated snapshot and the fixed timestamp flags, and yields the same digest.
 
 ## Open decisions
 
 1. Whether the browser may execute scripts from fetched pages at all, or whether scripting is enabled per task. Static pages need no scripts; application pages usually do.
-2. Container lifecycle interface: the bridge owns supervision and TTL, so webmoat needs a uniform way to ask for a start and a stop and to read status, and an expiry in the middle of a task has to produce a defined failure. The protocol is shared with the bridge project and is bigger than this container: the image and the screen can be built without it, and webmoat cannot be completed until it is settled.
+2. Container lifecycle details: demand, release, status, observe and expiry come from the proxy control contract, and this plan fixes the probe (health status from `podman inspect`) and the per-batch container (create or replace before the batch, remove on release). Two details stay open until the image and webmoat exist: the exact HEALTHCHECK command and the exit-status mapping for a container that ends a batch by itself. The contract's TCP probe and its `podman start` and `podman stop` commands have to be revised to match this model.
