@@ -1,12 +1,14 @@
 # Agent-facing web service: decisions 2026-11-28
 
-Status: decision record for the service above webmoat. It supersedes the raw session notes of the same date. `unified-internet-container.md` remains normative; items marked Accepted are ready to fold into it. Cross-project answers come from the bridge and ntfy reviews of 2026-11-28.
+Status: decision record for the service above webmoat. It supersedes the raw session notes of the same date. `unified-internet-container.md` remains normative; the accepted items are folded into it. Cross-project answers come from the bridge and ntfy reviews of 2026-11-28.
 
 ## Scope and chain
 
-The service is the agent-facing daemon, placeholder `web-agent`, above webmoat. It owns the MCP surface, admission, task records and the client-facing result. It holds no browser, no web credential and no screen.
+The service is the agent-facing daemon, placeholder `web-agent`, above webmoat. It owns the MCP surface, admission, client tokens, task records and the client-facing result. It holds no browser, no web credential and no screen.
 
 Chain: agent to daemon (MCP) to web role (wake and forward) to webmoat to browser container. The bridge supervises webmoat and the container, keeps the web role and the daemon resident, and has no user-facing listener. The daemon never calls the bridge directly; the web role is the only wake door and the only task forwarder.
+
+Standalone is the same stack without the bridge or the web role: the daemon calls webmoat over loopback, webmoat owns the container, and the OS service manager or the ensure watchdog starts the processes. Both shapes are permanent; the shape is install state, not a runtime mode.
 
 The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL and restart. webmoat owns the batch: intake, release, retry and screening. Each reads the other's status: the bridge reads webmoat's lock and status command; webmoat reads the bridge record for phase, deadline, reason and retries. Where they differ, the bridge's process and container observation wins for liveness; webmoat's status wins for batch and queue state. The definition is the install-time contract; runtime state travels on the status channels.
 
@@ -109,47 +111,48 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 
 ## Open
 
-1. Cancellation mechanism in the web role and daemon contract. Proposed: queued only, running to deadline.
-2. Web role forwarding endpoint: transport, endpoint file, caps and tests. Deferred; owner `fotonfrontend-proj`. The standalone direct path is the first build; the bridged daemon path waits for this.
-3. Exact task envelope fields the agent may set.
-4. Binary, root and tool names.
-5. Exact HEALTHCHECK command and timing after the image exists.
-6. Token issuance and rotation CLI details.
-7. Page capture details: network-idle threshold, hard cap, screenshot policy.
-8. Bridge definition registration: who adds the printed `bridge/` path to the bridge config, the operator or a bridge command.
+Settled with the ntfy records:
+- Bridge definitions: the installer writes and prints `<root>/bridge/`; the operator runs `foton-bridge definitions add <path>`, which updates the config atomically and reloads. The installer never edits the bridge config; a duplicate id is refused at load. This closes the old registration item.
+- Held-lock exit: 4, as this record already says. ntfy's sibling paragraph still says 2 and is the outlier.
+- Managed shape: `install --no-autostart`, one marker per root, `ensure` prints `managed`, the bridge runs `run` directly, no adoption, and a marker or record mismatch is reported and settled by an install with the matching mode. An install runs with the bridge stopped. The podman machine starts before the first demand, by the bridge in bridged mode and by `ensure` or the unit pre-start standalone, with no step on Linux.
+- Container exception: the bridged last-resort `podman stop` stays, because a batch must not outlive a dead bridge; the next bridge reconciles from podman state. It is the one deliberate divergence from ntfy, whose relay never touches its container.
+
+Still open, with the ntfy reading as the proposal:
+
+1. Process stop and task cancellation. Adopt ntfy's stop route: a `stop` verb over the loopback control endpoint, a small admin CLI, declared as `commands.stop`; 10 s grace, then group termination. The bridge contract declares no stop command for webmoat or web-agent today. Residual: the request shape, and how the daemon drains or drops unread results on stop. Cancellation stays separate: queued tasks are removed, running tasks go to deadline; the web role forwards the cancel.
+2. Ready condition. ntfy separates ownership (pid, exe, started), dependent readiness (`phase=ready`) and health (heartbeat age). Define webmoat ready as listener bound, spool mounted and intake open, and web-agent ready as the MCP listener bound and the lock written. Residual: whether to add a heartbeat line for health or declare process liveness the only signal; the status command stays display-only.
+3. Task envelope fields. Unchanged; ntfy has no analogue. The agent sets URLs or query and engine; the server clamps budget and deadline.
+4. Binaries and install. Apply ntfy's role split: webmoat, web-agent, a deploy binary for install, remove and definitions, and an admin binary for stop, status and tokens. Residual: one deploy binary for both roots or one per service, since the bridge contract speaks of a web installer and a daemon installer; and whether token mint is a deploy or admin verb.
+5. Token CLI. Adopt ntfy's auth rules: strict JSON, idempotent apply and status, dry-run, 0600 or root ACLs, atomic write, print the path or a prefix and never the secret, mint separate from rotate and revoke. The model differs: many hashed client entries, revoke by deleting the entry. Residual: the list and rotate verbs and their output.
+6. Config secrets. Adopt ntfy's one-reference rule: one `{env:NAME}` or `{file:path}` per value, 1 MiB value and 8 MiB document caps, resolution against the config directory, and errors that name the key, path and limit but never the value. Model keys live in files outside the config.
+7. Healthcheck and status timing. The image HEALTHCHECK checks the tmpfs heartbeat and `/spool/in`; fix its interval once the image exists. Declare the status command's internal bound and a larger bridge timeout, as ntfy does with 8 s health GET, 10 s per platform command and a 30 s timeout. Probe semantic state, never a port.
+8. Web role forwarder. Deferred to `fotonfrontend-proj`; the envelope and the client id pass-through are its contract. The standalone direct path is the first build; the bridged daemon path waits for this.
+9. Page capture. Unchanged: network-idle threshold, hard page cap, screenshot policy, engine switch.
+10. Digest reproducibility. Unchanged until the image builds twice from the same pins.
 
 ## Cross-project record
 
-Bridge accepted: drop `egress-proxy` and its dependency; health probe as a declared command; start `podman run --replace`; stop `podman rm --force --ignore`; exited record; standalone is outside the contract and the bridge owns the container only in bridged mode; helpers generic; mount in the definition; loopback trust; wake action; two kept children; daemon definition accepted in the contract. Exit mapping accepted as the exited record with `exitCode`, `exitedAt` and `forced`, with webmoat mapping the batch outcome; the bridge's release deadline and 10 s wait accepted; the unowned-after-restart cleanup accepted in the contract, which marks a dead owner's record unowned and lets the new instance release and remove it. The contract now matches this note: plain-text status command with the lock, `stopGrace` 10000 and launch `run --config ... --bridge-endpoint`. The ntfy record's web-container sibling paragraph still says a status file and a 15 s stop; correct those. B1 choice: option 1, the daemon is a bridge child with a remote MCP listener and the web role stays the browser entry and wake door. Naming: contract renamed to the service control contract, no `gate`. Definitions: the web installer writes them under the app root's `bridge/` directory, keyed by id; the bridge config lists the directories, a duplicate id is refused at load, and the bridge never generates the podman command. The relationship is two-way: the bridge owns lifecycle, webmoat owns the batch, and each reads the other's status. The bridge agent note is marked superseded.
+Bridge accepted: drop `egress-proxy` and its dependency; health probe as a declared command; start `podman run --replace`; stop `podman rm --force --ignore`; exited record; standalone is outside the contract and the bridge owns the container only in bridged mode; helpers generic; mount in the definition; loopback trust; wake action; two kept children; daemon definition accepted in the contract. Exit mapping accepted as the exited record with `exitCode`, `exitedAt` and `forced`, with webmoat mapping the batch outcome; the bridge's release deadline and 10 s wait accepted; the unowned-after-restart cleanup accepted in the contract, which marks a dead owner's record unowned and lets the new instance release and remove it. The contract now matches this note: plain-text status command with the lock, `stopGrace` 10000 and launch `run --config ... --bridge-endpoint`. The ntfy record's web-container sibling paragraph now matches on plain status, `staleAfterMs` 5000 and the 10 s grace; it still says the web stack exits 2 on a held lock, against this record's 4. B1 choice: option 1, the daemon is a bridge child with a remote MCP listener and the web role stays the browser entry and wake door. Naming: contract renamed to the service control contract, no `gate`. Definitions: the web installer writes them under the app root's `bridge/` directory, keyed by id; the bridge config lists the directories, a duplicate id is refused at load, and the bridge never generates the podman command. The relationship is two-way: the bridge owns lifecycle, webmoat owns the batch, and each reads the other's status. The bridge agent note is marked superseded.
 
 ntfy reusable: `run`/`ensure`/`status`; root with environment override; lock; endpoint file; install and remove; previous swap; config write-once; tasks and units; the five minute ensure; plain-text status; token file rules; stdio MCP pattern. Not reusable for this project: the relay's long-lived container pattern, the ntfy token, discovery, SSE, asks and forms, and the VBS podman machine start in bridged mode, where the bridge owns it. The ntfy container is stopped with `podman stop`, started or repaired with `ntfy-deploy apply`, reuses a healthy container, recreates a stopped one and keeps a persistent cache volume. The web container is per batch: `run --replace` at the demand edge, no reuse, no cache volume, one spool mount. Adopted: lock-held exit 4, install flag with marker, ensure reports managed, no content in logs or persistent state, in-memory results with a typed loss. Contract renamed to `docs/service-control-contract.md`; ntfy has no old-name references. No open blocker.
 
 fotonfrontend: deferred. The web role local task-forwarding endpoint and the client id pass-through are required for bridged mode; without it the daemon cannot reach webmoat without violating the plan. The standalone direct path is the first build.
 
-## Changes for the plan
+## Plan sync
 
-1. Insert the daemon into the topology and components; the chain is agent to daemon to web role to webmoat.
-2. Replace the per-client web role entry in line 25 with the daemon entry and the client id carried to webmoat; keep the web role as the wake door and forwarder.
-3. Line 29: the wake path is web role to bridge wake action to webmoat.
-4. Lines 106 and 151: fix the record to the answer and remove the packet alternative.
-5. Lines 156 to 166: add the release sequence, the exited record with `forced`, the 5 s poll and the orphan cleanup.
-6. Line 203: scripts on, post-script capture, no per-task switch.
-7. Add the daemon section or a reference to its spec, and the web role forwarder dependency.
-8. Rename the contract reference to `docs/service-control-contract.md`.
-9. Add the sandboxed client profile to the agent section, and state serial batch concurrency in the task flow.
-10. Failure modes: a non-zero container exit is an exited record with webmoat's batch verdict, not a bridge-level failed batch; a forced end is `forced: true`.
+The accepted items are folded into `unified-internet-container.md`: the daemon and web role in the topology and components, the client id and per-client host lists, the answer record versus the internal packet, the wake path and dormancy, the sandboxed client, serial batch concurrency, scripts on, the release sequence and exited record with `forced`, the 5 s poll, the orphan cleanup, hybrid ownership and the install shapes, the definitions registration, the batch cap location, the service control contract name, and the failure modes. The plan's open items now point at this record for the service-level items.
+
+The flow page is rebuilt from the simpleflow template: fixed toolbar, nine themes, mode switch, brightness and saturation, and the print view. Three sections hold the request path, the attack path and the zone view; the daemon, web role, record and bridge appear in the cards and side blocks. The page is open for the user's check; the template owns the theme, toolbar and print checks.
 
 ## Next steps
 
-1. Fold the accepted items into `unified-internet-container.md` using the changes above.
-2. Write the webmoat specification: listener and per-client host lists, denial reading, screen stages and rule classes, packet schema, agent record caps, spool lifecycle, model calls, status rows.
-3. Write the daemon specification: CLI, root, lock, status, endpoint, token mint and revoke, task records, MCP schema and error codes, stdio shim, cancellation, quotas.
-4. Define the task envelope and the result record: fields, clamps, answer, quotations, source URLs, warnings, provenance, caps, outcome codes.
-5. Settle names: binary, root, MCP server and tool names, install commands.
-6. Define page capture: network-idle threshold, hard page cap, screenshot policy, engine switch.
-7. Define the healthcheck command and timing, then build the image, run the two-engine smoke test, and build twice for the digest.
-8. Build the screen fixture set, at least twenty samples, and record the miss rate.
-9. Set quota values and the fair scheduling policy.
-10. Render and check the flow page at narrow and wide widths, both themes and print.
-11. Ask the bridge who adds the printed `bridge/` directory to its `definitions` array; tell ntfy to correct the sibling paragraph.
-12. Update the handoff at session end.
+1. Write the webmoat specification: listener and per-client host lists, denial reading, screen stages and rule classes, packet schema, agent record caps, spool lifecycle, model calls, status rows.
+2. Write the daemon specification: CLI, root, lock, status, endpoint, token mint and revoke, task records, MCP schema and error codes, stdio shim, cancellation, quotas.
+3. Define the task envelope and the result record: fields, clamps, answer, quotations, source URLs, warnings, provenance, caps, outcome codes.
+4. Settle names: binary, root, MCP server and tool names, install commands.
+5. Define page capture: network-idle threshold, hard page cap, screenshot policy, engine switch.
+6. Define the healthcheck command and the status command's timing, then build the image, run the two-engine smoke test, and build twice for the digest.
+7. Build the screen fixture set, at least twenty samples, and record the miss rate.
+8. Set quota values and the fair scheduling policy.
+9. Recheck the flow page after further changes at narrow and wide widths, both themes and print.
+10. Update the handoff at session end.
