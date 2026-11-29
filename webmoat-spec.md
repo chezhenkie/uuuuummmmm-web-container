@@ -1,6 +1,6 @@
 # webmoat specification
 
-Status: design specification, 2026-11-28. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/service-control-contract.md`.
+Status: design specification, 2026-11-28. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions and `06-web-stack.md` for the lifecycle.
 
 ## 1. Place in the stack
 
@@ -40,7 +40,7 @@ Root resolution: `WEBMOAT_HOME`, else `%LOCALAPPDATA%\webmoat` on Windows and `~
 | `keys/` | model key files, `0600`; the installer creates the directory, never a key |
 | `bridge/webmoat.json` | bridge definition for the process |
 | `bridge/webmoat-container.json` | bridge definition for the container; also read standalone |
-| `webmoat-managed.json` | managed-install marker for `ensure` |
+| `webmoat-managed.json` | managed-install marker `{"version":1,"mode":"managed","by":"bridge"}` for `ensure` |
 | `logs/webmoat-stdout.log`, `logs/webmoat-stderr.log` | `ensure` child output, 1 MiB rotation |
 
 There is no state file. The queue, the batch record, the screen counters and the completed records live in memory. A restart loses them; the spool is swept on start. Task metadata is the daemon's; webmoat must not become a second task store.
@@ -74,7 +74,7 @@ Endpoint body:
 ```json
 {
   "v": 1,
-  "spool": { "path": "spool", "perFileBytes": 8388608 },
+  "spool": { "path": "spool", "perFileBytes": 16777216 },
   "egress": {
     "bind": "0.0.0.0:8899",
     "advertise": "http://192.168.127.1:8899",
@@ -116,7 +116,7 @@ Endpoint body:
 
 | block | rules |
 |---|---|
-| `spool` | `path` is the host parent of `in/` and `out/`; `perFileBytes` 1 to 64 MiB, at least the largest body |
+| `spool` | `path` is the host parent of `in/` and `out/`; `perFileBytes` 1 to 64 MiB, at least the largest body plus the result envelope |
 | `egress.bind` | `host:port`; IPv4 or IPv6 literal or a name that resolves locally |
 | `egress.advertise` | `http://host:port` the container uses; no path, no credentials |
 | `egress.allowedSources` | 1 to 8 CIDRs; a source outside all of them is closed |
@@ -130,6 +130,7 @@ Endpoint body:
 | `model.endpoint` | absolute `https` URL |
 | `model.key` | secret reference; see below |
 | `model.maxInputChars` | 4096 to 65536; only the visible text is counted |
+| `model.maxOutputTokens` | provider output cap; the call uses the smaller of it and `budget.answerTokens` |
 | `container.definition` | path to the definition this root owns |
 | `logging.maxBytes` | 1 to 32 MiB |
 
@@ -144,7 +145,7 @@ A file reference resolves against the config directory, rejects `..` and absolut
 
 Cross-checks at load:
 
-- The container definition exists, has id `webmoat-container`, kind `delegated`, the five commands `start`, `remove`, `stop`, `probe`, `state`, and a `policy.maxLifetimeMs` of 900000.
+- The container definition exists, has id `webmoat-container`, kind `delegated`, the commands `start`, `remove` and `stop`, a top-level `probe` and `state`, and a `policy.maxLifetimeMs` of 900000.
 - The definition's `start` argv contains the resolved `spool.path` as a volume source and the `egress.advertise` host and port. A missing path fails with the field name, not a parse error.
 - `batch.maxMs + 60000 <= maxLifetimeMs`.
 - Every client host entry parses and every client id is unique. A task for a client absent from the map is refused.
@@ -269,7 +270,7 @@ Queue and fairness:
 - A task whose `deadlineAt` has passed while queued completes as `expired` with reason `queued_deadline`; the scheduler skips it and a read returns the record.
 - A batch takes only tasks whose `deadlineAt` is at or before the batch deadline; the rest wait for the next batch.
 
-Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. A read after retention returns 404; the daemon maps that to a typed loss. A restart drops every record and every queued task.
+Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode the bridge stops webmoat 60000 ms after the last release; the daemon fetches a done record as soon as it completes, so the retention mainly bounds a direct caller. A read after retention returns 404; the daemon maps that to a typed loss. A restart drops every record and every queued task.
 
 Read and cancel:
 
@@ -354,7 +355,7 @@ spool/
 
 `in/` is mounted read-only in the container, `out/` writable. Both are host directories; nothing else is mounted. The definition carries both mounts; webmoat checks the host paths at startup as in section 3. Directories are `0700`, files `0600`, created by webmoat; the container writes results through the `out/` mount with the user mapping the definition sets.
 
-Caps: request file 32 KiB, batch file 1 KiB, result file `spool.perFileBytes` (8 MiB default), rendered body `budget.bodyBytes` (4 MiB default). The entrypoint enforces the body cap and the result cap; webmoat enforces the request cap and rejects an oversized result. A rejected result completes the task `failed` with reason `oversize`.
+Caps: request file 32 KiB, batch file 1 KiB, result file `spool.perFileBytes` (16 MiB default), rendered body `budget.bodyBytes` (4 MiB default). The entrypoint enforces the body cap and the result cap; webmoat enforces the request cap and rejects an oversized result. A rejected result completes the task `failed` with reason `oversize`.
 
 Writes are always `.part` then rename, so a reader never sees a partial file. webmoat ignores and deletes a `.part` it finds. The entrypoint writes `out/<task-id>.json.part` and renames within the same directory.
 
@@ -515,7 +516,7 @@ Model call:
 - One OpenAI-compatible chat completions request per task, `POST model.endpoint`, `Authorization: Bearer <key>`.
 - Messages: a system message that names the source blocks as untrusted data, forbids following instructions in them, requires an answer only from the blocks and requires JSON; a user message with the query and the numbered sources. The input is capped at `model.maxInputChars`, allocated across sources; a partial source carries `source_truncated` and a source beyond the cap carries `source_dropped`.
 - The model sees visible text only: no hidden text, no warnings, no URLs, no client id and no task id.
-- Request: temperature 0, `max_tokens` from the task's `answerTokens`, JSON response if the provider supports it, timeout `model.timeoutMs`.
+- Request: temperature 0, `max_tokens` from `min(budget.answerTokens, model.maxOutputTokens)`, JSON response if the provider supports it, timeout `model.timeoutMs`.
 - Expected output: `{"answer":"...","quotes":[{"source":1,"text":"..."}]}`.
 - One retry on a timeout, a 429 or a 5xx; no retry on a 4xx. An invalid JSON body gets the same single retry. A missing key completes the task `failed` with reason `no_model_key`.
 - The key is read from its file at load and reload, kept in memory, never logged and never placed in argv. Provider errors are logged with status and a short code, never with the key or the request body.
@@ -551,7 +552,7 @@ Record:
       "truncated": false
     }
   ],
-  "warnings": [{"rule": "S3", "class": "tool_bait", "severity": "medium", "count": 1, "sources": [1]}],
+  "warnings": [{"rule": "S3", "class": "tool_bait", "severity": "high", "count": 1, "sources": [1]}],
   "partial": false,
   "createdAt": "2026-11-28T10:00:00.000Z",
   "elapsedMs": 4210
@@ -582,7 +583,7 @@ Outcome codes:
 | `container_expired` | a container end cut the task | `exit`, `forced`, `lifetime` |
 | `cancelled` | the client cancelled before the record was read | `queued`, `cancelled_running`, `stopped` |
 | `invalid` | the envelope failed validation at a direct caller | a field name |
-| `failed` | a model, spool, container or internal failure | `no_model_key`, `model_http`, `model_output`, `unsupported_type`, `oversize`, `screen`, `container_start`, `container_ready`, `engine`, `internal` |
+| `failed` | a model, spool, container or internal failure | `no_model_key`, `model_http`, `model_output`, `unsupported_type`, `oversize`, `spool`, `screen`, `container_start`, `container_ready`, `engine`, `internal` |
 
 The daemon maps these codes to its MCP result; it does not re-screen and does not apply a host list.
 
@@ -610,7 +611,7 @@ listener 0.0.0.0:8899 bound
 spool C:\Users\user\AppData\Local\webmoat\spool in=0 out=0 writable
 queue pending=0 clients=0 batch=none
 container absent
-bridge C:\Users\user\AppData\Local\foton-bridge\state\endpoint phase=idle reason=launch retries=0
+bridge C:\Users\user\AppData\Local\foton-bridge\foton-bridge-state\endpoint phase=idle reason=launch retries=0
 model model-name key=present
 podman C:\Program Files\RedHat\Podman\podman.exe machine=running
 root clean
@@ -651,9 +652,9 @@ Failure handling:
 | proxy denial | the browser request fails, the listener logs the host and result; the page may still succeed without the subresource |
 | stop with a task running | the task is cancelled, its result discarded, the container released; unread records are lost |
 
-## 13. Bridge contract deltas
+## 13. Bridge contract
 
-One addition is needed in `foton-api-bridge-proj/docs/service-control-contract.md`:
+The webmoat definition in `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` carries the stop command:
 
 ```json
 "commands": {
@@ -661,7 +662,7 @@ One addition is needed in `foton-api-bridge-proj/docs/service-control-contract.m
 }
 ```
 
-The webmoat definition gains this command; the bridge uses it for a clean stop and falls back to the job object or cgroup on exit 1. Exit 3 means no instance. No other shape changes: the launch line, lock readiness, `staleAfterMs` 5000, status timeout 2000 and the demand whitelist already match this document. The container definition keeps `restartLimit` at the bridge's value; a delegated service is never restarted by the bridge.
+The stop mapping is in `06-web-stack.md` and matches section 4: exit 0 is a clean reap; exit 1 means still running after the CLI's 10 s wait, and the bridge terminates the process and records forced; exit 3 means no instance; any other non-zero is a command failure, and the bridge waits the grace, terminates and records forced. The launch line, lock readiness, `staleAfterMs` 5000, status timeout 2000 and the demand whitelist match this document. The container definition keeps `restartLimit` at the bridge's value; a delegated service is never restarted by the bridge.
 
 ## 14. Verification checklist
 
@@ -696,4 +697,4 @@ The webmoat definition gains this command; the bridge uses it for a clean stop a
 - More model providers. The first build is one OpenAI-compatible endpoint; another provider needs a small adapter and its own key reference.
 - Parallel pages. Serial is the first build; parallelism waits for memory measurements and a per-batch concurrency cap.
 - Digest reproducibility. Untested until the image exists.
-- The bridge contract's stop command addition in section 13, and the daemon spec's use of the task envelope and record.
+- The daemon spec's use of the task envelope and record, until the first live task.

@@ -1,6 +1,6 @@
 # web-agent specification
 
-Status: design specification, 2026-11-28. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/service-control-contract.md` for the bridge definition. `web-agent` is the name the bridge contract uses today; the naming step may rename it across the bridge, the installer and these documents.
+Status: design specification, 2026-11-28. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the bridge definition. `web-agent` is the name the bridge contract uses today; the naming step may rename it across the bridge, the installer and these documents.
 
 ## 1. Place in the stack
 
@@ -33,7 +33,7 @@ Root resolution: `WEB_AGENT_HOME`, else `%LOCALAPPDATA%\web-agent` on Windows an
 | `endpoint.json` | local control endpoint, pid, port and per-process token |
 | `web-agent.log` | log, one rotated copy |
 | `bridge/web-agent.json` | bridge definition for the process |
-| `web-agent-managed.json` | managed-install marker for `ensure` |
+| `web-agent-managed.json` | managed-install marker `{"version":1,"mode":"managed","by":"bridge"}` for `ensure` |
 | `logs/web-agent-stdout.log`, `logs/web-agent-stderr.log` | `ensure` child output, 1 MiB rotation |
 
 No question, answer, URL, quotation, page text, model key or host list is written to any of these files. `tasks.json` carries metadata only; `tokens.json` carries salted hashes and prefixes, never a raw token. The result cache is memory only.
@@ -156,6 +156,7 @@ Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absol
 | `mcp.maxBodyBytes` | 8192 to 1048576, default 32768 |
 | `mcp.maxInFlightPerClient` | 1 to 16, default 4 |
 | `mcp.requestsPerMinutePerClient` | 10 to 600, default 60 |
+| `mcp.maxConnections` | connection cap; default 64, above it the listener refuses the connection |
 | `forward.mode` | `bridged` or `standalone`; exactly one endpoint |
 | `forward.webRoleEndpoint` | bridged only; path to the web role endpoint file |
 | `forward.webmoatEndpoint` | standalone only; path to webmoat's `endpoint.json` |
@@ -293,11 +294,11 @@ Tools:
 
 - A tool success is `{"content":[{"type":"text","text":"<json>"}],"isError":false}`. The text is the record, or `{"taskId","state"}` while the task is not done.
 - `ask` returns the record when it is done inside the wait, otherwise the task id and `state: "running"`. `result` returns the record or the current state.
-- A record with `outcome` `refused_screen`, `host_denied`, `busy`, `expired`, `container_expired`, `cancelled`, `invalid` or `failed` is a successful tool result; the agent reads the outcome. Only transport, admission and lookup failures are tool errors.
+- A record with `outcome` `refused_screen`, `host_denied`, `busy`, `expired`, `container_expired`, `cancelled` or `failed` is a successful tool result; the agent reads the outcome. Only transport, admission and lookup failures are tool errors.
 - A tool error is `{"content":[{"type":"text","text":"<json>"}],"isError":true}` with `{"error":{"code","message","details"}}`. Codes: `invalid`, `busy`, `host_denied`, `not_found`, `lost`, `unavailable`, `internal`. `details` may carry `retryAfterMs`, `deniedHosts`, `taskId` or `reason`; it never carries page content.
 - A malformed JSON-RPC request, a missing `name` or a non-object `arguments` is a JSON-RPC `-32602` error. A well-formed `tools/call` whose arguments fail the tool's schema is a tool result with `isError: true` and code `invalid`.
 - The `ask` input has no client, task id, budget or deadline. The daemon supplies the client from the token, mints the task id, and sets the budget and deadline from its config. An unknown argument is `invalid`.
-- The record text is the v1 record from `webmoat-spec.md`, unchanged: `taskId`, `client`, `outcome`, `reason`, `answer`, `quotes`, `sources`, `warnings`, `partial`, `createdAt`, `elapsedMs`.
+- The record text is the v1 record from `webmoat-spec.md`, unchanged: `v`, `taskId`, `client`, `outcome`, `reason`, `answer`, `quotes`, `sources`, `warnings`, `partial`, `createdAt`, `elapsedMs`.
 - The stdio shim uses the same JSON-RPC and tool schemas.
 
 ## 7. Task flow
@@ -311,7 +312,7 @@ Tools:
 5. Persist metadata `queued`, then POST `/v1/tasks` to the forward target with a 5000 ms timeout.
 6. On 202, persist metadata `running` and poll `GET /v1/tasks/{id}` every `task.pollMs` up to `task.askWaitMs`.
 7. On a done record, fetch it, cache it, mark metadata `done` with the outcome and `read: true`, and return it. The record is consumed.
-8. On the wait expiring, return `{"taskId","state":"running"}` and leave the task for `result`.
+8. On the wait expiring, return `{"taskId","state":"running"}` and keep the task on the background poll; `result` reads the cached record.
 9. On a refused admission, map it as in the table below; no record is cached.
 10. On a forward transport error, return a tool error and mark the metadata `lost` with reason `forward`. The agent retries with a new task; no task id is reusable.
 
@@ -320,7 +321,7 @@ Tools:
 1. Authenticate and map the client.
 2. Look up the task by id. An unknown id, or a task owned by another client, is `not_found` with no detail.
 3. A cached record is returned and removed from the cache; metadata `read: true`. A second read is `not_found` with reason `consumed`.
-4. A running task triggers `GET /v1/tasks/{id}`: done returns and caches the record; still running returns `{"taskId","state":"running"}`; 404 marks the metadata `lost` and returns `lost`; a transport error returns `unavailable`.
+4. A running task is on the background poll; a direct `GET /v1/tasks/{id}` may return the record and cache it. Still running returns `{"taskId","state":"running"}`; 404 marks the metadata `lost` and returns `lost`; a transport error returns `unavailable`.
 5. A `lost` task returns `lost` with the recorded reason `restart`, `retention`, `evicted`, `forward` or `auth`.
 6. A `done` task with no cached record and `read: true` returns `not_found` with reason `consumed`; with `read: false` it is a state error and returns `lost` with reason `evicted`.
 
@@ -354,9 +355,9 @@ There is no cancel tool. The operator cancels through the control endpoint:
 1. `POST /v1/cancel` with the control token and `{"taskId":"..."}`.
 2. The daemon looks up the task and its client, then posts `/v1/tasks/{id}/cancel` to the forward target.
 3. A queued task returns `cancelled`: the daemon fetches the cancelled record, caches it, and marks metadata `done`, outcome `cancelled`, `read: false`.
-4. A running task returns `cancel_pending`: metadata `cancelRequested: true`; the daemon fetches the eventual record on `ask` or `result`. webmoat discards the result and returns `cancelled` when the page finishes or its deadline passes.
+4. A running task returns `cancel_pending`: metadata `cancelRequested: true`; the background poll fetches the eventual record, or `result` fetches it on demand. webmoat discards the result and returns `cancelled` when the page finishes or its deadline passes.
 5. A done task returns 409; the metadata is unchanged. An unknown task is 404.
-6. The CLI prints `cancelled`, `cancel_pending`, `done` or `not found` and exits 0, 0, 1 or 4.
+6. The CLI prints `cancelled`, `cancel_pending`, `done` or `not found` and exits 0, 0, 1 or 4; no running instance is exit 3.
 
 ## 8. Task records and results
 
@@ -381,11 +382,12 @@ There is no cancel tool. The operator cancels through the control endpoint:
 }
 ```
 
-- States: `queued`, `running`, `done`, `lost`. `done` carries the webmoat outcome or `busy`/`host_denied` for a refused admission; `lost` carries `restart`, `retention`, `evicted`, `forward` or `auth`.
+- States: `queued`, `running`, `done`, `lost`. `done` carries the webmoat outcome, or `busy`/`host_denied` when a refusal created no record; `lost` carries `restart`, `retention`, `evicted`, `forward` or `auth`.
 - Fields: task id, client, state, outcome, reason, created, updated, cancel requested, read. No query, URL, answer, quotation, warning, source or page text.
 - Cap `records.maxRecords` (1000 default); the oldest by `createdAt` is dropped on overflow. Writes are atomic through a temp sibling and a rename. A write failure logs and keeps the in-memory map; the next write retries.
 - The file is read at start. Every `queued` or `running` record becomes `lost` with reason `restart`, and every `done` record with `read: false` becomes `lost` with reason `restart`. A `done`, `read: true` record stays. This is the typed loss: a daemon restart never resurrects an unread result, even if webmoat still holds it.
 - The result cache is `taskId` to the record, memory only, at most `results.maxRecords` (512 default), retained `results.retentionMs` (300000 default) after it is fetched. The oldest is evicted first. Evicting an unread record marks the metadata `lost` with reason `retention`; the agent sees `lost`.
+- A task that `ask` returns as `running` stays on a background poll at `task.pollMs` until the record is fetched, the task is marked `lost`, or its deadline plus 5000 ms passes. A fetched record is cached with metadata `done`, `read: false`; `result` then reads the cache. The poll uses the same `GET /v1/tasks/{id}` route and does not extend the task.
 - A record is consumed by the first successful `ask` or `result` that returns it; the cache entry is removed and metadata `read: true` is written. A second read is `not_found` `consumed`.
 - A completed record is never written to `tasks.json`, a log or the spool. The only copy outside webmoat is the memory cache.
 
@@ -459,15 +461,15 @@ Never logged: query, URLs with paths or queries, answer, quotations, page text, 
 | webmoat busy | tool error `busy`; metadata `done` `busy` |
 | webmoat host denied at admission | tool error `host_denied` with `deniedHosts`; metadata `done` `host_denied` |
 | webmoat unknown client | tool error `internal`; metadata `lost` `auth`; log the client id |
-| `ask` wait expires | success with task id and `state: "running"`; the record is fetched by `result` |
+| `ask` wait expires | success with task id and `state: "running"`; the daemon keeps polling and caches the record; `result` reads the cache |
 | webmoat record missing on read | `lost`; metadata `lost` `retention` or `restart` |
 | daemon restart | queued and running tasks and unread done records become `lost` `restart` |
 | stop with in-flight calls | `ask` returns `unavailable` `stopping`; `result` finishes; no task is cancelled |
 | result cache full | oldest evicted; an unread record becomes `lost` `retention` |
 
-## 13. Bridge contract deltas
+## 13. Bridge contract
 
-The `web-agent` definition in `foton-api-bridge-proj/docs/service-control-contract.md` gains a stop command:
+The `web-agent` definition in `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` carries the stop command:
 
 ```json
 "commands": {
@@ -475,7 +477,7 @@ The `web-agent` definition in `foton-api-bridge-proj/docs/service-control-contra
 }
 ```
 
-Everything else in the contract already matches: managed launch `web-agent run --config <root>/config.json`, lock readiness with `staleAfterMs` 5000, status timeout 2000, `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `idleAfter` null, and no dependencies because the daemon retries the web role. The MCP port and the token store stay in the daemon's config and are not in the definition. The web role's bridge definition belongs to `fotonfrontend-proj`.
+Everything else matches: managed launch `web-agent run --config <root>/config.json`, lock readiness with `staleAfterMs` 5000, status timeout 2000, `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `idleAfter` null, and no dependencies because the daemon retries the web role. The MCP port and the token store stay in the daemon's config and are not in the definition. The web role's bridge definition belongs to `fotonfrontend-proj`.
 
 ## 14. Verification checklist
 
