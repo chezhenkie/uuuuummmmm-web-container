@@ -1,6 +1,10 @@
 # Agent-facing web service: decisions 2026-11-28
 
-Status: decision record for the service above webmoat. It supersedes the raw session notes of the same date. `unified-internet-container.md` remains normative for the zones and the chain; the service internals are specified in `webmoat-spec.md` and `web-agent-spec.md`. Cross-project answers come from the bridge and ntfy reviews of 2026-11-28. The stable sync copy is `AGENT-NOTES-WEBCONTAINER.md`; the private repo is https://github.com/chezhenkie/uuuuummmmm-web-container.
+Status: decision record for the service above webmoat. It supersedes the raw session notes of the same date. `unified-internet-container.md` remains normative for the zones and the chain; the service internals are specified in `webmoat-spec.md` and `web-agent-spec.md`. Cross-project answers come from the bridge and ntfy reviews of 2026-11-28. The stable sync copy is `AGENT-NOTES-WEBCONTAINER.md`; the public repository is https://github.com/chezhenkie/uuuuummmmm-web-container.
+
+## Repository
+
+The repository is public. The live map is https://chezhenkie.github.io/uuuuummmmm-web-container/; its source is `docs/index.html`, and `README.md` carries the clickable overview. The tree holds specifications and the map, no service code. The map shows the resident and one-shot processes, both supervision shapes, the crate groups and the protocols. The docs in this repository name the browser container and use the declared definition commands; they carry no runtime brand names.
 
 ## Scope and chain
 
@@ -88,7 +92,7 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 ### 10. Toolchain containers and naming
 
 - Toolchain containers are bridge one-shot helpers, generic: full declared run argv, image pinned by digest, network name, timeout, workspace mount, result directory and caps. The bridge runs the command, writes `exit.json` (code, signal, started, ended) plus `stdout.log` and `stderr.log`, each capped at 64 KiB, and cleans up. It does not interpret image or mount semantics. The daemon gets no runtime socket. The bridge spec carries a one-shot helper definition for this.
-- Naming: drop `proxy` from the contract class. Use observed service and delegated service. Do not introduce `gate`. Rename the file to `service-control-contract.md`. webmoat is a delegated service for its container and an observed service for its own readiness.
+- Naming: use observed service and delegated service, not `proxy` and not `gate`. The bridge contract is the split specsheet in `foton-api-bridge-proj/docs/specsheet/00` to `09`; `02-service-definitions.md` and `06-web-stack.md` carry the web definitions. webmoat is a delegated service for its browser container and an observed service for its own readiness.
 
 ### 11. Definitions and the bridge channel
 
@@ -153,7 +157,7 @@ Still open:
 
 ## Cross-project record
 
-Bridge accepted: drop `egress-proxy` and its dependency; health probe as a declared command; start with the declared command; stop with the declared forced remove command; exited record; standalone is outside the contract and the bridge owns the browser container only in bridged mode; helpers generic; mount in the definition; loopback trust; wake action; two kept children; daemon definition accepted in the contract. Exit mapping accepted as the exited record with `exitCode`, `exitedAt` and `forced`, with webmoat mapping the batch outcome; the bridge's release deadline and 10 s wait accepted; the unowned-after-restart cleanup accepted in the contract, which marks a dead owner's record unowned and lets the new instance release and remove it. The contract now matches this note: plain-text status command with the lock, `stopGrace` 10000 and launch `run --config ... --bridge-endpoint`. The ntfy record's web-container sibling paragraph now matches on plain status, `staleAfterMs` 5000, the 10 s grace and the held-lock exit 4. The bridge contract now carries `commands.stop` for webmoat and web-agent and the managed stop mapping; those changes are in the bridge project. B1 choice: option 1, the daemon is a bridge child with a remote MCP listener and the web role stays the browser entry and wake door. Naming: contract renamed to the service control contract, no `gate`. Definitions: the web installer writes them under the app root's `bridge/` directory, keyed by id; the bridge config lists the directories, a duplicate id is refused at load, and the bridge never generates the runtime command. The relationship is two-way: the bridge owns lifecycle, webmoat owns the batch, and each reads the other's status. The bridge agent note is marked superseded.
+Bridge accepted: drop `egress-proxy` and its dependency; health probe as a declared command; start with the declared command; stop with the declared forced remove command; exited record; standalone is outside the contract and the bridge owns the browser container only in bridged mode; helpers generic; mount in the definition; loopback trust; wake action; two kept children; daemon definition accepted in the contract. Exit mapping accepted as the exited record with `exitCode`, `exitedAt` and `forced`, with webmoat mapping the batch outcome; the bridge's release deadline and 10 s wait accepted; the unowned-after-restart cleanup accepted in the contract, which marks a dead owner's record unowned and lets the new instance release and remove it. The contract now matches this note: plain-text status command with the lock, `stopGrace` 10000 and launch `run --config ... --bridge-endpoint`. The ntfy record's web-container sibling paragraph now matches on plain status, `staleAfterMs` 5000, the 10 s grace and the held-lock exit 4. The bridge contract now carries `commands.stop` for webmoat and web-agent and the managed stop mapping; those changes are in the bridge project. B1 choice: option 1, the daemon is a bridge child with a remote MCP listener and the web role stays the browser entry and wake door. Naming: the contract is the split bridge specsheet; the old service control contract file is gone. Definitions: the web installer writes them under the app root's `bridge/` directory, keyed by id; the bridge config lists the directories, a duplicate id is refused at load, and the bridge never generates the runtime command. The relationship is two-way: the bridge owns lifecycle, webmoat owns the batch, and each reads the other's status. The bridge agent note is marked superseded.
 
 ntfy reusable: `run`/`ensure`/`status`; root with environment override; lock; endpoint file; install and remove; previous swap; config write-once; tasks and units; the five minute ensure; plain-text status; token file rules; stdio MCP pattern. Not reusable for this project: the relay's long-lived container pattern, the ntfy token, discovery, SSE, asks and forms, and the VBS runtime host start in bridged mode, where the bridge owns it. The ntfy container is stopped with the declared stop command, started or repaired with `ntfy-deploy apply`, reuses a healthy container, recreates a stopped one and keeps a persistent cache volume. The browser container is per batch: the declared start command at the demand edge, no reuse, no cache volume, one spool mount. Adopted: lock-held exit 4, install flag with marker, ensure reports managed, no content in logs or persistent state, in-memory results with a typed loss. The bridge contract was later split into `docs/specsheet/`; the definitions are in `02-service-definitions.md` and the lifecycle in `06-web-stack.md`. ntfy has no old-name references. No open blocker.
 
@@ -165,6 +169,8 @@ The accepted items are folded into `unified-internet-container.md`: the daemon a
 
 The flow page is rebuilt from the simpleflow template and accepted: fixed toolbar, nine themes, mode switch, brightness and saturation, and the print view. Three sections hold the request path, the attack path and the zone view; the daemon, web role, record, model keys and token owners appear in the cards and side blocks. The template owns the theme, toolbar and print checks.
 
+The apps-and-crates map is published from `docs/index.html` at https://chezhenkie.github.io/uuuuummmmm-web-container/. It separates resident, per-batch, client-spawned and single-shot processes, shows the bridged and standalone supervision trees, groups the crates and names the protocols. `README.md` uses the map crop as a clickable link to the page.
+
 ## Next steps
 
 1. Hold the architecture and crate split discussion: candidate crates for webmoat and web-agent, their responsibilities and dependencies, the async runtime, the HTTP and MCP stack, the HTML parser and screen crate, the model adapter and any shared code.
@@ -173,6 +179,5 @@ The flow page is rebuilt from the simpleflow template and accepted: fixed toolba
 4. Define the exact image HEALTHCHECK, build the image, run the two-engine smoke test and build twice for the digest.
 5. Build the screen fixture set, at least twenty samples, and record the miss rate.
 6. Set quota values and the fair scheduling policy.
-7. Recheck the flow page at narrow and wide widths, both themes and print.
-8. Commit the bridge contract and specsheet changes; this project's two specifications and this note are committed and pushed.
-9. Update the handoff at session end.
+7. Recheck the flow page and the map at narrow and wide widths, both themes and print.
+8. Update the handoff at session end.
