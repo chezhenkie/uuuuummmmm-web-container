@@ -298,11 +298,11 @@
       <h2>outline key</h2>
     </div>
     <p class="note">Solid marks the browser container; dashed accent marks the bridge, both the external process and the client crate. The gray dashed box is deferred.</p>
-    <svg viewBox="0 0 1040 64" role="img" aria-label="Outline key: a solid accent border marks the browser container, a dashed accent border marks the external bridge">
-      <rect x="0" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="3"/>
-      <text class="d" x="72" y="34">browser container</text>
-      <rect x="280" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>
-      <text class="d" x="352" y="34">bridge, external</text>
+    <svg viewBox="0 0 1040 64" role="img" aria-label="Outline key: a solid accent border marks the browser container, a dashed accent border marks the bridge process and its client crate">
+      <rect x="8" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="3"/>
+      <text class="d" x="80" y="34">browser container</text>
+      <rect x="288" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>
+      <text class="d" x="360" y="34">bridge, external</text>
     </svg>
   </section>
 
@@ -385,9 +385,9 @@
       <text class="d" x="36" y="299">demand, release</text>
       <text class="d" x="36" y="314">optional</text>
 
-      <rect class="card" x="560" y="320" width="280" height="100" rx="6"/>
-      <rect x="560" y="320" width="280" height="100" rx="6" fill="none" stroke="var(--accent)" stroke-width="3"/>
-      <rect class="tag" x="572" y="304" width="220" height="26" rx="3"/>
+      <rect class="card" x="560" y="320" width="280" height="110" rx="6"/>
+      <rect x="560" y="320" width="280" height="110" rx="6" fill="none" stroke="var(--accent)" stroke-width="3"/>
+      <rect class="tag" x="572" y="304" width="200" height="26" rx="3"/>
       <text class="side" x="584" y="322">browser container   per batch</text>
 
       <rect class="card" x="580" y="340" width="115" height="60" rx="3"/>
@@ -397,6 +397,8 @@
       <rect class="card" x="705" y="340" width="115" height="60" rx="3"/>
       <text class="t" x="721" y="362">engines</text>
       <text class="d" x="721" y="378">chromium, firefox</text>
+
+      <text class="d" x="580" y="414">Firecrawl</text>
 
       <rect class="card" x="20" y="440" width="140" height="70" rx="6"/>
       <text class="t" x="36" y="466">single-shot</text>
@@ -450,7 +452,7 @@
       <line class="arrow-a" x1="810" y1="274" x2="810" y2="316" marker-end="url(#procHeadA)"/>
       <text class="cap" x="770" y="296">spool</text>
 
-      <line class="arrow" x1="760" y1="316" x2="760" y2="274" marker-end="url(#procHead)"/>
+      <line class="arrow" x1="780" y1="316" x2="780" y2="274" marker-end="url(#procHead)"/>
       <text class="cap" x="720" y="296">proxy</text>
 
       <path class="dash" d="M 945 514 V 526" marker-end="url(#procHead)"/>
@@ -654,7 +656,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
           <td style="padding:8px 10px 8px 0">resident, external, optional</td>
-          <td style="padding:8px 0">Optional. Demand, release, browser container probe and stop; never a web task.</td>
+          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and browser container lifecycle; never a web task.</td>
         </tr>
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>web role</code></td>
@@ -792,7 +794,7 @@
     <div class="head">
       <h2>the boundaries</h2>
     </div>
-    <p>The last table names the protocol on each boundary. Most are loopback JSON or files in a root. The bridge line protocol and the web role task routes are the two edges that leave this repository; the model call is the only outbound HTTPS call.</p>
+    <p>The last table names the protocol on each boundary. Most are loopback JSON or files in a root. The bridge line protocol and the web role task routes are the two edges that leave this repository; the model call is the only outbound HTTPS request webmoat makes for itself.</p>
   </section>
 
   <section>
@@ -835,9 +837,9 @@
           <td style="padding:8px 0">Configs, definitions, managed marker.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat to browser container</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat and browser container</td>
           <td style="padding:8px 10px 8px 0">spool files</td>
-          <td style="padding:8px 0">Batch, task and end files; atomic rename.</td>
+          <td style="padding:8px 0">Batch, task, end and result files; atomic rename.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">browser container to webmoat</td>
