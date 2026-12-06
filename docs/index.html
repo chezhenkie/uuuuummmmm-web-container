@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>web-container apps and crates</title>
+<title>web-container: screened web access for agents</title>
 <script>
   (function () {
     var p = /[?&]mode=(dark|light)\b/.exec(window.location.search || '');
@@ -287,11 +287,12 @@
 
 <main>
 
-  <h1>web-container apps and crates</h1>
-  <p class="sub">Two resident daemons, their single-shot tools, and the crates and protocols that connect them.</p>
+  <h1>web-container: screened web access for agents</h1>
+  <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat fetches the pages in a disposable browser container, screens the text and returns a short, quotation-led record.</p>
 
-  <p>This page is a working map of the web stack while the design is still moving. It shows which processes stay up, which are one-shot or per batch, who starts whom in each deployment shape, how the code is split into crates, and what crosses each boundary.</p>
-  <p>Two deployment shapes matter. In standalone mode, webmoat owns the browser container and no bridge is involved. In bridged mode, an external bridge owns startup and control. The maps keep the two shapes apart instead of folding them into one picture.</p>
+  <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the web role. webmoat fills a spool with the task. The batch's browser container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Chromium, Firefox and Firecrawl behind that listener; it has no resolver, no direct route and no model key.</p>
+  <p>The container returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. The daemon holds the client token store and task metadata; webmoat holds the model key and the container's only route out; the browser container holds no token, no task metadata and no model key.</p>
+  <p>Two deployment shapes run the same binaries. In standalone mode, webmoat starts and owns the browser container. In bridged mode, an external bridge starts and controls the stack, and the web role is the browser entry and wake door. The container is disposable in both shapes and never carries a task across a batch.</p>
 
   <section>
     <div class="head">
