@@ -1,12 +1,12 @@
 # Playwright with ungoogled Chromium
 
-Playwright (https://github.com/microsoft/playwright) controls a browser over the Chrome DevTools Protocol (https://chromedevtools.github.io/devtools-protocol/). Any Chromium based build that implements the protocol can serve as the target, including ungoogled Chromium, which is Chromium built without Google services and proprietary components. With such a browser present, Playwright needs no browser download of its own. This document covers the browser runtime of the Unified internet access container.
+Playwright (https://github.com/microsoft/playwright) controls a browser over the Chrome DevTools Protocol (https://chromedevtools.github.io/devtools-protocol/). Any Chromium based build that implements the protocol can serve as the target, including ungoogled Chromium, which is Chromium built without Google services and proprietary components. With such a browser present, Playwright needs no browser download of its own. This document covers the browser runtime of the Unified internet access container; the container runs Node only, and the Python snippet below is for a host-side caller.
 
 Paths below are environment variables and standard locations, not paths from one machine.
 
 ## Requirements
 
-Node.js LTS with npm, because the Playwright driver is a Node package even when the caller is Python. The playwright npm package. An ungoogled Chromium build. The command `npx playwright install` is not used: it downloads browser builds into a cache directory, and an existing executable replaces that purpose.
+Node.js LTS with npm, because the Playwright driver is a Node package even when a host-side caller is Python. The playwright npm package. An ungoogled Chromium build. The command `npx playwright install` is not used: it downloads browser builds into a cache directory, and an existing executable replaces that purpose.
 
 ## Install ungoogled Chromium
 
@@ -58,7 +58,7 @@ const browser = await chromium.launch({
 });
 ```
 
-Python:
+Python, for a host-side caller; the container does not include Python:
 
 ```python
 import os

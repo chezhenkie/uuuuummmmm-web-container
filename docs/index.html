@@ -290,7 +290,7 @@
   <h1>web-container: screened web access for agents</h1>
   <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat fetches the pages in a disposable browser container, screens the text and returns a short, quotation-led record.</p>
 
-  <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the web role. webmoat fills a spool with the task. The batch's browser container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Chromium, Firefox and Firecrawl behind that listener; it has no resolver, no direct route and no model key.</p>
+  <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the web role. webmoat fills a spool with the task. The batch's browser container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Chromium and Firefox behind that listener; Firecrawl is deferred to a later build. It has no resolver, no direct route and no model key.</p>
   <p>The container returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. The daemon holds the client token store and task metadata; webmoat holds the model key and the container's only route out; the browser container holds no token, no task metadata and no model key.</p>
   <p>Two deployment shapes run the same binaries. In standalone mode, webmoat starts and owns the browser container. In bridged mode, an external bridge starts and controls the stack, and the web role is the browser entry and wake door. The container is disposable in both shapes and never carries a task across a batch.</p>
 
@@ -399,7 +399,7 @@
       <text class="t" x="721" y="362">engines</text>
       <text class="d" x="721" y="378">chromium, firefox</text>
 
-      <text class="d" x="580" y="414">Firecrawl</text>
+      <text class="d" x="580" y="414">Firecrawl (deferred)</text>
 
       <rect class="card" x="20" y="440" width="140" height="70" rx="6"/>
       <text class="t" x="36" y="466">single-shot</text>
@@ -424,7 +424,7 @@
       <rect class="card" x="870" y="440" width="150" height="70" rx="3"/>
       <text class="t" x="886" y="466">web-deploy</text>
       <text class="d" x="886" y="484">install, remove</text>
-      <text class="d" x="886" y="499">both roots</text>
+      <text class="d" x="886" y="499">both roots (proposed)</text>
 
       <rect class="card" x="220" y="530" width="780" height="70" rx="6"/>
       <rect class="tag" x="232" y="514" width="180" height="26" rx="3"/>
@@ -567,7 +567,7 @@
       <rect x="600" y="340" width="280" height="80" rx="6" fill="none" stroke="var(--accent)" stroke-width="3"/>
       <text class="t" x="616" y="366">browser container</text>
       <text class="d" x="616" y="384">delegated, per batch</text>
-      <text class="d" x="616" y="399">start, probe, remove, stop</text>
+      <text class="d" x="616" y="399">start, probe, remove, stop, repair</text>
 
       <line class="arrow" x1="520" y1="86" x2="520" y2="150"/>
       <line class="arrow" x1="300" y1="150" x2="740" y2="150"/>
@@ -629,12 +629,12 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>web-deploy</code></td>
           <td style="padding:8px 10px 8px 0">single-shot</td>
-          <td style="padding:8px 0">Installs or removes both roots, writes configs and definitions.</td>
+          <td style="padding:8px 0">Proposed: installs or removes both roots, writes configs and definitions.</td>
         </tr>
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>browser container</code></td>
           <td style="padding:8px 10px 8px 0">per batch</td>
-          <td style="padding:8px 0">Playwright and Firecrawl capture for one client, one spool fill.</td>
+          <td style="padding:8px 0">Playwright capture with Chromium or Firefox for one client, one spool fill; Firecrawl is deferred.</td>
         </tr>
       </tbody>
     </table>
@@ -680,7 +680,7 @@
     <div class="head">
       <h2>crates: shared, webmoat and web-agent</h2>
     </div>
-    <p class="note"><code>web-deploy</code> links only <code>core</code> and <code>definition</code>, so the installer cannot reach a task, key or spool.</p>
+    <p class="note"><code>web-deploy</code> is proposed; it links only <code>core</code> and <code>definition</code>, so the installer cannot reach a task, key or spool. The crate split is open.</p>
     <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared core, control, wire and definition crates, the webmoat feature crates, and the web-agent feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -856,7 +856,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">bridge or webmoat to runtime</td>
           <td style="padding:8px 10px 8px 0">command argv</td>
-          <td style="padding:8px 0">start, probe, state, remove, stop.</td>
+          <td style="padding:8px 0">start, probe, state, remove, stop, repair.</td>
         </tr>
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap">client to web-agent mcp</td>

@@ -330,6 +330,7 @@ Tools:
 | forward answer | daemon result | metadata |
 |---|---|---|
 | 202 accepted | poll and return the record or the task state | `running`, then `done` |
+| 400 `invalid` | tool error `internal` with the field | `lost`, reason `forward` |
 | 403 `host_denied` | tool error `host_denied` with `deniedHosts` | `done`, outcome `host_denied`, no record |
 | 403 `unknown_client` | tool error `internal` with `config` | `lost`, reason `auth` |
 | 429 `busy` | tool error `busy` with `retryAfterMs` | `done`, outcome `busy`, no record |
@@ -337,7 +338,7 @@ Tools:
 | 401 | tool error `internal` | `lost`, reason `auth` |
 | 5xx, refused connection, timeout | tool error `unavailable` | `lost`, reason `forward` |
 
-The web role's submit returns a 503 `busy` when the bridge wake is held or exhausted; the daemon passes it as an MCP error, never as a task. webmoat's own 429 `busy` is also an MCP error, because the task never entered the queue. A refused admission has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
+A 400 means the daemon built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. The web role's submit returns a 503 `busy` when the bridge wake is held or exhausted; the daemon passes it as an MCP error, never as a task. webmoat's own 429 `busy` is also an MCP error, because the task never entered the queue. A refused admission from the client's side has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
 
 ### Forward client
 
@@ -505,7 +506,6 @@ Everything else matches: managed launch `web-agent run --config <root>/config.js
 
 - Names: `web-agent`, the MCP server name and the tools `ask` and `result` are the bridge contract's current names; the naming step may rename them across the bridge, installer and docs.
 - The web role's local task endpoint in `fotonfrontend-proj`: endpoint file, body caps, the same task routes, task id and client id pass-through, and the wake triggered by submit. The first build is standalone until it exists.
-- The bridge contract's stop command addition in section 13.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
 - The MCP protocol version set and remote TLS. The first build answers the current stable version over plain HTTP behind a private link or a terminator.

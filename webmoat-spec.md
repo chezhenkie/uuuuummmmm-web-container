@@ -145,8 +145,8 @@ A file reference resolves against the config directory, rejects `..` and absolut
 
 Cross-checks at load:
 
-- The container definition exists, has id `webmoat-container`, kind `delegated`, the commands `start`, `remove` and `stop`, a top-level `probe` and `state`, and a `policy.maxLifetimeMs` of 900000.
-- The definition's `start` argv contains the resolved `spool.path` as a volume source and the `egress.advertise` host and port. A missing path fails with the field name, not a parse error.
+- The container definition exists, has id `webmoat-container`, kind `delegated`, the commands `start`, `remove`, `stop` and `repair`, a top-level `probe` and `state`, and a `policy.maxLifetimeMs` of 900000.
+- The definition's `start` argv contains the resolved `spool.path` as two volume sources, `<spool.path>/in` read-only and `<spool.path>/out` writable, and the `egress.advertise` host and port. A missing path fails with the field name, not a parse error.
 - `batch.maxMs + 60000 <= maxLifetimeMs`.
 - Every client host entry parses and every client id is unique. A task for a client absent from the map is refused.
 
@@ -257,7 +257,7 @@ Admission, in order:
 4. Check every URL host against the client's list. A denied host returns 403 `host_denied` with `error.details.deniedHosts`; nothing is queued.
 5. Fill and clamp `budget` and `deadlineMs`, compute `deadlineAt = now + deadlineMs`.
 6. A repeated `taskId` with a canonical body equal to the first is idempotent and returns the current state. A different body is 409 `conflict`.
-7. If the client has `pendingMax` queued or running tasks, or the global `queue.maxPending` is reached, return 429 `busy` with `retryAfterMs` 5000.
+7. If the client has `pendingMax` queued or running tasks, or the global `queue.maxPending` is reached, return 429 `busy` with `error.details.reason` `client_pending` or `queue_full` and `retryAfterMs` 5000.
 8. Enqueue in the client's lane and return 202 with `{"taskId","state":"queued","queuedAt"}`.
 
 The daemon maps a refused admission to an MCP error with the code and details; it creates a record only for an outcome returned by a task. webmoat never creates a record for a refused task.
@@ -276,7 +276,7 @@ Read and cancel:
 
 - `GET /v1/tasks/{id}` returns 200 with `{"taskId","state","record":null|{...}}`. A queued or running task has `record: null`. An unknown or expired id is 404.
 - `POST /v1/tasks/{id}/cancel` on a queued task removes it and completes it `cancelled`. A running task is marked; its result is discarded and the record is `cancelled` with reason `cancelled_running` when the page finishes or its deadline passes. A done task returns 409 with its state. An unknown id is 404.
-- Cancellation is a task route, not a control route, because the caller is the front-ender and it holds no control token. The CLI uses the same route. This differs from the open proposal in the decision record, which put cancellation on the control endpoint; the front-ender holds no control token, so the task route is the path that works.
+- Cancellation is a task route, not a control route, because the caller is the front-ender and it holds no control token. The CLI uses the same route; `web-agent cancel <task-id>` on the daemon control endpoint forwards to the same task route.
 
 ## 6. Batching and container lifecycle
 
@@ -317,7 +317,7 @@ The bridge client:
 - A refused connection or a generation mismatch re-reads the discovery file and retries once.
 - Version mismatch, malformed JSON or an unknown error is a typed failure; it is logged with the service id and never retried blindly.
 - The process instance is 16 random hex characters made at start. Every demand and release carries it; a restart makes a new one, and the bridge marks the old record unowned once the old pid and start are dead.
-- The last-resort repair is a direct stop of the definition's container name when the bridge is unreachable while a container is known to be running. It happens once, is logged, and the next demand is preceded by a release attempt.
+- The last-resort repair is a direct stop of the definition's container name through the declared `repair` command when the bridge is unreachable while a container is known to be running. It happens once, is logged, and the next demand is preceded by a release attempt.
 
 ### Standalone lifecycle
 
@@ -423,7 +423,7 @@ webmoat sweeps `in/` and `out/` on every start and at the end of every batch. A 
 
 The listener is part of the webmoat process. It is the container's only route out, not the host-facing edge: it serves the container network, accepts only the configured container sources, and writes no host network state. No TLS interception, no separate proxy service and no proxy component in the container. The web role is the browser-facing edge; its network switching follows the ntfy standard.
 
-- Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind.
+- Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind. A wildcard bind is allowed here because the source check is the boundary; the listener is never the browser-facing edge.
 - Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list covers loopback plus the container network range (native Linux) or the runtime host range (Windows).
 - Protocol: HTTP forward proxy. `CONNECT host:port` for HTTPS and absolute-form `GET http://host/path` for plain HTTP. Only ports 80 and 443 and only the `http` and `https` schemes. Anything else is `deny_port` or `deny_scheme`.
 - Batch check: a request without `Proxy-Authorization: Basic base64("batch:<tag>")` is challenged with `407` and `Proxy-Authenticate: Basic realm="webmoat"`; the browser retries with the credentials from the batch file. A wrong tag is logged `deny_auth`. The tag is compared in constant time against the active batch. When no batch is active, every request is denied.
@@ -578,12 +578,13 @@ Outcome codes:
 | `answered` | an answer, with or without verified quotations | none |
 | `refused_screen` | a high screen match; no answer, no quotations | the highest-severity rule id, also present in the warnings |
 | `host_denied` | a fetched page's final URL is not on the client's list | `final_url` |
-| `busy` | admission or bridge refusal | `client_pending`, `queue_full`, `bridge_held`, `bridge_exhausted`, `bridge_duplicate`, `bridge_stopping` |
+| `busy` | the bridge refused or ended the demand | `bridge_held`, `bridge_exhausted`, `bridge_duplicate`, `bridge_stopping` |
 | `expired` | a deadline passed | `queued_deadline`, `task_deadline`, `batch_cap` |
 | `container_expired` | a container end cut the task | `exit`, `forced`, `lifetime` |
 | `cancelled` | the client cancelled before the record was read | `queued`, `cancelled_running`, `stopped` |
-| `invalid` | the envelope failed validation at a direct caller | a field name |
 | `failed` | a model, spool, container or internal failure | `no_model_key`, `model_http`, `model_output`, `unsupported_type`, `oversize`, `spool`, `screen`, `container_start`, `container_ready`, `engine`, `internal` |
+
+`client_pending` and `queue_full` are 429 admission refusals with no record; they appear in `error.details.reason`, not in a record outcome. `invalid` is a 400 admission refusal and never a record outcome; a direct caller that fails validation receives the error envelope and no task.
 
 The daemon maps these codes to its MCP result; it does not re-screen and does not apply a host list.
 
@@ -690,7 +691,7 @@ The stop mapping is in `06-web-stack.md` and matches section 4: exit 0 is a clea
 
 ## 15. Open items
 
-- Page capture details: network-idle threshold, hard page cap, screenshot policy and engine switch. The record uses the rendered DOM and the computed hidden list; the image and entrypoint own the rest.
+- Page capture details: network-idle threshold, hard page cap and engine switch. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the build smoke test writes one PNG per engine. The image and entrypoint own the rest.
 - The exact image HEALTHCHECK command and timing, including the heartbeat age and the `/spool/in` check.
 - The screen rule table and the fixture baseline. The v1 severities are a policy proposal; at least twenty samples across S1 to S11 will tune them.
 - Quota values: `pendingMax` 16, `queue.maxPending` 64, `batch.maxTasks` 8, `batch.maxMs` 600000. Measure before fixing them.

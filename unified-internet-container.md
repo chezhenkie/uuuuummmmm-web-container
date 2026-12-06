@@ -26,9 +26,9 @@ The listener can serve other authenticated clients with their own host lists. Th
 
 ### Entry path and dormancy
 
-Agents do not call webmoat. The agent reaches the daemon; the daemon calls the client's web role; the web role is the only wake door and one of the two children the dormant bridge keeps. A wake already warms the services the client needs. webmoat remains an idle child that the bridge stops after its idle window, and the daemon stays resident beside the web role: it is not a wake door and has no TTL, because it retries the web role. Keeping webmoat resident would make it a second browser-facing listener and a second wake door, and the bridge specification narrows the listener rule to browser-facing to allow the daemon's MCP listener; the forwarding hop is the smaller cost.
+Agents do not call webmoat. The agent reaches the daemon; the daemon calls the client's web role; the web role is the only wake door. The bridge contract leaves the web role's idle expiry open; this project's position is that it stays resident beside the daemon. A wake already warms the services the client needs. webmoat remains an idle child that the bridge stops after its idle window, and the daemon stays resident: it is not a wake door and has no TTL, because it retries the web role. Keeping webmoat resident would make it a second browser-facing listener and a second wake door, and the bridge specification narrows the listener rule to browser-facing to allow the daemon's MCP listener; the forwarding hop is the smaller cost.
 
-Start order follows: web role and daemon resident, webmoat started by the bridge on a wake, container demanded by webmoat for a batch. Stop runs in reverse: the container is released first, then webmoat stops with the other idle children, and the web role and the daemon stay resident. Standalone has no bridge and no web role: the daemon calls webmoat directly over loopback, and the OS service manager or the five-minute ensure watchdog starts webmoat, never both.
+Start order follows: the daemon resident, the web role resident as this project proposes, webmoat started by the bridge on a wake, container demanded by webmoat for a batch. Stop runs in reverse: the container is released first, then webmoat stops with the other idle children, and the daemon stays resident; the web role's expiry remains open in the bridge contract. Standalone has no bridge and no web role: the daemon calls webmoat directly over loopback, and the OS service manager or the five-minute ensure watchdog starts webmoat, never both.
 
 ## Why the agent stays outside
 
@@ -42,7 +42,7 @@ This is also why the container does not carry the injection scanner: a filter in
 
 ## Base image
 
-Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and screenshots are files, so a graphical stack would add image size and idle processes without serving this workload.
+Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and the build smoke test writes PNG files, so a graphical stack would add image size and idle processes without serving this workload.
 
 Node is the only extra runtime, because Playwright needs it and Firecrawl would. Python stays out. The target scope is the two browsers, Playwright and Firecrawl, and nothing further; the first build excludes Firecrawl (see Firecrawl).
 
@@ -56,7 +56,7 @@ Visual checks of local pages run on the host browser, so nothing inside the cont
 |---|---|
 | Ungoogled Chromium | default engine; pinned portable build at a fixed path |
 | Firefox | second engine; Playwright's patched build at the pinned Playwright revision |
-| Playwright | drives both engines for screenshots and rendered text |
+| Playwright | drives both engines for rendered text; the build smoke test writes one PNG per engine |
 | webmoat | trusted single binary: model keys, control token, screen, model calls, spool, egress listener in the same process; owns the container in standalone, demands it from the bridge in bridged mode |
 | web-agent | agent-facing daemon: MCP entry, admission, client tokens, task records; resident, no TTL |
 | web role | browser entry and the only wake door; forwards tasks and passes the client id, bridged mode only |
@@ -77,7 +77,7 @@ Firecrawl returns when the workload needs site-level crawling or Markdown conver
 
 ## Network behaviour
 
-Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener. Playwright and the browsers are configured with its address and cannot connect without it, because the host firewall drops their direct attempts.
+Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener. Playwright and the browsers are configured with its address and cannot connect without it, because the container's network rules drop their direct attempts.
 
 The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client, keyed by the authenticated client id: the container's holds the scraping targets and nothing else, while another client has its own list. The daemon passes the client id unchanged and never sends or applies a host list. Package registries belong to the build, which runs under its own network policy and is not part of the runtime list; the running container needs no apt, npm or release host. A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
 
@@ -164,7 +164,7 @@ Versions are pinned, the Firefox build is the revision Playwright expects, and t
 1. The daemon accepts the task from the agent, authenticates the client and forwards it through the client's web role to webmoat; standalone, it calls webmoat directly over loopback. The task envelope carries URLs and a query, the engine, the budget, the deadline, the output schema, the client id and the task id; the agent may set the URLs, the query and the engine, and the server clamps budget and deadline.
 2. webmoat owns the queue and forms the batch. It writes task files into the spool and demands a start; in bridged mode the bridge creates or replaces the container, in standalone webmoat runs the same command at the same edge. The entrypoint reads the tasks in order; the first build is serial.
 3. Results return to webmoat, which screens them, builds the packet and then the answer record.
-4. webmoat makes the model calls and returns the record to the daemon; the daemon tracks the task, polls it until the record is cached, holds it in memory until read within the result retention cap and returns it to the client. Task records persist metadata only. The packet never leaves webmoat.
+4. webmoat makes the model calls and returns the record to the daemon through the web role in bridged mode, or directly over loopback in standalone; the daemon tracks the task, polls it until the record is cached, holds it in memory until read within the result retention cap and returns it to the client. Task records persist metadata only. The packet never leaves webmoat.
 5. webmoat writes the end marker and calls release when the queue is empty or the batch cap is reached; in bridged mode the bridge stops accepting demands, waits 10 s for the exit, reads the code and removes the container. The maximum lifetime ends a container webmoat abandoned by crashing or hanging; the bridge marks the record unowned once the old pid and start are dead and allows cleanup. The 15-minute maximum is the backstop, not the cleanup path.
 
 ## Browser container lifetime
@@ -179,16 +179,16 @@ A browser container that ends a batch by itself is noticed before the maximum li
 
 Every task carries its own deadline; the batch takes only tasks whose deadline fits before the batch deadline, and webmoat and the entrypoint enforce it, so a slow page is cut off by the task rather than by the lifetime. A lifetime that ends mid-task is a defined failure: webmoat records the bridge phase, marks the task `container_expired`, ignores any `.part` file and may retry once on a fresh container; the retry demands a new browser container, which the start creates. A forced removal is recorded with `forced: true`; 137 and 143 are forced, not failed.
 
-In bridged mode webmoat releases the browser container and the bridge executes the release and removal; in standalone webmoat runs the same stop policy itself. The one bridged exception is the repair for an unreachable bridge: webmoat may run the declared stop itself as a last resort, and it releases before the next demand so the bridge reconciles its record before anything starts.
+In bridged mode webmoat releases the browser container and the bridge executes the release and removal; in standalone webmoat runs the same stop policy itself. The one bridged exception is the repair for an unreachable bridge: webmoat may run the declared `repair` command itself as a last resort, and it releases before the next demand so the bridge reconciles its record before anything starts.
 
 ## Deployment shapes
 
-The stack ships in both shapes and both are permanent. Standalone, the OS service manager or the five-minute ensure watchdog starts webmoat, and the daemon runs under its own service manager; webmoat owns the browser container. Bridged, the bridge owns webmoat's start, stop, health, TTL and restart, owns the browser container's lifecycle and maximum lifetime, and keeps the web role and the daemon resident. The shape is install state, not a runtime mode: `install --no-autostart` removes the autostart, writes one marker per app root as `{"version":1,"mode":"managed","by":"bridge"}` and skips the start; plain install restores it. A managed install runs with the bridge stopped. The runtime host prerequisite starts before the first demand, by the bridge in bridged mode and by `ensure` or the unit pre-start standalone; Linux has no host step. On a managed root `ensure` reports `managed` and starts nothing, and the bridge runs `run` directly. One owner at a time; a mode switch drains the batch, lets the browser container end or forces it, clears the record and starts the other owner. A process the bridge did not start is reported unowned and is not adopted. The marker and the bridge record must agree; a mismatch is reported and settled by an install with the matching mode. The installer writes its bridge definitions under each app root's `bridge/` directory and prints the path; the operator registers it with `foton-bridge definitions add <path>`, and the installer never edits the bridge config.
+The stack ships in both shapes and both are permanent. Standalone, the OS service manager or the five-minute ensure watchdog starts webmoat, and the daemon runs under its own service manager; webmoat owns the browser container. Bridged, the bridge owns webmoat's start, stop, health, TTL and restart, owns the browser container's lifecycle and maximum lifetime, and keeps the daemon resident and, under this project's position, the web role; the bridge contract leaves the web role's idle expiry open. The shape is install state, not a runtime mode: `install --no-autostart` removes the autostart, writes one marker per app root as `{"version":1,"mode":"managed","by":"bridge"}` and skips the start; plain install restores it. A managed install runs with the bridge stopped. The runtime host prerequisite starts before the first demand, by the bridge in bridged mode and by `ensure` or the unit pre-start standalone; Linux has no host step. On a managed root `ensure` reports `managed` and starts nothing, and the bridge runs `run` directly. One owner at a time; a mode switch drains the batch, lets the browser container end or forces it, clears the record and starts the other owner. A process the bridge did not start is reported unowned and is not adopted. The marker and the bridge record must agree; a mismatch is reported and settled by an install with the matching mode. The installer writes its bridge definitions under each app root's `bridge/` directory and prints the path; the operator registers it with `foton-bridge definitions add <path>`, and the installer never edits the bridge config.
 
 ## Failure modes
 
 - webmoat down: every fetch fails fast; in bridged mode the bridge reports the service down, standalone the watchdog starts it. This is intended, since a permissive fallback would defeat the design.
-- web-agent down: clients get a transport error; in bridged mode the bridge restarts it within its budget, standalone the service manager does, and unread results are lost as a typed loss.
+- web-agent down: clients get a transport error; in bridged mode the bridge restarts it within its budget, standalone the service manager or the ensure watchdog does, and unread results are lost as a typed loss.
 - Host list too narrow: pages load without their subresources, and the log names each denied host.
 - Browser crash under memory pressure: the task fails with a report; the container is removed and replaced rather than repaired in place.
 - Screen unavailable: the task stops rather than passing unscreened content onward, because the screen is the only barrier before an agent.
@@ -229,6 +229,6 @@ The stack ships in both shapes and both are permanent. Standalone, the OS servic
 
 ## Open items
 
-The plan-level open items are page capture details (the network-idle threshold, the hard page cap, the screenshot policy and the engine switch) and the image's exact HEALTHCHECK command and timing.
+The plan-level open items are page capture details (the network-idle threshold, the hard page cap and the engine switch) and the image's exact HEALTHCHECK command and timing. The runtime captures no screenshots; only the build smoke test writes PNGs.
 
-The service-level decisions are recorded in `AGENT-NOTES-WEBCONTAINER.md`; the service internals are specified in `webmoat-spec.md` and `web-agent-spec.md`. The remaining open items are names and install shape, the web role forwarder, page capture, the exact image HEALTHCHECK, digest reproducibility, the screen fixture baseline, and quota values. The bridge interfaces are `docs/specsheet/02-service-definitions.md` and `docs/specsheet/06-web-stack.md` in the bridge project.
+The service-level decisions are recorded in `AGENT-NOTES-WEBCONTAINER.md`; the service internals are specified in `webmoat-spec.md` and `web-agent-spec.md`. The remaining open items are names and install shape, the architecture and crate split, the web role forwarder, page capture, the exact image HEALTHCHECK, digest reproducibility, the screen fixture baseline, and quota values. The bridge interfaces are `docs/specsheet/02-service-definitions.md` and `docs/specsheet/06-web-stack.md` in the bridge project.
