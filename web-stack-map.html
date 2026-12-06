@@ -661,7 +661,7 @@
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>web role</code></td>
           <td style="padding:8px 10px 8px 0">external, TTL open</td>
-          <td style="padding:8px 0">Browser entry, second factor and wake door; forwards tasks to webmoat. Deferred to its own project.</td>
+          <td style="padding:8px 0">Browser entry, second factor, wake door and host-facing edge; forwards tasks to webmoat. Deferred to its own project.</td>
         </tr>
       </tbody>
     </table>
@@ -795,6 +795,7 @@
       <h2>the boundaries</h2>
     </div>
     <p>The last table names the protocol on each boundary. Most are loopback JSON or files in a root. The bridge line protocol and the web role task routes are the two edges that leave this repository; the model call is the only outbound HTTPS request webmoat makes for itself.</p>
+    <p>Only the web role is the browser-facing edge; webmoat's task and control listeners stay on loopback, and its egress listener belongs to the container network.</p>
   </section>
 
   <section>

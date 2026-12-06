@@ -100,6 +100,18 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 - Daemon definition: id `web-agent`, kind managed, launch `web-agent run --config <root>/config.json`, observe the status command, lock with `ready: lockPhase` and `staleAfterMs` 5000, no dependencies, commands.stop `web-agent stop` with a 20 s timeout, policy readyTimeout 5000, stopGrace 10000, restartLimit 2, `idleAfter` null.
 - No definition carries a secret, a host list, a credential or task data. The runtime channel is separate: webmoat reports instance, phase, queue, browser container and last error; the bridge reports phase, deadline, reason and retries. The definition is not edited at runtime.
 
+### 12. Host network and VPN switching
+
+- The browser-facing edge is the web role. webmoat's task and control listeners stay on loopback; its egress listener belongs to the container network. The daemon's MCP listener is local by default; a remote bind is an agent-facing option, not the browser edge. The browser container publishes nothing.
+- The project never owns the host network. It writes no route, portproxy row, firewall rule, task, service, registry entry, DNS record or network script, and needs no elevation to switch. The VPN client owns reachability. The old portproxy model is retired on both platforms.
+- The host edge's control tool owns one profile record. `version` is 1; `active` names one profile; each profile has an `id` and a `kind` of `direct` or `proxy`. A direct profile carries `interface` and `port`; a proxy profile carries `url` and `target`. `interface` is the OS name, never an address. The record holds no secret, real address or machine name.
+- A direct profile binds every usable address of the interface, IPv4 first then IPv6, and closes and rebinds when the set changes. While the interface is absent it reports unhealthy and retries. A proxy profile opens no public listener: the client terminates TLS and forwards to the loopback front, `[::1]:<port>` on Windows and `127.0.0.1:<port>` on Linux.
+- A switch writes only `active`. The edge rebinds; the application does not restart, and the pinned active profile wins when more than one interface is up. There is no guessing, no silent fallback and no dual path.
+- Tailscale is a proxy profile: `tailscale serve` lives in the client, and the framework probes the public name by TCP and never runs `tailscale`. Nord Meshnet is a direct profile: the interface name is `NordLynx` on Windows or `nordlynx` on Linux, and the client's peer allowance is the only inbound allowance. On Windows the first direct bind may raise the per-program firewall prompt; decline it, because a program rule admits every source on the checked profiles and the client's peer rule already carries the traffic.
+- Health reports the active profile only: interface and address, listener state for a direct profile, forwarder state for a proxy profile, and application health. Exit 0 healthy, 2 invalid record, 3 unhealthy, 4 platform failure. A failed profile is reported, never repaired with admin rights.
+- Rejected: portproxy, firewall, route or DNS writes; scheduled tasks, services, watchdogs and repair scripts; elevation; VPN brand detection in code; stored addresses; wildcard binds; silent fallback; restarting the application for a network change.
+- A new VPN is a new profile, not a code change. The full standard is `ntfy-proj/docs/specsheet/13-network-vpn-switching.md`; this repository keeps no copy. The web role's implementation lives in `fotonfrontend-proj`. The record and these docs carry placeholders, never real addresses, host names, machine interface names, paths or tokens.
+
 ## Rejected
 
 - A second queue in the daemon.

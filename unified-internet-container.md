@@ -89,6 +89,14 @@ No TLS interception. The listener tunnels HTTPS after checking the target host n
 
 Inbound traffic: nothing is published from the container. It reaches out through the listener and returns its results to webmoat. Readiness is checked from the host, so no health port is published either; see Container lifetime.
 
+### Host network
+
+The browser-facing edge is the web role. webmoat does not own a host-facing listener: its task and control endpoints are loopback, and its egress listener belongs to the container network. The browser container publishes nothing. The daemon's MCP listener is local by default; a remote bind is an agent-facing option, not the browser edge.
+
+Host network switching follows the ntfy standard. One profile record holds `active` and a list of `direct` or `proxy` profiles. A switch writes only `active`; the edge rebinds and the application does not restart. A direct profile binds every usable address of the interface, IPv4 first then IPv6; a proxy profile leaves the public listener to the VPN client and forwards to the loopback front. The project writes no route, portproxy row, firewall rule, task or service, and never elevates. A failed profile is reported unhealthy and never falls back. On Windows, decline the per-program firewall prompt on the first direct bind; the client's peer allowance carries the traffic.
+
+The full standard is `ntfy-proj/docs/specsheet/13-network-vpn-switching.md`; this repository keeps no copy. The web role's implementation belongs to `fotonfrontend-proj`.
+
 ## Content pipeline
 
 Fetching produces raw bytes inside the container. The bytes go to webmoat, which decodes, cleans, screens and packages them into a packet. The packet stays internal to webmoat; the agent receives a short answer record, never a page. Screening is deterministic and never makes a model call.

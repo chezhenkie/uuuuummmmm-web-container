@@ -421,7 +421,7 @@ webmoat sweeps `in/` and `out/` on every start and at the end of every batch. A 
 
 ## 8. Egress listener
 
-The listener is part of the webmoat process. It is the container's only route out. No TLS interception, no separate proxy service and no proxy component in the container.
+The listener is part of the webmoat process. It is the container's only route out, not the host-facing edge: it serves the container network, accepts only the configured container sources, and writes no host network state. No TLS interception, no separate proxy service and no proxy component in the container. The web role is the browser-facing edge; its network switching follows the ntfy standard.
 
 - Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind.
 - Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list covers loopback plus the container network range (native Linux) or the runtime host range (Windows).
