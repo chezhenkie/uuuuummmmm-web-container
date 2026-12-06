@@ -19,7 +19,7 @@ webmoat is one Rust binary in the trusted zone, outside the browser container. I
 
 Two install shapes, never both at once:
 
-- Bridged. The bridge launches `webmoat run --config <root>/config.json --bridge-endpoint <state>/endpoint` as a supervised idle child. webmoat demands `webmoat-container` at the batch edge and releases it at the end. It runs no podman command except the last-resort `podman stop` when the bridge is unreachable, and it releases before the next demand.
+- Bridged. The bridge launches `webmoat run --config <root>/config.json --bridge-endpoint <state>/endpoint` as a supervised idle child. webmoat demands `webmoat-container` at the batch edge and releases it at the end. It runs no runtime command except the last-resort stop of the browser container when the bridge is unreachable, and it releases before the next demand.
 - Standalone. The bridge argument is absent. webmoat reads the same container definition the bridge reads and runs its declared start, probe, state, remove and stop commands itself. The OS service manager or the five-minute `ensure` watchdog starts the process. No web role and no bridge are present.
 
 The shape is install state. The installer writes the bridge definition or omits it; webmoat does not switch shape at runtime.
@@ -308,7 +308,7 @@ The batch record in memory: `batchId` (random 16 hex), client, state, task ids, 
 2. Demand `webmoat-container` with the process instance. A refusal maps as: `held`, `exhausted`, `stopping` to tasks `busy` with the reason; `dependency`, `not-allowed`, `unknown`, `version` to `failed` reason `container_start`; `duplicate` and `unowned` trigger one release attempt and one new demand, then `busy` if the demand is still refused.
 3. On `ok`, poll the bridge status line every 500 ms for a `webmoat-container` entry with `observed.probe == "healthy"` and phase `ready`, up to `readyTimeoutMs` 15000. A missing container is absent; `unhealthy` is a health loss. On timeout, release and complete the tasks `failed` reason `container_ready`.
 4. Run the batch. Read each `out/<task-id>.json` as it appears; validate, screen, call the model, build the record, delete the request and the result.
-5. After the last task, write `in/end` and call `release` with the same instance. The bridge stops accepting demands, waits 10 s for the exit, reads the code and runs `podman rm --ignore`.
+5. After the last task, write `in/end` and call `release` with the same instance. The bridge stops accepting demands, waits 10 s for the exit, reads the code and runs the declared remove command.
 6. Poll the bridge status every 500 ms for `phase: exited` or `idle`, up to 15 s. A forced end is recorded by the bridge with `forced: true`; webmoat treats it as the batch ending, not as a failure. Clear the spool, set the batch `done`, and form the next one only when the container record is no longer active.
 
 The bridge client:
@@ -317,19 +317,19 @@ The bridge client:
 - A refused connection or a generation mismatch re-reads the discovery file and retries once.
 - Version mismatch, malformed JSON or an unknown error is a typed failure; it is logged with the service id and never retried blindly.
 - The process instance is 16 random hex characters made at start. Every demand and release carries it; a restart makes a new one, and the bridge marks the old record unowned once the old pid and start are dead.
-- The last-resort repair is a direct `podman stop` of the definition's container name when the bridge is unreachable while a container is known to be running. It happens once, is logged, and the next demand is preceded by a release attempt.
+- The last-resort repair is a direct stop of the definition's container name when the bridge is unreachable while a container is known to be running. It happens once, is logged, and the next demand is preceded by a release attempt.
 
 ### Standalone lifecycle
 
 The same files, the same states and the same caps. webmoat reads `container.definition` and runs only the declared forms:
 
-1. `commands.start` (the full `podman run --replace` argv).
+1. `commands.start` (the full declared start argv).
 2. `probe` every 500 ms, expected exit 0 and output `healthy`, up to 15000 ms; `state` for `exited` and the code.
 3. On success, run the batch.
-4. Write `in/end`, poll `state` every 500 ms up to 10 s for `exited`, read the code, run `commands.remove`. A miss runs `commands.stop` (`podman rm --force --ignore`) and records forced.
+4. Write `in/end`, poll `state` every 500 ms up to 10 s for `exited`, read the code, run `commands.remove`. A miss runs `commands.stop` (the declared forced remove command) and records forced.
 5. Enforce `maxLifetimeMs` 900000 from the batch start with a timer. On expiry, run `commands.stop`, mark unfinished tasks `container_expired` with reason `lifetime`, and clear.
 
-webmoat never composes a podman command and never parses the definition beyond the declared fields and the path checks in section 3.
+webmoat never composes a runtime command and never parses the definition beyond the declared fields and the path checks in section 3.
 
 ### Container end, expiry and retry
 
@@ -424,7 +424,7 @@ webmoat sweeps `in/` and `out/` on every start and at the end of every batch. A 
 The listener is part of the webmoat process. It is the container's only route out. No TLS interception, no separate proxy service and no proxy component in the container.
 
 - Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind.
-- Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list covers loopback plus the podman network range (native Linux) or the podman machine host range (Windows).
+- Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list covers loopback plus the container network range (native Linux) or the runtime host range (Windows).
 - Protocol: HTTP forward proxy. `CONNECT host:port` for HTTPS and absolute-form `GET http://host/path` for plain HTTP. Only ports 80 and 443 and only the `http` and `https` schemes. Anything else is `deny_port` or `deny_scheme`.
 - Batch check: a request without `Proxy-Authorization: Basic base64("batch:<tag>")` is challenged with `407` and `Proxy-Authenticate: Basic realm="webmoat"`; the browser retries with the credentials from the batch file. A wrong tag is logged `deny_auth`. The tag is compared in constant time against the active batch. When no batch is active, every request is denied.
 - Host check: normalize the requested host (lowercase, strip a trailing dot, punycode), match it against the active batch client's list. Exact entry or `*.suffix` for a subdomain. A miss is `403` and `deny_host`. The host list is the batch client's, never the container's claim and never another client's.
@@ -613,7 +613,7 @@ queue pending=0 clients=0 batch=none
 container absent
 bridge C:\Users\user\AppData\Local\foton-bridge\foton-bridge-state\endpoint phase=idle reason=launch retries=0
 model model-name key=present
-podman C:\Program Files\RedHat\Podman\podman.exe machine=running
+runtime present
 root clean
 log 2026-11-28T10:00:00.000Z INFO webmoat ready pid=1234
 result: ok
@@ -622,7 +622,7 @@ result: ok
 - Rows that do not apply print their absence: `bridge none` standalone, `container absent`, `endpoint missing` when stopped.
 - Container rows: `present` or `absent`, `health=healthy|starting|unhealthy|unknown`, `state=running|exited|dead|unknown`, `code=N|null`.
 - `root clean` or `residue=N` counts `.part` files and files that outlive the batch.
-- The internal bound is 1800 ms: each external probe (the status route, `podman inspect`, the bridge status line) gets 500 ms and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
+- The internal bound is 1800 ms: each external probe (the status route, the declared container probe, the bridge status line) gets 500 ms and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
 - The bridge reads the lock for readiness and runs `status` off the supervisor loop for display. The status command is a report, never a readiness gate.
 
 ## 12. Logging and failure modes

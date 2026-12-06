@@ -15,7 +15,7 @@ The daemon is the MCP entry above webmoat. It authenticates each client's bearer
 | result cache and read-once delivery | the web role's local endpoint and wake |
 | lock, status, local control endpoint | the MCP model keys |
 
-The chain in bridged mode is agent to daemon (MCP) to web role (wake and forward) to webmoat to the container. The daemon never calls the bridge, never runs podman and never reads webmoat's control token. The web role is the only wake door; the daemon's task submit is what triggers the wake. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
+The chain in bridged mode is agent to daemon (MCP) to web role (wake and forward) to webmoat to the browser container. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The web role is the only wake door; the daemon's task submit is what triggers the wake. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
 
 The daemon is resident in bridged mode with no TTL (`idleAfter: null`), kept beside the web role. It has no dependency on the web role: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
 
@@ -345,7 +345,7 @@ The web role's submit returns a 503 `busy` when the bridge wake is held or exhau
 - Standalone: read `forward.webmoatEndpoint` (webmoat's `endpoint.json`) for `pid` and `port`, use `http://127.0.0.1:<port>`. The task routes are loopback-trusted; the daemon reads only the port and never the control token.
 - Envelopes are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection re-reads the endpoint file and retries once. A pid mismatch re-reads. A generation is not present on these files.
-- The daemon passes the client id unchanged and never sends a host list. It never calls the bridge, never runs podman and never reads webmoat's control token.
+- The daemon passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token.
 - The web role's local task endpoint is deferred to `fotonfrontend-proj`. This document defines the daemon's client side; the web role must implement the same routes, body caps, task id pass-through and client-id pass-through. Until it exists, the first build uses standalone.
 
 ### cancel
@@ -490,7 +490,7 @@ Everything else matches: managed launch `web-agent run --config <root>/config.js
 - `ask` validates and clamps, mints one task id, persists metadata, forwards the envelope, polls to the wait, and returns the record or the id and state.
 - `result` returns a fetched record once, then `not_found` `consumed`; a running task returns its state; an unknown id is `not_found`.
 - A webmoat `host_denied` is a tool error with `deniedHosts`; a `busy` is a tool error with `retryAfterMs`; a webmoat record with `refused_screen` or `failed` is a successful tool result.
-- Bridged forwarding reaches the web role and the web role's wake; standalone reaches webmoat; the daemon never calls the bridge or podman.
+- Bridged forwarding reaches the web role and the web role's wake; standalone reaches webmoat; the daemon never calls the bridge or a container runtime.
 - A web role held or exhausted wake is an MCP error; a stopped webmoat in standalone is `unavailable` after one retry.
 - The metadata file holds no content; 1000 records cap and oldest eviction hold; a restart marks queued, running and unread done tasks `lost`.
 - The result cache holds 512 records, retention expires an unread record as `lost`, and a read removes the cache entry.
