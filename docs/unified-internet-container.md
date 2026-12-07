@@ -16,7 +16,7 @@ webmoat is the trusted zone: a single binary outside the container, split into i
 
 The agents sit outside both, behind the daemon. The daemon is the MCP entry: it authenticates each client's bearer token, admits and tracks tasks, and forwards work through the client's web role to webmoat. In standalone the web role is absent and the daemon calls webmoat directly over loopback. Nothing in the request or the reply names a container, a proxy or a bridge.
 
-The bridge supervises webmoat and the container in bridged mode, and owns each process TTL and the container's maximum lifetime. The batch cap is webmoat's. The bridge starts webmoat when the web role wakes it, and starts or replaces the container when webmoat demands one. Start, health and restart follow the service rules. A wake action is distinct from operator start and demand: it starts the service and its dependencies in order, never resets the crash budget, and a held or exhausted service passes back as an MCP error.
+The bridge supervises webmoat and the container in bridged mode, and owns each process TTL and the container's maximum lifetime. The batch cap is webmoat's. The bridge starts webmoat on the web role's start request, and starts or replaces the container when webmoat demands one. Start, health and restart follow the service rules. A start request is distinct from operator start and demand: it starts the service and its dependencies in order, never resets the crash budget, and a held or exhausted service passes back as an MCP error.
 
 This plan is the authority for egress ownership: webmoat owns the listener, the listener is one process, there is no separate egress service, and there is no egress component inside the container.
 
@@ -26,9 +26,9 @@ The listener can serve other authenticated clients with their own host lists. Th
 
 ### Entry path and dormancy
 
-Agents do not call webmoat. The agent reaches the daemon; the daemon calls the client's web role; the web role is the only wake door. The bridge contract leaves the web role's idle expiry open; this project's position is that it stays resident beside the daemon. A wake already warms the services the client needs. webmoat remains an idle child that the bridge stops after its idle window, and the daemon stays resident: it is not a wake door and has no TTL, because it retries the web role. Keeping webmoat resident would make it a second browser-facing listener and a second wake door, and the bridge specification narrows the listener rule to browser-facing to allow the daemon's MCP listener; the forwarding hop is the smaller cost.
+Agents do not call webmoat. The agent reaches the daemon; the daemon calls the client's web role; the web role is the only start requester. The bridge contract leaves the web role's idle expiry open; this project's position is that it stays resident beside the daemon. A start request already warms the services the client needs. webmoat remains an idle child that the bridge stops after its idle window, and the daemon stays resident: it is not a start requester and has no TTL, because it retries the web role. Keeping webmoat resident would make it a second browser-facing listener, and the bridge specification narrows the listener rule to browser-facing to allow the daemon's MCP listener; the forwarding hop is the smaller cost.
 
-Start order follows: the daemon resident, the web role resident as this project proposes, webmoat started by the bridge on a wake, container demanded by webmoat for a batch. Stop runs in reverse: the container is released first, then webmoat stops with the other idle children, and the daemon stays resident; the web role's expiry remains open in the bridge contract. Standalone has no bridge and no web role: the daemon calls webmoat directly over loopback, and the OS service manager or the five-minute ensure watchdog starts webmoat, never both.
+Start order follows: the daemon resident, the web role resident as this project proposes, webmoat started by the bridge on a start request, container demanded by webmoat for a batch. Stop runs in reverse: the container is released first, then webmoat stops with the other idle children, and the daemon stays resident; the web role's expiry remains open in the bridge contract. Standalone has no bridge and no web role: the daemon calls webmoat directly over loopback, and the OS service manager or the five-minute ensure watchdog starts webmoat, never both.
 
 ## Why the agent stays outside
 
@@ -59,7 +59,7 @@ Visual checks of local pages run on the host browser, so nothing inside the cont
 | Playwright | drives both engines for rendered text; the build smoke test writes one PNG per engine |
 | webmoat | trusted single binary: model keys, control token, screen, model calls, spool, egress listener in the same process; owns the container in standalone, demands it from the bridge in bridged mode |
 | web-agent | agent-facing daemon: MCP entry, admission, client tokens, task records; resident, no TTL |
-| web role | browser entry and the only wake door; forwards tasks and passes the client id, bridged mode only |
+| web role | browser entry and the only start requester; forwards tasks and passes the client id, bridged mode only |
 
 The table has no egress proxy row, because there is no such component: the listener runs inside webmoat, and the container holds nothing that proxies traffic.
 
@@ -221,7 +221,7 @@ The stack ships in both shapes and both are permanent. Standalone, the OS servic
 - An MCP client with a valid per-client token receives the record; a missing or revoked token is refused.
 - The daemon holds an unread result in memory and drops it on restart as a typed loss; task metadata survives.
 - A second task waits behind the first; the first build is serial.
-- The bridge wake starts webmoat, which then demands the container; a held or exhausted service returns an MCP error.
+- The web role's start request starts webmoat, which then demands the container; a held or exhausted service returns an MCP error.
 - In standalone the daemon reaches webmoat over loopback with no web role and no bridge.
 - A managed root has no autostart, `ensure` reports `managed`, and the bridge starts `run` directly; a standalone root still starts through the service manager or the watchdog.
 - The installer writes its `bridge/` definitions and prints the path; the operator registers it and a duplicate id is refused.

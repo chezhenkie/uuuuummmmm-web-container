@@ -12,10 +12,10 @@ The daemon is the MCP entry above webmoat. It authenticates each client's bearer
 | token store and token CLI | host lists, quotas for the task queue |
 | admission, task ids, task metadata | screening, model calls, the record |
 | forwarding client to the web role or webmoat | the container and the bridge records |
-| result cache and read-once delivery | the web role's local endpoint and wake |
+| result cache and read-once delivery | the web role's local endpoint and start request |
 | lock, status, local control endpoint | the MCP model keys |
 
-The chain in bridged mode is agent to daemon (MCP) to web role (wake and forward) to webmoat to the browser container. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The web role is the only wake door; the daemon's task submit is what triggers the wake. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
+The chain in bridged mode is agent to daemon (MCP) to web role (start request and forward) to webmoat to the browser container. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The web role is the only start requester; the daemon's task submit is what triggers the start request. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
 
 The daemon is resident in bridged mode with no TTL (`idleAfter: null`), kept beside the web role. It has no dependency on the web role: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
 
@@ -338,11 +338,11 @@ Tools:
 | 401 | tool error `internal` | `lost`, reason `auth` |
 | 5xx, refused connection, timeout | tool error `unavailable` | `lost`, reason `forward` |
 
-A 400 means the daemon built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. The web role's submit returns a 503 `busy` when the bridge wake is held or exhausted; the daemon passes it as an MCP error, never as a task. webmoat's own 429 `busy` is also an MCP error, because the task never entered the queue. A refused admission from the client's side has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
+A 400 means the daemon built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. The web role's submit returns a 503 `busy` when the start request finds the service held or exhausted; the daemon passes it as an MCP error, never as a task. webmoat's own 429 `busy` is also an MCP error, because the task never entered the queue. A refused admission from the client's side has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
 
 ### Forward client
 
-- Bridged: read `forward.webRoleEndpoint` for `{"pid","port"}`, use `http://127.0.0.1:<port>`. The web role exposes the same `/v1/tasks`, `/v1/tasks/{id}` and `/v1/tasks/{id}/cancel` routes and the same envelope and record as webmoat. Its submit triggers the wake; the daemon makes no separate wake call.
+- Bridged: read `forward.webRoleEndpoint` for `{"pid","port"}`, use `http://127.0.0.1:<port>`. The web role exposes the same `/v1/tasks`, `/v1/tasks/{id}` and `/v1/tasks/{id}/cancel` routes and the same envelope and record as webmoat. Its submit triggers the start request; the daemon makes no separate call.
 - Standalone: read `forward.webmoatEndpoint` (webmoat's `endpoint.json`) for `pid` and `port`, use `http://127.0.0.1:<port>`. The task routes are loopback-trusted; the daemon reads only the port and never the control token.
 - Envelopes are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection re-reads the endpoint file and retries once. A pid mismatch re-reads. A generation is not present on these files.
@@ -458,7 +458,7 @@ Never logged: query, URLs with paths or queries, answer, quotations, page text, 
 | unknown or revoked token | 401; log the client id when known, never the token |
 | rate or in-flight limit | 429 with `Retry-After: 1`; the task is not created |
 | web role missing or unreachable | submit fails; tool error `unavailable`; metadata `lost` `forward`; one retry after re-reading the endpoint |
-| bridge wake held or exhausted (via web role) | tool error `busy` with the reason; metadata `done` `busy` |
+| start request held or exhausted (via web role) | tool error `busy` with the reason; metadata `done` `busy` |
 | webmoat busy | tool error `busy`; metadata `done` `busy` |
 | webmoat host denied at admission | tool error `host_denied` with `deniedHosts`; metadata `done` `host_denied` |
 | webmoat unknown client | tool error `internal`; metadata `lost` `auth`; log the client id |
@@ -491,8 +491,8 @@ Everything else matches: managed launch `web-agent run --config <root>/config.js
 - `ask` validates and clamps, mints one task id, persists metadata, forwards the envelope, polls to the wait, and returns the record or the id and state.
 - `result` returns a fetched record once, then `not_found` `consumed`; a running task returns its state; an unknown id is `not_found`.
 - A webmoat `host_denied` is a tool error with `deniedHosts`; a `busy` is a tool error with `retryAfterMs`; a webmoat record with `refused_screen` or `failed` is a successful tool result.
-- Bridged forwarding reaches the web role and the web role's wake; standalone reaches webmoat; the daemon never calls the bridge or a container runtime.
-- A web role held or exhausted wake is an MCP error; a stopped webmoat in standalone is `unavailable` after one retry.
+- Bridged forwarding reaches the web role and its start request; standalone reaches webmoat; the daemon never calls the bridge or a container runtime.
+- A held or exhausted start request from the web role is an MCP error; a stopped webmoat in standalone is `unavailable` after one retry.
 - The metadata file holds no content; 1000 records cap and oldest eviction hold; a restart marks queued, running and unread done tasks `lost`.
 - The result cache holds 512 records, retention expires an unread record as `lost`, and a read removes the cache entry.
 - `cancel` removes a queued task and caches its cancelled record; a running task is marked pending and fetches `cancelled` later; a done task is 409.
@@ -505,7 +505,7 @@ Everything else matches: managed launch `web-agent run --config <root>/config.js
 ## 15. Open items
 
 - Names: `web-agent`, the MCP server name and the tools `ask` and `result` are the bridge contract's current names; the naming step may rename them across the bridge, installer and docs.
-- The web role's local task endpoint in `fotonfrontend-proj`: endpoint file, body caps, the same task routes, task id and client id pass-through, and the wake triggered by submit. The first build is standalone until it exists.
+- The web role's local task endpoint in `fotonfrontend-proj`: endpoint file, body caps, the same task routes, task id and client id pass-through, and the start request triggered by submit. The first build is standalone until it exists.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
 - The MCP protocol version set and remote TLS. The first build answers the current stable version over plain HTTP behind a private link or a terminator.

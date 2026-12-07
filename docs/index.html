@@ -292,7 +292,7 @@
 
   <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the web role. webmoat fills a spool with the task. The batch's browser container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Chromium and Firefox behind that listener; Firecrawl is deferred to a later build. It has no resolver, no direct route and no model key.</p>
   <p>The container returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. The daemon holds the client token store and task metadata; webmoat holds the model key and the container's only route out; the browser container holds no token, no task metadata and no model key.</p>
-  <p>Two deployment shapes run the same binaries. In standalone mode, webmoat starts and owns the browser container. In bridged mode, an external bridge starts and controls the stack, and the web role is the browser entry and wake door. The container is disposable in both shapes and never carries a task across a batch.</p>
+  <p>Two deployment shapes run the same binaries. In standalone mode, webmoat starts and owns the browser container. In bridged mode, an external bridge starts and controls the stack, and the web role is the browser entry and sends the start request. The container is disposable in both shapes and never carries a task across a batch.</p>
 
   <section>
     <div class="head">
@@ -499,7 +499,7 @@
       <rect class="card" x="40" y="300" width="220" height="70" rx="6"/>
       <text class="t" x="56" y="326">web role</text>
       <text class="d" x="56" y="344">external project</text>
-      <text class="d" x="56" y="359">browser entry, wake door</text>
+      <text class="d" x="56" y="359">browser entry, start request</text>
 
       <rect class="card" x="290" y="300" width="220" height="70" rx="6"/>
       <text class="t" x="306" y="326">web-agent</text>
@@ -662,7 +662,7 @@
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>web role</code></td>
           <td style="padding:8px 10px 8px 0">external, TTL open</td>
-          <td style="padding:8px 0">Browser entry, second factor, wake door and host-facing edge; forwards tasks to webmoat. Deferred to its own project.</td>
+          <td style="padding:8px 0">Browser entry, second factor and host-facing edge; sends the start request and forwards tasks to webmoat. Deferred to its own project.</td>
         </tr>
       </tbody>
     </table>
