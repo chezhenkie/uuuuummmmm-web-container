@@ -6,10 +6,10 @@ webmoat holds the model keys, screens the returned bytes, makes the model calls,
 
 ## Runtime and dependencies
 
-- The container runtime is Docker or Podman. The installer writes the full `docker` or `podman` argv into the definition; the bridge runs it unchanged and never composes it.
+- The container runtime is Docker or Podman. The installer writes the full `docker` or `podman` argv into the container definition; the bridge runs it unchanged and never composes it.
 - The image is minimal Ubuntu 26.04 pinned by digest. It runs Firecrawl, which includes Playwright, with ungoogled Chromium and Firefox. Node, Python, JavaScript and Redis are allowed inside.
 - Outside the container, the stack is two Rust binaries, webmoat and `web-agent`. A standalone install needs no Node, Python, JavaScript runtime or package manager; the host runs Docker or Podman for the container.
-- The container holds Firecrawl, Playwright and the browsers. It holds no agent, model key, credential, screen code, task record or trusted logic. webmoat validates and screens every byte that comes back.
+- The container holds Firecrawl, Playwright, ungoogled Chromium and Firefox. It holds no agent, model key, credential, screen code, task record or trusted logic. webmoat validates and screens every byte that comes back.
 - webmoat's egress listener is the container's only route out. There is no separate egress service and no egress component inside the container. Direct 80 and 443 are dropped, the container has no resolver, host names travel to the listener, and TLS is not intercepted.
 - The screen is deterministic code in its own crate and never makes a model call. Warnings stay attached to the packet and the record. The fixture set measures the miss rate.
 
