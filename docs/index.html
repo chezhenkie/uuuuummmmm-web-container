@@ -288,20 +288,20 @@
 <main>
 
   <h1>web-container: screened web access for agents</h1>
-  <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat fetches the pages in a disposable browser container, screens the text and returns a short, quotation-led record.</p>
+  <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat sends the task to a disposable Docker or Podman container running Firecrawl, screens the text and returns a short, quotation-led record.</p>
 
-  <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the web role. webmoat fills a spool with the task. The batch's browser container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Chromium and Firefox behind that listener; Firecrawl is deferred to a later build. It has no resolver, no direct route and no model key.</p>
-  <p>The container returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. The daemon holds the client token store and task metadata; webmoat holds the model key and the container's only route out; the browser container holds no token, no task metadata and no model key.</p>
-  <p>Two deployment shapes run the same binaries. In standalone mode, webmoat starts and owns the browser container. In bridged mode, an external bridge starts and controls the stack, and the web role is the browser entry and sends the start request. The container is disposable in both shapes and never carries a task across a batch.</p>
+  <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the web role. webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver, no direct route and no model key.</p>
+  <p>Firecrawl returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. The daemon holds the client token store and task metadata; webmoat holds the model key and the container's only route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
+  <p>Two deployment modes run the same binaries. In standalone mode, webmoat starts and owns the Firecrawl container. In bridged mode, an external bridge starts and controls the stack, and the web role is the browser entry and sends the start request. The container is disposable in both modes and never carries a task across a batch.</p>
 
   <section>
     <div class="head">
       <h2>outline key</h2>
     </div>
-    <p class="note">Solid marks the browser container; dashed accent marks the bridge, both the external process and the client crate. The gray dashed box is deferred.</p>
-    <svg viewBox="0 0 1040 64" role="img" aria-label="Outline key: a solid accent border marks the browser container, a dashed accent border marks the bridge process and its client crate">
-      <rect x="8" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="3"/>
-      <text class="d" x="80" y="34">browser container</text>
+    <p class="note">Thick dashed marks the Firecrawl container; thin dashed accent marks the bridge, both the external process and the client crate. The gray dashed box is the web role, a separate project.</p>
+    <svg viewBox="0 0 1040 64" role="img" aria-label="Outline key: a thick dashed accent border marks the Firecrawl container, a thin dashed accent border marks the bridge process and its client crate">
+      <rect x="8" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="6" stroke-dasharray="12 6"/>
+      <text class="d" x="80" y="34">Firecrawl container</text>
       <rect x="288" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>
       <text class="d" x="360" y="34">bridge, external</text>
     </svg>
@@ -311,8 +311,8 @@
     <div class="head">
       <h2>processes: resident and single-shot</h2>
     </div>
-    <p class="note">Two resident daemons own long-lived state; the shim and browser container live only as long as their client or batch. The bridge is an external process, present only in bridged mode.</p>
-    <svg viewBox="0 0 1040 660" role="img" aria-label="Map of the web stack: resident web-agent and webmoat daemons, the per-batch browser container, the external bridge and web role, and the single-shot tools">
+    <p class="note">Two resident daemons own long-lived state; the shim and Firecrawl container live only as long as their client or batch. The bridge is an external process, present only in bridged mode.</p>
+    <svg viewBox="0 0 1040 660" role="img" aria-label="Map of the web stack: resident web-agent and webmoat daemons, the per-batch Firecrawl container, the external bridge and web role, and the single-shot tools">
       <defs>
         <marker id="procHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -358,7 +358,7 @@
 
       <rect class="card" x="580" y="132" width="115" height="50" rx="3"/>
       <text class="t" x="596" y="152">queue</text>
-      <text class="d" x="596" y="168">batch former</text>
+      <text class="d" x="596" y="168">forms batches</text>
 
       <rect class="card" x="705" y="132" width="115" height="50" rx="3"/>
       <text class="t" x="721" y="152">spool</text>
@@ -374,7 +374,7 @@
 
       <rect class="card" x="20" y="150" width="140" height="56" rx="3" stroke-dasharray="5 4"/>
       <rect class="tag" x="20" y="134" width="140" height="26" rx="3"/>
-      <text class="side" x="32" y="152">external, deferred</text>
+      <text class="side" x="32" y="152">external, separate</text>
       <text class="t" x="36" y="176">web role</text>
       <text class="d" x="36" y="194">browser entry</text>
 
@@ -387,19 +387,19 @@
       <text class="d" x="36" y="314">optional</text>
 
       <rect class="card" x="560" y="320" width="280" height="110" rx="6"/>
-      <rect x="560" y="320" width="280" height="110" rx="6" fill="none" stroke="var(--accent)" stroke-width="3"/>
+      <rect x="560" y="320" width="280" height="110" rx="6" fill="none" stroke="var(--accent)" stroke-width="6" stroke-dasharray="12 6"/>
       <rect class="tag" x="572" y="304" width="200" height="26" rx="3"/>
-      <text class="side" x="584" y="322">browser container   per batch</text>
+      <text class="side" x="584" y="322">Firecrawl container   per batch</text>
 
       <rect class="card" x="580" y="340" width="115" height="60" rx="3"/>
-      <text class="t" x="596" y="362">entrypoint</text>
-      <text class="d" x="596" y="378">Node, Playwright</text>
+      <text class="t" x="596" y="362">Firecrawl</text>
+      <text class="d" x="596" y="378">includes Playwright</text>
 
       <rect class="card" x="705" y="340" width="115" height="60" rx="3"/>
-      <text class="t" x="721" y="362">engines</text>
-      <text class="d" x="721" y="378">chromium, firefox</text>
+      <text class="t" x="721" y="362">Browsers</text>
+      <text class="d" x="721" y="378">Chromium, Firefox</text>
 
-      <text class="d" x="580" y="414">Firecrawl (deferred)</text>
+      <text class="d" x="580" y="414">Docker or Podman</text>
 
       <rect class="card" x="20" y="440" width="140" height="70" rx="6"/>
       <text class="t" x="36" y="466">single-shot</text>
@@ -463,7 +463,7 @@
 
   <section>
     <div class="head">
-      <h2>the two shapes</h2>
+      <h2>the two modes</h2>
     </div>
     <p>The process map shows every app and tool at once. The next two maps drop the task path and keep only the parent-child edges, so the startup order is visible. A solid edge means the parent starts and owns the child; each box says whether the child is resident, delegated, or outside this repository.</p>
   </section>
@@ -473,7 +473,7 @@
       <h2>supervision: bridged mode</h2>
     </div>
     <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay.</p>
-    <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts the web role, web-agent, webmoat and the delegated browser container">
+    <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts the web role, web-agent, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -512,8 +512,8 @@
       <text class="d" x="556" y="359">batch, egress, model</text>
 
       <rect class="card" x="790" y="300" width="220" height="70" rx="6"/>
-      <rect x="790" y="300" width="220" height="70" rx="6" fill="none" stroke="var(--accent)" stroke-width="3"/>
-      <text class="t" x="806" y="326">browser container</text>
+      <rect x="790" y="300" width="220" height="70" rx="6" fill="none" stroke="var(--accent)" stroke-width="6" stroke-dasharray="12 6"/>
+      <text class="t" x="806" y="326">Firecrawl container</text>
       <text class="d" x="806" y="344">delegated, per batch</text>
       <text class="d" x="806" y="359">started at demand</text>
 
@@ -534,8 +534,8 @@
     <div class="head">
       <h2>supervision: standalone mode</h2>
     </div>
-    <p class="note">No bridge and no web role. One starter runs the daemons; webmoat owns the browser container.</p>
-    <svg viewBox="0 0 1040 440" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure watchdog starts web-agent and webmoat, and webmoat owns the browser container">
+    <p class="note">No bridge and no web role. One starter runs the daemons; webmoat owns the Firecrawl container.</p>
+    <svg viewBox="0 0 1040 440" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure watchdog starts web-agent and webmoat, and webmoat owns the Firecrawl container">
       <defs>
         <marker id="supSoloHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -564,8 +564,8 @@
       <text class="d" x="616" y="289">batch, egress, model</text>
 
       <rect class="card" x="600" y="340" width="280" height="80" rx="6"/>
-      <rect x="600" y="340" width="280" height="80" rx="6" fill="none" stroke="var(--accent)" stroke-width="3"/>
-      <text class="t" x="616" y="366">browser container</text>
+      <rect x="600" y="340" width="280" height="80" rx="6" fill="none" stroke="var(--accent)" stroke-width="6" stroke-dasharray="12 6"/>
+      <text class="t" x="616" y="366">Firecrawl container</text>
       <text class="d" x="616" y="384">delegated, per batch</text>
       <text class="d" x="616" y="399">start, probe, remove, stop, repair</text>
 
@@ -632,9 +632,9 @@
           <td style="padding:8px 0">Proposed: installs or removes both roots, writes configs and definitions.</td>
         </tr>
         <tr>
-          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>browser container</code></td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>Firecrawl container</code></td>
           <td style="padding:8px 10px 8px 0">per batch</td>
-          <td style="padding:8px 0">Playwright capture with Chromium or Firefox for one client, one spool fill; Firecrawl is deferred.</td>
+          <td style="padding:8px 0">Firecrawl crawls with Playwright, ungoogled Chromium or Firefox for one client, one spool fill; Docker or Podman.</td>
         </tr>
       </tbody>
     </table>
@@ -644,7 +644,7 @@
     <div class="head">
       <h2>external parts: outside this repository</h2>
     </div>
-    <p class="note">The bridge and the web role are separate projects. Standalone webmoat runs the browser container itself and needs neither.</p>
+    <p class="note">The bridge and the web role are separate projects. Standalone webmoat runs the Firecrawl container itself and needs neither.</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="text-align:left;border-bottom:1px solid var(--page-line)">
@@ -657,12 +657,12 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
           <td style="padding:8px 10px 8px 0">resident, external, optional</td>
-          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and browser container lifecycle; never a web task.</td>
+          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task.</td>
         </tr>
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>web role</code></td>
           <td style="padding:8px 10px 8px 0">external, TTL open</td>
-          <td style="padding:8px 0">Browser entry and browser-facing edge; sends the start request and forwards tasks to webmoat. Deferred to its own project.</td>
+          <td style="padding:8px 0">Browser entry and browser-facing edge; sends the start request and forwards tasks to webmoat. Separate project.</td>
         </tr>
       </tbody>
     </table>
@@ -771,7 +771,7 @@
 
       <rect class="card" x="760" y="420" width="240" height="56" rx="3"/>
       <text class="t" x="776" y="442">definition</text>
-      <text class="d" x="776" y="460">bridge and browser container</text>
+      <text class="d" x="776" y="460">bridge and Firecrawl container</text>
 
       <rect class="card" x="760" y="520" width="240" height="60" rx="6"/>
       <text class="t" x="776" y="546">web-deploy bin</text>
@@ -839,12 +839,12 @@
           <td style="padding:8px 0">Configs, definitions, managed marker.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat and browser container</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat and Firecrawl container</td>
           <td style="padding:8px 10px 8px 0">spool files</td>
           <td style="padding:8px 0">Batch, task, end and result files; atomic rename.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">browser container to webmoat</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">Firecrawl container to webmoat</td>
           <td style="padding:8px 10px 8px 0">HTTP proxy</td>
           <td style="padding:8px 0">CONNECT, absolute-form, batch tag.</td>
         </tr>

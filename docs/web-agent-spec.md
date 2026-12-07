@@ -16,7 +16,7 @@ The daemon is the MCP entry above webmoat. It authenticates each client's bearer
 | result cache and read-once delivery | the web role's local endpoint and start request |
 | lock, status, local control endpoint | the MCP model keys |
 
-The chain in bridged mode is agent to daemon (MCP) to web role (start request and forward) to webmoat to the browser container. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The web role is the only start requester; the daemon's task submit is what triggers the start request. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
+The chain in bridged mode is agent to daemon (MCP) to web role (start request and forward) to webmoat to the Firecrawl container. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The web role is the only start requester; the daemon's task submit is what triggers the start request. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
 
 The daemon is resident in bridged mode with no TTL (`idleAfter: null`), kept beside the web role. It has no dependency on the web role: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
 
@@ -107,7 +107,7 @@ Stop sequence:
 1. Close MCP intake. New tool calls get a transport `503` while stopping.
 2. In-flight `ask` calls return a tool error `unavailable` with `stopping`; `result` calls finish and are written to the cache if already fetched.
 3. Flush `tasks.json` and the token `lastUsedAt` values; remove the endpoint file, set phase `draining`, remove the lock, exit 0.
-4. Forwarded tasks are not cancelled. They continue in webmoat; an unread result is lost on restart as a typed loss. No container is touched.
+4. Forwarded tasks are not cancelled. They continue in webmoat; an unread result is lost on restart. No container is touched.
 
 The bridge's 10 s `stopGraceMs` and the declared `web-agent stop` command with a 20000 ms timeout cover the sequence. Exit 0 is a clean reap; exit 1 means still running and the bridge terminates its job object or cgroup; exit 3 means no instance and the bridge does not kill a pid named only by a stale endpoint file.
 
@@ -349,7 +349,7 @@ A refused admission from the client's side has no record; the metadata is marked
 - Envelopes are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection re-reads the endpoint file and retries once. A pid mismatch re-reads. A generation is not present on these files.
 - The daemon passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token.
-- The web role's local task endpoint is deferred to `fotonfrontend-proj`. This document defines the daemon's client side; the web role must implement the same routes, body caps, task id pass-through and client-id pass-through. Until it exists, the first build uses standalone.
+- The web role's local task endpoint belongs to `fotonfrontend-proj`. This document defines the daemon's client side; the web role must implement the same routes, body caps, task id pass-through and client-id pass-through. Standalone mode does not need it.
 
 ### cancel
 
@@ -388,7 +388,7 @@ There is no cancel tool. The operator cancels through the control endpoint:
 - States: `queued`, `running`, `done`, `lost`. `done` carries the webmoat outcome, or `busy`/`host_denied` when a refusal created no record; `lost` carries `restart`, `retention`, `evicted`, `forward` or `auth`.
 - Fields: task id, client, state, outcome, reason, created, updated, cancel requested, read. No query, URL, answer, quotation, warning, source or page text.
 - Cap `records.maxRecords` (1000 default); the oldest by `createdAt` is dropped on overflow. Writes are atomic through a temp sibling and a rename. A write failure logs and keeps the in-memory map; the next write retries.
-- The file is read at start. Every `queued` or `running` record becomes `lost` with reason `restart`, and every `done` record with `read: false` becomes `lost` with reason `restart`. A `done`, `read: true` record stays. This is the typed loss: a daemon restart never resurrects an unread result, even if webmoat still holds it.
+- The file is read at start. Every `queued` or `running` record becomes `lost` with reason `restart`, and every `done` record with `read: false` becomes `lost` with reason `restart`. A `done`, `read: true` record stays. A restart never brings back an unread result, even if webmoat still holds it.
 - The result cache is `taskId` to the record, memory only, at most `results.maxRecords` (512 default), retained `results.retentionMs` (300000 default) after it is fetched. The oldest is evicted first. Evicting an unread record marks the metadata `lost` with reason `retention`; the agent sees `lost`.
 - A task that `ask` returns as `running` stays on a background poll at `task.pollMs` until the record is fetched, the task is marked `lost`, or its deadline plus 5000 ms passes. A fetched record is cached with metadata `done`, `read: false`; `result` then reads the cache. The poll uses the same `GET /v1/tasks/{id}` route and does not extend the task.
 - A record is consumed by the first successful `ask` or `result` that returns it; the cache entry is removed and metadata `read: true` is written. A second read is `not_found` `consumed`.
@@ -507,9 +507,9 @@ Everything else matches: managed launch `web-agent run --config <root>/config.js
 ## 15. Open items
 
 - Names: `web-agent`, the MCP server name and the tools `ask` and `result` are the bridge contract's current names; the naming step may rename them across the bridge, installer and docs.
-- The web role's local task endpoint in `fotonfrontend-proj`: endpoint file, body caps, the same task routes, task id and client id pass-through, and the start request triggered by submit. The first build is standalone until it exists.
+- The web role's local task endpoint in `fotonfrontend-proj`: endpoint file, body caps, the same task routes, task id and client id pass-through, and the start request triggered by submit. Bridged mode needs it; standalone mode does not.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
-- The MCP protocol version set and remote TLS. The first build answers the current stable version over plain HTTP behind a private link or a terminator.
+- The MCP protocol version set and remote TLS. The daemon answers the current stable version over plain HTTP behind a private link or a terminator.
 - A daily quota. Task queue quotas stay in webmoat; no daily counter is defined here.
 - The `local` client's host list in webmoat's config and the shim token provisioning at install.

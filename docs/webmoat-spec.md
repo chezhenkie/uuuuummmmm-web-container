@@ -4,13 +4,13 @@ Status: design specification. Design only; nothing here runs. This document is t
 
 ## 1. Place in the stack
 
-webmoat is one Rust binary in the trusted zone, outside the browser container. It holds the model keys and the only route out of the container. It admits no agent, holds no MCP surface, holds no per-client bearer token and runs no browser.
+webmoat is one Rust binary in the trusted zone, outside the Firecrawl container. It holds the model keys and the only route out of the container. It admits no agent, holds no MCP surface, holds no per-client bearer token and runs no browser.
 
 | webmoat owns | webmoat does not own |
 |---|---|
 | config, client host lists, quotas | MCP entry, client tokens, client authentication |
 | per-process control token | browser authentication |
-| task intake, queue, batch former | container start, stop and probe in bridged mode |
+| task intake and queue | container start, stop and probe in bridged mode |
 | spool and end marker | task metadata persistence |
 | egress listener | unread result storage in the daemon |
 | screen and warnings | image build |
@@ -19,10 +19,10 @@ webmoat is one Rust binary in the trusted zone, outside the browser container. I
 
 Two install shapes, never both at once:
 
-- Bridged. The bridge launches `webmoat run --config <root>/config.json --bridge-endpoint <state>/endpoint` as a supervised idle child. webmoat demands `webmoat-container` at the batch edge and releases it at the end. It runs no runtime command except the last-resort stop of the browser container when the bridge is unreachable, and it releases before the next demand.
+- Bridged. The bridge launches `webmoat run --config <root>/config.json --bridge-endpoint <state>/endpoint` as a supervised idle child. webmoat demands `webmoat-container` at the batch edge and releases it at the end. It runs no runtime command except the last-resort stop of the Firecrawl container when the bridge is unreachable, and it releases before the next demand.
 - Standalone. The bridge argument is absent. webmoat reads the same container definition the bridge reads and runs its declared start, probe, state, remove and stop commands itself. The OS service manager or the five-minute `ensure` watchdog starts the process. No web role and no bridge are present.
 
-The shape is install state. The installer writes the bridge definition or omits it; webmoat does not switch shape at runtime.
+Bridged and standalone are install choices. The installer writes the bridge definition or omits it; webmoat does not switch at runtime.
 
 ## 2. Process, root and files
 
@@ -272,7 +272,7 @@ Queue and fairness:
 - A batch takes only tasks whose `deadlineAt` is at or before the batch deadline; the rest wait for the next batch.
 
 Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode the bridge stops webmoat 60000 ms after the last release; the daemon fetches a done record as soon as it completes, so the retention mainly bounds a direct caller.
-A read after retention returns 404; the daemon maps that to a typed loss. A restart drops every record and every queued task.
+A read after retention returns 404; `web-agent` marks that as lost. A restart drops every record and every queued task.
 
 Read and cancel:
 
@@ -412,8 +412,8 @@ The entrypoint:
 
 1. Waits up to 10 s for `in/batch.json`; missing is exit 3.
 2. Reads tasks in order. For each, checks `deadlineAt`; an expired task gets an `error` result with code `expired` and no fetch.
-3. Launches Playwright with the task's engine, the proxy from the definition environment plus `batch:<tag>`, and a fresh context per task. Scripts run, no per-task switch.
-4. Captures after network idle under the page cap, records the rendered DOM, the computed hidden text, the final URL, redirects, status, content type and byte count.
+3. Submits the task to Firecrawl with the task's engine; Firecrawl launches Playwright with the proxy from the definition environment plus `batch:<tag>` and a fresh context per task. Scripts run, no per-task switch.
+4. Firecrawl captures after network idle under the page cap and returns the rendered DOM, the computed hidden text, the final URL, redirects, status, content type and byte count.
 5. Writes the result atomically, updates `/run/webmoat/heartbeat` every 2 s, and continues.
 6. When `in/end` appears and no task is pending, exits 0. It never deletes request or result files.
 
@@ -694,11 +694,11 @@ The container definition keeps `restartLimit` at the bridge's value; a delegated
 
 ## 15. Open items
 
-- Page capture details: network-idle threshold, hard page cap and engine switch. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the build smoke test writes one PNG per engine. The image and entrypoint own the rest.
+- Page capture details: network-idle threshold, hard page cap and engine switch. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the build smoke test writes one PNG per engine. Firecrawl and the entrypoint own the rest.
 - The exact image HEALTHCHECK command and timing, including the heartbeat age and the `/spool/in` check.
 - The screen rule table and the fixture baseline. The v1 severities are a policy proposal; at least twenty samples across S1 to S11 will tune them.
 - Quota values: `pendingMax` 16, `queue.maxPending` 64, `batch.maxTasks` 8, `batch.maxMs` 600000. Measure before fixing them.
-- More model providers. The first build is one OpenAI-compatible endpoint; another provider needs a small adapter and its own key reference.
-- Parallel pages. Serial is the first build; parallelism waits for memory measurements and a per-batch concurrency cap.
+- More model providers. The model endpoint is one OpenAI-compatible API; another provider needs a small adapter and its own key reference.
+- Parallel pages. The batch is serial; parallelism waits for memory measurements and a per-batch concurrency cap.
 - Digest reproducibility. Untested until the image exists.
 - The end-to-end path from `web-agent` through the task envelope to a `record-v1` result: untested until the first live task.

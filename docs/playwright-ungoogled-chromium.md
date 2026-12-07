@@ -1,11 +1,11 @@
 # Playwright with ungoogled Chromium and Firefox
 
 Playwright (https://github.com/microsoft/playwright) controls a browser over the Chrome DevTools Protocol (https://chromedevtools.github.io/devtools-protocol/). Any Chromium based build that implements the protocol can serve as the target, including ungoogled Chromium, which is Chromium built without Google services and proprietary components. With such a browser present, Playwright needs no browser download of its own.
-The browser and Playwright run only inside the browser container; no host process runs either.
+Firecrawl uses this browser stack inside the container. Firecrawl, Playwright and the browsers run only inside the Firecrawl container; no host process runs them.
 
 ## Image inputs
 
-The image build installs fixed versions of Node.js, the `playwright` npm package, an ungoogled Chromium build, and Playwright's Firefox build at the revision the package expects. Every download is checksum-pinned and installed at build time. The running container needs no apt, npm or browser release host.
+The image build installs fixed versions of Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds at the revisions the package expects. Every download is checksum-pinned and installed at build time. The running container needs no apt, npm or browser release host.
 
 The Chromium build is taken from a pinned portable archive at a fixed path and exposed as `CHROMIUM_PATH`. Distribution packages, PPAs and Flatpak are not used: none gives a checksum-pinned artifact at a fixed path, and the build must reproduce from the same pins. The image carries the shared libraries the build needs (`libnss3`, `libatk1.0-0`, `libgbm1`, `libxkbcommon0`); a portable build on the minimal base otherwise fails at startup naming the missing soname.
 The command `npx playwright install` is not used, because it downloads browser builds into a cache directory; the pinned executable replaces that purpose.
