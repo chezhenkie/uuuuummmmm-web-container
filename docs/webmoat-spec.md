@@ -48,7 +48,7 @@ There is no state file. The queue, the batch record, the screen counters and the
 Lock body:
 
 ```json
-{"v":1,"pid":1234,"started":"2026-11-28T10:00:00.000Z","phase":"starting","exe":"C:\\Users\\user\\AppData\\Local\\webmoat\\webmoat.exe"}
+{"v":1,"pid":1234,"started":"2026-01-01T10:00:00.000Z","phase":"starting","exe":"C:\\Users\\user\\AppData\\Local\\webmoat\\webmoat.exe"}
 ```
 
 - Acquired with `create_new` before the endpoint exists. A second instance reads the body and checks the pid and the canonical exe, case-insensitive on Windows. A live matching pid is reported and the process exits 4. A dead pid or another image is replaced once. An unreadable lock fails closed with exit 4.
@@ -60,7 +60,7 @@ Lock body:
 Endpoint body:
 
 ```json
-{"v":1,"pid":1234,"port":51234,"token":"0123456789abcdef0123456789abcdef","started":"2026-11-28T10:00:00.000Z"}
+{"v":1,"pid":1234,"port":51234,"token":"0123456789abcdef0123456789abcdef","started":"2026-01-01T10:00:00.000Z"}
 ```
 
 - Bound on `127.0.0.1:0`, port assigned by the OS. The token is 32 lowercase hex from OS randomness, fresh per process, never logged and never placed in argv.
@@ -154,7 +154,8 @@ Config writes belong to the installer and the operator. webmoat never rewrites `
 
 ### Reload
 
-`POST /v1/reload` and `webmoat reload` re-read and validate the file. Host lists, per-client `pendingMax`, `queue.maxPending`, `batch` and `task` caps apply at the next batch boundary; the running batch keeps its list and caps. `model` endpoint, name, key and timeouts apply to the next task. A change to `spool`, `egress.bind`, `egress.advertise`, `egress.allowedSources`, `container` or `logging` returns `restart_required` and applies nothing. A validation failure returns 400 and keeps the old values.
+`POST /v1/reload` and `webmoat reload` re-read and validate the file. Host lists, per-client `pendingMax`, `queue.maxPending`, `batch` and `task` caps apply at the next batch boundary; the running batch keeps its list and caps. `model` endpoint, name, key and timeouts apply to the next task. A change to `spool`, `egress.bind`, `egress.advertise`, `egress.allowedSources`, `container` or `logging` returns `restart_required` and applies nothing.
+A validation failure returns 400 and keeps the old values.
 
 ## 4. Local surfaces and CLI
 
@@ -227,7 +228,7 @@ The envelope the daemon and the web role send:
   "budget": { "bodyBytes": 4194304, "answerTokens": 512 },
   "deadlineMs": 60000,
   "schema": "record-v1",
-  "createdAt": "2026-11-28T10:00:00.000Z"
+  "createdAt": "2026-01-01T10:00:00.000Z"
 }
 ```
 
@@ -270,7 +271,8 @@ Queue and fairness:
 - A task whose `deadlineAt` has passed while queued completes as `expired` with reason `queued_deadline`; the scheduler skips it and a read returns the record.
 - A batch takes only tasks whose `deadlineAt` is at or before the batch deadline; the rest wait for the next batch.
 
-Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode the bridge stops webmoat 60000 ms after the last release; the daemon fetches a done record as soon as it completes, so the retention mainly bounds a direct caller. A read after retention returns 404; the daemon maps that to a typed loss. A restart drops every record and every queued task.
+Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode the bridge stops webmoat 60000 ms after the last release; the daemon fetches a done record as soon as it completes, so the retention mainly bounds a direct caller.
+A read after retention returns 404; the daemon maps that to a typed loss. A restart drops every record and every queued task.
 
 Read and cancel:
 
@@ -362,7 +364,7 @@ Writes are always `.part` then rename, so a reader never sees a partial file. we
 `in/batch.json`:
 
 ```json
-{"v":1,"batchId":"b-0123456789abcdef","tag":"<32 hex>","deadlineAt":"2026-11-28T10:10:00.000Z","maxTasks":8}
+{"v":1,"batchId":"b-0123456789abcdef","tag":"<32 hex>","deadlineAt":"2026-01-01T10:10:00.000Z","maxTasks":8}
 ```
 
 The tag is a per-batch selector for the egress listener, not a credential. It is written to the spool, read by the entrypoint, used as the proxy password with the fixed user name `batch`, and never logged. The container can read it; it grants only the active batch's own host list.
@@ -376,7 +378,7 @@ The tag is a per-batch selector for the egress listener, not a credential. It is
   "query": "What does the page say about the release date?",
   "urls": ["https://example.com/page"],
   "engine": "chromium",
-  "deadlineAt": "2026-11-28T10:01:00.000Z",
+  "deadlineAt": "2026-01-01T10:01:00.000Z",
   "maxBytes": 4194304
 }
 ```
@@ -495,7 +497,7 @@ The packet is internal to webmoat and lives in memory only:
       "contentType": "text/html",
       "charset": "utf-8",
       "bytes": 123456,
-      "fetchedAt": "2026-11-28T10:00:10.000Z",
+      "fetchedAt": "2026-01-01T10:00:10.000Z",
       "text": "...",
       "textTruncated": false,
       "hidden": [{"text": "...", "reason": "display:none"}],
@@ -547,14 +549,14 @@ Record:
       "contentType": "text/html",
       "charset": "utf-8",
       "bytes": 123456,
-      "fetchedAt": "2026-11-28T10:00:10.000Z",
+      "fetchedAt": "2026-01-01T10:00:10.000Z",
       "engine": "chromium",
       "truncated": false
     }
   ],
   "warnings": [{"rule": "S3", "class": "tool_bait", "severity": "high", "count": 1, "sources": [1]}],
   "partial": false,
-  "createdAt": "2026-11-28T10:00:00.000Z",
+  "createdAt": "2026-01-01T10:00:00.000Z",
   "elapsedMs": 4210
 }
 ```
@@ -616,7 +618,7 @@ bridge C:\Users\user\AppData\Local\foton-bridge\foton-bridge-state\endpoint phas
 model model-name key=present
 runtime present
 root clean
-log 2026-11-28T10:00:00.000Z INFO webmoat ready pid=1234
+log 2026-01-01T10:00:00.000Z INFO webmoat ready pid=1234
 result: ok
 ```
 
@@ -663,14 +665,15 @@ The webmoat definition in `foton-api-bridge-proj/docs/specsheet/02-service-defin
 }
 ```
 
-The stop mapping is in `06-web-stack.md` and matches section 4: exit 0 is a clean reap; exit 1 means still running after the CLI's 10 s wait, and the bridge terminates the process and records forced; exit 3 means no instance; any other non-zero is a command failure, and the bridge waits the grace, terminates and records forced. The launch line, lock readiness, `staleAfterMs` 5000, status timeout 2000 and the demand whitelist match this document. The container definition keeps `restartLimit` at the bridge's value; a delegated service is never restarted by the bridge.
+The stop mapping is in `06-web-stack.md` and matches section 4: exit 0 is a clean reap; exit 1 means still running after the CLI's 10 s wait, and the bridge terminates the process and records forced; exit 3 means no instance; any other non-zero is a command failure, and the bridge waits the grace, terminates and records forced. The launch line, lock readiness, `staleAfterMs` 5000, status timeout 2000 and the demand whitelist match this document.
+The container definition keeps `restartLimit` at the bridge's value; a delegated service is never restarted by the bridge.
 
 ## 14. Verification checklist
 
 - `check` rejects an unknown field, a missing version, a bad CIDR, a host entry with a path, a key file with `0644` and a definition whose start argv lacks the spool path or the advertised proxy.
 - A second `run` exits 4 on a live lock; a stale lock is replaced once; an unreadable lock fails closed.
 - The endpoint file is `0600`, the token is 32 hex and a wrong token gets 401 on `/v1/stop`, `/v1/reload` and `/v1/status`.
-- Ready is reached with the model key absent; the status rows appear in fixed order, exit 0 and finish within 2 s.
+- Ready is reached with the model key absent; the status rows appear in fixed order, exit 0 and finish within 1800 ms.
 - A task with an unknown client is 403 `unknown_client`; a denied host is 403 `host_denied`; an oversized query or too many URLs is 400 `invalid`.
 - A repeated task id with the same body is idempotent; a different body is 409; a full client queue is 429 `busy`.
 - Two clients take batches in turn; a serial batch of 8 tasks runs in order; a batch never mixes clients.
@@ -698,4 +701,4 @@ The stop mapping is in `06-web-stack.md` and matches section 4: exit 0 is a clea
 - More model providers. The first build is one OpenAI-compatible endpoint; another provider needs a small adapter and its own key reference.
 - Parallel pages. Serial is the first build; parallelism waits for memory measurements and a per-batch concurrency cap.
 - Digest reproducibility. Untested until the image exists.
-- The daemon spec's use of the task envelope and record, until the first live task.
+- The end-to-end path from `web-agent` through the task envelope to a `record-v1` result: untested until the first live task.

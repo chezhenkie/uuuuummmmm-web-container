@@ -1,12 +1,14 @@
-# Playwright with ungoogled Chromium
+# Playwright with ungoogled Chromium and Firefox
 
-Playwright (https://github.com/microsoft/playwright) controls a browser over the Chrome DevTools Protocol (https://chromedevtools.github.io/devtools-protocol/). Any Chromium based build that implements the protocol can serve as the target, including ungoogled Chromium, which is Chromium built without Google services and proprietary components. With such a browser present, Playwright needs no browser download of its own. The browser and Playwright run only inside the browser container; no host process runs either.
+Playwright (https://github.com/microsoft/playwright) controls a browser over the Chrome DevTools Protocol (https://chromedevtools.github.io/devtools-protocol/). Any Chromium based build that implements the protocol can serve as the target, including ungoogled Chromium, which is Chromium built without Google services and proprietary components. With such a browser present, Playwright needs no browser download of its own.
+The browser and Playwright run only inside the browser container; no host process runs either.
 
 ## Image inputs
 
-The image build installs, at fixed versions: Node.js LTS, the `playwright` npm package, an ungoogled Chromium build, and Playwright's Firefox build at the revision the package expects. Every download is checksum-pinned and installed at build time. The running container needs no apt, npm or browser release host.
+The image build installs fixed versions of Node.js, the `playwright` npm package, an ungoogled Chromium build, and Playwright's Firefox build at the revision the package expects. Every download is checksum-pinned and installed at build time. The running container needs no apt, npm or browser release host.
 
-The Chromium build is taken from a pinned portable archive at a fixed path and exposed as `CHROMIUM_PATH`. Distribution packages, PPAs and Flatpak are not used: none gives a checksum-pinned artifact at a fixed path, and the build must reproduce from the same pins. The image carries the shared libraries the build needs (`libnss3`, `libatk1.0-0`, `libgbm1`, `libxkbcommon0`); a portable build on the minimal base otherwise fails at startup naming the missing soname. The command `npx playwright install` is not used, because it downloads browser builds into a cache directory; the pinned executable replaces that purpose.
+The Chromium build is taken from a pinned portable archive at a fixed path and exposed as `CHROMIUM_PATH`. Distribution packages, PPAs and Flatpak are not used: none gives a checksum-pinned artifact at a fixed path, and the build must reproduce from the same pins. The image carries the shared libraries the build needs (`libnss3`, `libatk1.0-0`, `libgbm1`, `libxkbcommon0`); a portable build on the minimal base otherwise fails at startup naming the missing soname.
+The command `npx playwright install` is not used, because it downloads browser builds into a cache directory; the pinned executable replaces that purpose.
 
 Firefox is Playwright's own build at the pinned revision. A stock Firefox package cannot substitute, because Playwright's Firefox speaks a patched protocol. WebKit has no independent build to point at. Only Chromium based builds are interchangeable between distributions.
 
@@ -67,7 +69,7 @@ The output is a version such as `146.0.7680.71`. A wrong path produces a launch 
 
 - `Executable doesn't exist`: the path is wrong, or the code still requests Playwright's own build.
 - Protocol error after an upgrade: the browser major version moved ahead of the Playwright version. The pair is unsupported, so pin both and retest after each upgrade.
-- Launch hangs without output: a browser process from an earlier run, or a missing display server in an image that is not headless. Playwright uses a temporary profile of its own.
+- Launch hangs without output: a browser process from an earlier run is still alive. Playwright uses a temporary profile of its own.
 - Blank screenshot at the expected size: fonts or animation state not settled. Wait for load and for `document.fonts.ready`.
 
 ## Checklist

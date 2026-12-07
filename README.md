@@ -1,6 +1,6 @@
 # web-container
 
-Screened web access for agents. An agent asks a question and a few URLs; webmoat fetches the pages in a disposable browser container, screens the text and returns a short, quotation-led record.
+Screened web access for agents. An agent sends `web-agent` a question and up to five URLs. `web-agent` forwards the task to webmoat, which sends it to a disposable container running Playwright with ungoogled Chromium or Firefox. The container fetches the pages; webmoat screens the returned text, makes the model call and builds the record; `web-agent` returns a short, quotation-led record. Firecrawl is deferred.
 
 [![Map of the web-container processes, crates and protocols](docs/assets/web-container-part-shot.png)](https://chezhenkie.github.io/uuuuummmmm-web-container/)
 

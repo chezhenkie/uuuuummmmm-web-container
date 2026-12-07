@@ -1,6 +1,7 @@
 # web-agent specification
 
-Status: design specification. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the bridge definition. `web-agent` is the current name; the naming step may rename it across the bridge, the installer and these documents.
+Status: design specification. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the bridge definition.
+`web-agent` is the current name; the naming step may rename it across the bridge, the installer and these documents.
 
 ## 1. Place in the stack
 
@@ -43,7 +44,7 @@ No question, answer, URL, quotation, page text, model key or host list is writte
 Lock body:
 
 ```json
-{"v":1,"pid":1234,"started":"2026-11-28T10:00:00.000Z","phase":"starting","exe":"C:\\Users\\user\\AppData\\Local\\web-agent\\web-agent.exe"}
+{"v":1,"pid":1234,"started":"2026-01-01T10:00:00.000Z","phase":"starting","exe":"C:\\Users\\user\\AppData\\Local\\web-agent\\web-agent.exe"}
 ```
 
 - Acquired with `create_new` before the control endpoint exists. A live matching pid and exe is reported and the process exits 4. A dead pid or another image is replaced once. An unreadable lock fails closed with exit 4. The exe comparison is case-insensitive on Windows.
@@ -54,7 +55,7 @@ Lock body:
 Control endpoint body:
 
 ```json
-{"v":1,"pid":1234,"port":51234,"token":"0123456789abcdef0123456789abcdef","started":"2026-11-28T10:00:00.000Z"}
+{"v":1,"pid":1234,"port":51234,"token":"0123456789abcdef0123456789abcdef","started":"2026-01-01T10:00:00.000Z"}
 ```
 
 - Bound on `127.0.0.1:0`; the token is 32 lowercase hex from OS randomness, fresh per process, never logged and never in argv. Written `0600`, replaced atomically, removed on clean exit.
@@ -198,7 +199,7 @@ Format: `wa_` plus 32 lowercase hex characters from OS randomness, 128 bits. One
       "prefix": "wa_1a2b3c4d",
       "salt": "0123456789abcdef0123456789abcdef",
       "hash": "9f2c...64 hex...",
-      "createdAt": "2026-11-28T10:00:00.000Z",
+      "createdAt": "2026-01-01T10:00:00.000Z",
       "lastUsedAt": null
     }
   ]
@@ -338,7 +339,8 @@ Tools:
 | 401 | tool error `internal` | `lost`, reason `auth` |
 | 5xx, refused connection, timeout | tool error `unavailable` | `lost`, reason `forward` |
 
-A 400 means the daemon built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. The web role's submit returns a 503 `busy` when the start request finds the service held or exhausted; the daemon passes it as an MCP error, never as a task. webmoat's own 429 `busy` is also an MCP error, because the task never entered the queue. A refused admission from the client's side has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
+A 400 means the daemon built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. The web role's submit returns a 503 `busy` when the start request finds the service held or exhausted; the daemon passes it as an MCP error, never as a task. webmoat's own 429 `busy` is also an MCP error, because the task never entered the queue.
+A refused admission from the client's side has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
 
 ### Forward client
 
@@ -374,8 +376,8 @@ There is no cancel tool. The operator cancels through the control endpoint:
       "state": "done",
       "outcome": "answered",
       "reason": null,
-      "createdAt": "2026-11-28T10:00:00.000Z",
-      "updatedAt": "2026-11-28T10:00:05.000Z",
+      "createdAt": "2026-01-01T10:00:00.000Z",
+      "updatedAt": "2026-01-01T10:00:05.000Z",
       "cancelRequested": false,
       "read": true
     }
@@ -414,10 +416,10 @@ mcp 127.0.0.1:8898 bound
 forward web-role C:\Users\user\AppData\Local\fotonfrontend\endpoint.json reachable
 tasks pending=0 done=12 lost=1
 clients 2
-last task 01jg8r6t9k2m4p7q done answered 2026-11-28T10:00:05.000Z
+last task 01jg8r6t9k2m4p7q done answered 2026-01-01T10:00:05.000Z
 tokens store=ok shim=present
 root clean
-log 2026-11-28T10:00:00.000Z INFO web-agent ready pid=1234
+log 2026-01-01T10:00:00.000Z INFO web-agent ready pid=1234
 result: ok
 ```
 
@@ -496,7 +498,7 @@ Everything else matches: managed launch `web-agent run --config <root>/config.js
 - The metadata file holds no content; 1000 records cap and oldest eviction hold; a restart marks queued, running and unread done tasks `lost`.
 - The result cache holds 512 records, retention expires an unread record as `lost`, and a read removes the cache entry.
 - `cancel` removes a queued task and caches its cancelled record; a running task is marked pending and fetches `cancelled` later; a done task is 409.
-- `status` rows are fixed and exit 0 within 2 s; the lock ready condition holds; the bridge reads the lock and runs status off the loop.
+- `status` rows are fixed and exit 0 within 1800 ms; the lock ready condition holds; the bridge reads the lock and runs status off the loop.
 - `stop` completes within the 10 s grace; in-flight `ask` calls get `unavailable`; no forwarded task is cancelled.
 - `ensure` reports managed under the marker and starts a standalone instance otherwise.
 - The stdio shim proxies initialize and a tool call, writes no protocol noise to stdout, exits 3 on a missing token and 1 on a refused connection.

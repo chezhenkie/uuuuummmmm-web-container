@@ -1,10 +1,13 @@
-# Agent-facing web service: decisions
+# webmoat stack: decisions
 
-Status: decision record for the service above webmoat. `docs/unified-internet-container.md` is normative for the zones and the chain; the service internals are specified in `docs/webmoat-spec.md` and `docs/web-agent-spec.md`. This file is the sync copy for sibling agents; the public repository is https://github.com/chezhenkie/uuuuummmmm-web-container.
+This repository specifies the webmoat stack: a disposable browser container, the trusted webmoat service outside it, and the agent-facing daemon `web-agent`. The container runs ungoogled Chromium and Firefox through Playwright; Firecrawl is deferred to a later build. webmoat holds the model keys, screens the returned bytes, makes the model calls, owns the spool and runs the only egress path out of the container.
+`web-agent` owns admission, client tokens and task records; the container holds no agent, key, credential or business logic. The tree carries specifications and a published map, no code.
+
+Status: decision record for the webmoat stack. `docs/unified-internet-container.md` is normative for the zones and the chain; the service internals are specified in `docs/webmoat-spec.md` and `docs/web-agent-spec.md`. This file is the sync copy for sibling agents; the public repository is https://github.com/chezhenkie/uuuuummmmm-web-container.
 
 ## Repository
 
-The repository is public. The live map is https://chezhenkie.github.io/uuuuummmmm-web-container/; its source is `docs/index.html`, and `README.md` carries the clickable overview. The tree holds specifications and the map, no service code. The map shows the resident and one-shot processes, both supervision shapes, the crate groups and the protocols. The docs in this repository name the browser container and use the declared definition commands; they carry no runtime brand names.
+The repository is public. The live map is https://chezhenkie.github.io/uuuuummmmm-web-container/; its source is `docs/index.html`, and `README.md` carries the clickable overview. The map shows the resident and one-shot processes, both supervision shapes, the crate groups and the protocols.
 
 ## Scope and chain
 
@@ -14,7 +17,8 @@ Chain: agent to daemon (MCP) to web role (start request and forward) to webmoat 
 
 Standalone is the same stack without the bridge or the web role: the daemon calls webmoat over loopback, webmoat owns the browser container, and the OS service manager or the ensure watchdog starts the processes. Both shapes are permanent; the shape is install state, not a runtime mode.
 
-The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL and restart. webmoat owns the batch: intake, release, retry and screening. Each reads the other's status: the bridge reads webmoat's lock and status command; webmoat reads the bridge record for phase, deadline, reason and retries. Where they differ, the bridge's process and browser container observation wins for liveness; webmoat's status wins for batch and queue state. The definition is the install-time contract; runtime state travels on the status channels.
+The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL and restart. webmoat owns the batch: intake, release, retry and screening. Each reads the other's status: the bridge reads webmoat's lock and status command; webmoat reads the bridge record for phase, deadline, reason and retries. Where they differ, the bridge's process and browser container observation wins for liveness; webmoat's status wins for batch and queue state.
+The definition is the install-time contract; runtime state travels on the status channels.
 
 ## Accepted
 
@@ -31,7 +35,7 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 - The bridge adds a `wake` line, distinct from operator start and from demand; the web role sends it as a start request. It starts the service and dependencies in order, does not reset the crash budget, and returns phase with a readiness deadline. A repeated start request returns the phase. Held or exhausted passes to the web role, the daemon and the MCP error.
 - The web role does not hold the HTTP call through the start request; it returns 202 with a task id. Maximum start request time is the dependency ready timeouts plus webmoat's 10 s ready timeout.
 - `ask` starts a task and waits `task.askWaitMs`, 60 s by default. It returns the record if done, otherwise the task id and state. `result` reads by task id. The stdio shim uses the same schema. Cancellation is an operator action: `web-agent cancel <task-id>` on the daemon control endpoint forwards to the task route; a queued task is removed, and a running task is marked and cancelled when it finishes or reaches its deadline.
-- The 11 minute OpenCode execution timeout is not the queue budget; the task id path removes the dependency.
+- The client's own execution timeout is not the queue budget; the task id path removes the dependency.
 
 ### 3. Task path and client identity
 
@@ -66,7 +70,8 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 - Readiness is the declared health probe equals `healthy`; a missing browser container maps to absent. Provisional timing: interval 5 s, timeout 2 s, start period 10 s, retries 3, `readyTimeoutMs` 15000. The image's HEALTHCHECK checks a tmpfs heartbeat and `/spool/in`, no render.
 - Release sequence: webmoat writes the end marker and calls release. The bridge stops accepting demands, starts a 10 s deadline, waits for the exit, then reads the code and runs the declared remove command. Normal path: the entrypoint drains and exits 0; this is `remove`, not `stop`.
 - Fallback: if the browser container is still running after the wait, or the maximum lifetime expires, the bridge runs the declared forced remove command, which kills and removes it, and records the reason as forced. webmoat treats a forced release as the batch ending, not as a failure.
-- Every container end is an `exited` record with `exitCode`, `exitedAt` and `forced`. The bridge never records a container end as `failed`; exit 0 is a normal drain, not a success verdict. A forced release, expiry or abandoned batch carries reason `forced` or `release` with `forced: true`; 137 and 143 are forced. `failed` is reserved for a start, readiness or restart-budget failure before a batch runs. webmoat maps the batch outcome. The bridge removes the container, suppresses restart and never restarts a delegated service. Poll 5 s.
+- Every container end is an `exited` record with `exitCode`, `exitedAt` and `forced`. The bridge never records a container end as `failed`; exit 0 is a normal drain, not a success verdict. A forced release, expiry or abandoned batch carries reason `forced` or `release` with `forced: true`; 137 and 143 are forced. `failed` is reserved for a start, readiness or restart-budget failure before a batch runs. webmoat maps the batch outcome.
+  The bridge removes the container, suppresses restart and never restarts a delegated service. Poll 5 s.
 - Mid-task death: record, remove, reason exit; webmoat fails the unfinished tasks and may demand once on a fresh container.
 - The release guard accepts the owning instance only; a foreign instance gets duplicate and no stop. After a webmoat restart, the bridge marks the record unowned once the previous instance's pid and start are dead and allows cleanup; the 15 minute maximum is the backstop, not the cleanup path.
 
@@ -81,7 +86,7 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 - Install: root under the profile with an environment override, binary placement, previous-copy swap, config write-once, `--no-autostart` for bridge-managed install, one marker per app root, remove keeps config, tokens and state. An install runs with the bridge stopped; `ensure` prints `managed`; a marker or record mismatch is settled by reinstalling with the matching mode. Windows tasks and Linux user units follow the relay pattern.
 - The runtime host prerequisite starts before the first demand: the bridge in bridged mode, `ensure` or the unit pre-start in standalone, with no step on Linux.
 - Status: plain text, fixed order, exit 0 always, bound at 1800 ms; the bridge timeout stays 2000 ms. Lock with pid, `started` written at acquisition within the contract's 30 s tolerance, and phase; the bridge reads the lock for readiness, with `staleAfterMs` 5000, and runs the status command off the loop for display. No JSON status file.
-- Ready condition: webmoat is ready with the egress listener bound, the control and task listeners bound, the spool writable and intake open; the daemon is ready with the MCP listener bound and the lock phase `ready`. No heartbeat line; the status command stays display-only.
+- Ready condition: webmoat is ready with the config loaded, the definition cross-checks passed, the egress listener bound, the control and task listeners bound, the spool writable and intake open; the daemon is ready with the MCP listener bound and the lock phase `ready`. No heartbeat line; the status command stays display-only.
 - `webmoat stop` and `web-agent stop` are the declared stop commands: 10 s grace and a 20 s bridge timeout, mapped as the managed stop.
 - Rows for webmoat: binary, root, config, lock, endpoint, listener, spool, queue, container, bridge, model, runtime, root clean, log, result.
 - Rows for the daemon: binary, root, config, lock, endpoint, mcp, forward, tasks, clients, last task, tokens, root clean, log, result.
@@ -115,7 +120,8 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 - The host edge's control tool owns one profile record. `version` is 1; `active` names one profile; each profile has an `id` and a `kind` of `direct` or `proxy`. A direct profile carries `interface` and `port`; a proxy profile carries `url` and `target`. `interface` is the OS name, never an address. The record holds no secret, real address or machine name.
 - A direct profile binds every usable address of the interface, IPv4 first then IPv6, and closes and rebinds when the set changes. While the interface is absent it reports unhealthy and retries. A proxy profile opens no public listener: the client terminates TLS and forwards to the loopback front, `[::1]:<port>` on Windows and `127.0.0.1:<port>` on Linux.
 - A switch writes only `active`. The edge rebinds; the application does not restart, and the pinned active profile wins when more than one interface is up. There is no guessing, no silent fallback and no dual path.
-- Tailscale is a proxy profile: `tailscale serve` lives in the client, and the framework probes the public name by TCP and never runs `tailscale`. Nord Meshnet is a direct profile: the interface name is `NordLynx` on Windows or `nordlynx` on Linux, and the client's peer allowance is the only inbound allowance. On Windows the first direct bind may raise the per-program firewall prompt; decline it, because a program rule admits every source on the checked profiles and the client's peer rule already carries the traffic.
+- Tailscale is a proxy profile: `tailscale serve` lives in the client, and the framework probes the public name by TCP and never runs `tailscale`. Nord Meshnet is a direct profile: the interface name is `NordLynx` on Windows or `nordlynx` on Linux, and the client's peer allowance is the only inbound allowance.
+  On Windows the first direct bind may raise the per-program firewall prompt; decline it, because a program rule admits every source on the checked profiles and the client's peer rule already carries the traffic.
 - Health reports the active profile only: interface and address, listener state for a direct profile, forwarder state for a proxy profile, and application health. Exit 0 healthy, 2 invalid record, 3 unhealthy, 4 platform failure. A failed profile is reported, never repaired with admin rights.
 - Rejected: portproxy, firewall, route or DNS writes; scheduled tasks, services, watchdogs and repair scripts; elevation; VPN brand detection in code; stored addresses; wildcard binds on the browser-facing edge; silent fallback; restarting the application for a network change.
 - A new VPN is a new profile, not a code change. The full standard is `ntfy-proj/docs/specsheet/13-network-vpn-switching.md`. The web role's implementation lives in `fotonfrontend-proj`. The record and these docs carry placeholders, never real addresses, host names, machine interface names, paths or tokens.
@@ -129,7 +135,7 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 - The declared forced remove as the trigger that ends a live batch without the exit wait.
 - Per-client web role authorization. The daemon identifies the client; the web role is a transport hop.
 - An ordinary coding agent as the default client. The client is sandboxed and tool-less; an ordinary agent is outside the supported profile.
-- A resident daemon described as "not a listener" or a second start requester.
+- Treating the daemon as a non-listener, or as a second start requester.
 
 ## Open
 
@@ -145,7 +151,8 @@ The relationship is two-way. The bridge owns lifecycle: start, stop, health, TTL
 ## Cross-project record
 
 - Bridge: the only startup task and the environment root; the relay is its child and sleeper. The contract is the split specsheet `02-service-definitions.md` and `06-web-stack.md`; the bridge runs the declared commands and implements no runtime API. The loader, `definitions add/list`, demand, wake, release, the relay observe path, the container bootstrap and the web stack have no code, so installed definition files stay unread.
-- ntfy: 0.7.5 is the pattern source for `run`/`ensure`/`status`, the root with an environment override, the lock, the endpoint file, install and remove, the previous-copy swap, config write-once, tasks and units, the five-minute ensure, plain-text status, the token file rules and the stdio MCP pattern. Its spec 13 is the host network standard. The relay's long-lived container, the ntfy token, discovery, SSE, asks and forms, and the VBS runtime host start do not carry over. The browser container is per batch: the declared start command at the demand edge, no reuse, no cache volume, two spool mounts from one host directory.
+- ntfy: 0.7.5 is the pattern source for `run`/`ensure`/`status`, the root with an environment override, the lock, the endpoint file, install and remove, the previous-copy swap, config write-once, tasks and units, the five-minute ensure, plain-text status, the token file rules and the stdio MCP pattern. Its spec 13 is the host network standard. The relay's long-lived container, the ntfy token, discovery, SSE, asks and forms, and the VBS runtime host start do not carry over.
+  The browser container is per batch: the declared start command at the demand edge, no reuse, no cache volume, two spool mounts from one host directory.
 - fotonfrontend: the web role forwarder is deferred. The local task-forwarding endpoint, the same task routes and the client-id pass-through are required for bridged mode; the standalone direct path is the first build.
 
 ## Next steps
