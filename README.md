@@ -8,8 +8,8 @@ Screened web access for agents. An agent asks a question and a few URLs; webmoat
 
 ## Documents
 
-- [webmoat specification](webmoat-spec.md)
-- [web-agent specification](web-agent-spec.md)
+- [webmoat specification](docs/webmoat-spec.md)
+- [web-agent specification](docs/web-agent-spec.md)
 - [decision record](AGENT-NOTES-WEBCONTAINER.md)
-- [system plan](unified-internet-container.md)
-- [browser runtime note](playwright-ungoogled-chromium.md)
+- [system plan](docs/unified-internet-container.md)
+- [browser runtime note](docs/playwright-ungoogled-chromium.md)
