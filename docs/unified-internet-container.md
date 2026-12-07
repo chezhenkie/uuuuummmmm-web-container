@@ -1,6 +1,6 @@
 # webmoat stack: system plan
 
-One Firecrawl container that holds everything which touches the public internet: Firecrawl, Playwright, ungoogled Chromium and a Firefox build. Firecrawl is the crawler and includes Playwright; Playwright drives the two browsers. The container holds no agent, model key, credential, screen code, task record or trusted logic.
+One Firecrawl container, run by Docker or Podman, holds everything which touches the public internet: Firecrawl, Playwright, ungoogled Chromium and a Firefox build. Firecrawl is the crawler and includes Playwright; Playwright drives the two browsers. The container holds no agent, model key, credential, screen code, task record or trusted logic.
 webmoat, a single Rust binary outside the container, owns the credentials, the screen, the model calls and the only route out. An agent-facing daemon, `web-agent`, owns the MCP entry, admission and task records.
 The stack runs standalone or under the bridge; bridged and standalone are install choices.
 

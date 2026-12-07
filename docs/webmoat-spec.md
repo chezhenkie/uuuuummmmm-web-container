@@ -171,7 +171,7 @@ One loopback listener on `127.0.0.1:0`. The endpoint file carries the port. Two 
 | `/v1/tasks/{id}/cancel` | POST | none, loopback | cancel a task |
 
 - Control routes require `Authorization: Bearer <token>`. A missing or wrong token is `401` with the error envelope and no detail.
-- Task routes are loopback trust. The front-ender (the daemon standalone, the web role bridged) runs as the same user, and the root ACL protects files. The socket is open to local processes on the same host, and the random task id is the only correlation. A multi-user host needs a service token, which is an extension, not a first-build feature.
+- Task routes are local. The front-ender (`web-agent` standalone, the web role bridged) runs as the same user, and the root ACL protects files. The socket is open to local processes on the same host, and the random task id is the only correlation. A multi-user host needs a service token, which this design does not provide.
 - One request per connection, `Connection: close`. Head cap 8 KiB, body cap 32 KiB for task submit and 4 KiB for the other routes. A request deadline of 5 s.
 - Every response is JSON: `{"ok":true,"data":{...}}` or `{"ok":false,"error":{"code":"...","message":"...","details":{...}}}`. `details` is optional and carries a field name, denied hosts or a retry hint; it never carries task content.
 - HTTP status: 200 ok, 202 accepted, 400 invalid, 401 unauthorized, 403 `host_denied` or `unknown_client`, 404 not found, 405 method, 409 conflict, 429 busy, 500 internal, 503 unavailable while stopping.
@@ -283,6 +283,8 @@ Read and cancel:
 ## 6. Batching and container lifecycle
 
 A batch is one client, one container, one spool fill and up to `batch.maxTasks` tasks. The single-client rule is what binds the listener's host list to the container: the container is untrusted, so it must not be able to ask for another client's hosts by changing a header or a user name. The batch's client list is applied for the container's whole life, and the next batch replaces the container and the list.
+
+The container runs on Docker or Podman. The container definition carries the full `docker` or `podman` start, probe, state, remove, stop and repair commands.
 
 Batch states:
 

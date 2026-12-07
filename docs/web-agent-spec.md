@@ -16,7 +16,7 @@ The daemon is the MCP entry above webmoat. It authenticates each client's bearer
 | result cache and read-once delivery | the web role's local endpoint and start request |
 | lock, status, local control endpoint | the MCP model keys |
 
-The chain in bridged mode is agent to daemon (MCP) to web role (start request and forward) to webmoat to the Firecrawl container. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The web role is the only start requester; the daemon's task submit is what triggers the start request. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
+The chain in bridged mode is agent to daemon (MCP) to web role (start request and forward) to webmoat, then to the Firecrawl container, which runs on Docker or Podman. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The web role is the only start requester; the daemon's task submit is what triggers the start request. In standalone the web role is absent and the daemon calls webmoat's task endpoint directly.
 
 The daemon is resident in bridged mode with no TTL (`idleAfter: null`), kept beside the web role. It has no dependency on the web role: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
 
