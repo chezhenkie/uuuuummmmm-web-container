@@ -77,6 +77,8 @@ webmoat and `web-agent` are specified in their own documents. This one describes
 
 Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. Its API and worker run on Node.js; its Playwright service, Redis, RabbitMQ and PostgreSQL run inside. A fixed entrypoint script reads task files in order, submits each task to Firecrawl, writes the result and waits for the end marker, then exits. It makes no decisions and holds no state.
 
+The image is specified in `docs/firecrawl-container.md`.
+
 The test suite runs a fixture backend that returns recorded pages; it never enters the shipped image.
 
 Firecrawl returns rendered text or Markdown; webmoat screens it.
@@ -249,5 +251,5 @@ A process the bridge did not start is reported unowned and is not adopted. The m
 
 ## Open items
 
-The open items are Firecrawl capture settings (network-idle threshold, hard page cap, engine switch), the exact image HEALTHCHECK command and timing, names and install layout, the architecture and crate split, the web role forwarder, digest reproducibility, the screen fixture baseline, and quota values. The runtime captures no screenshots; only the build smoke test writes PNGs.
+The open items are names and install layout, the architecture and crate split, the web role forwarder, digest reproducibility, the screen fixture baseline, and quota values. `docs/firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the build smoke test writes PNGs.
 The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `webmoat-spec.md` and `web-agent-spec.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` and `foton-api-bridge-proj/docs/specsheet/06-web-stack.md`.

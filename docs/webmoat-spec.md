@@ -696,8 +696,7 @@ The container definition keeps `restartLimit` at the bridge's value; a delegated
 
 ## 15. Open items
 
-- Page capture details: network-idle threshold, hard page cap and engine switch. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the build smoke test writes one PNG per engine. Firecrawl and the entrypoint own the rest.
-- The exact image HEALTHCHECK command and timing, including the heartbeat age and the `/spool/in` check.
+- The container image, capture settings and healthcheck are in `docs/firecrawl-container.md`. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the build smoke test writes one PNG per engine.
 - The screen rule table and the fixture baseline. The v1 severities are a policy proposal; at least twenty samples across S1 to S11 will tune them.
 - Quota values: `pendingMax` 16, `queue.maxPending` 64, `batch.maxTasks` 8, `batch.maxMs` 600000. Measure before fixing them.
 - More model providers. The model endpoint is one OpenAI-compatible API; another provider needs a small adapter and its own key reference.

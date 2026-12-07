@@ -51,7 +51,7 @@ Agent to `web-agent` over MCP, then to the web role for the start request and fo
 
 ## Container lifecycle
 
-- One container per batch. In bridged mode the bridge runs the declared start command when a batch starts; in standalone mode webmoat runs the same command.
+- One container per batch. In bridged mode the bridge runs the declared start command when a batch starts; in standalone mode webmoat runs the same command. The image is specified in `docs/firecrawl-container.md`.
 - The container definition carries the Docker or Podman argv, image digest, name, spool mounts (`in/` read-only, `out/` writable), network, proxy environment and limits; no secret and no host list. The bridge runs the declared commands and implements no runtime API.
 - Spool caps: 32 KiB per request, 1 KiB for the batch file, 16 MiB per result (body plus envelope); the body default is 4 MiB.
 - Readiness is the declared health probe equal to `healthy`; a missing container is absent. Timing: interval 5 s, timeout 2 s, start period 10 s, retries 3, readyTimeout 15000. The image's HEALTHCHECK reads a tmpfs heartbeat and `/spool/in`; it does not render.
