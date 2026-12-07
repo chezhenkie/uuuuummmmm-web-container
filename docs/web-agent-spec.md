@@ -1,6 +1,6 @@
 # web-agent specification
 
-Status: design specification, 2026-11-28. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the bridge definition. `web-agent` is the name the bridge contract uses today; the naming step may rename it across the bridge, the installer and these documents.
+Status: design specification. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the bridge definition. `web-agent` is the current name; the naming step may rename it across the bridge, the installer and these documents.
 
 ## 1. Place in the stack
 

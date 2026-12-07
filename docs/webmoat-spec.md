@@ -1,6 +1,6 @@
 # webmoat specification
 
-Status: design specification, 2026-11-28. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions and `06-web-stack.md` for the lifecycle.
+Status: design specification. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions and `06-web-stack.md` for the lifecycle.
 
 ## 1. Place in the stack
 

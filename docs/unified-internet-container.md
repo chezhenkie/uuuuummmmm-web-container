@@ -42,13 +42,11 @@ This is also why the container does not carry the injection scanner: a filter in
 
 ## Base image
 
-Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and the build smoke test writes PNG files, so a graphical stack would add image size and idle processes without serving this workload.
+Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and the build smoke test writes PNG files, so a graphical stack would add image size and idle processes without serving this workload. Nothing outside the image runs a browser or Playwright.
 
 Node is the only extra runtime, because Playwright needs it and Firecrawl would. Python stays out. The target scope is the two browsers, Playwright and Firecrawl, and nothing further; the first build excludes Firecrawl (see Firecrawl).
 
 The base consumes no meaningful CPU at idle. Threads are consumed by the browsers: each runs a process per site and per renderer, and capture throughput stops improving at roughly four cores while memory becomes the limiting factor. Two to four vCPUs and six to eight gigabytes of memory fit this workload.
-
-Visual checks of local pages run on the host browser, so nothing inside the container needs a display.
 
 ## Components
 
@@ -95,7 +93,7 @@ The browser-facing edge is the web role. webmoat does not own a host-facing list
 
 Host network switching follows the ntfy standard. One profile record holds `active` and a list of `direct` or `proxy` profiles. A switch writes only `active`; the edge rebinds and the application does not restart. A direct profile binds every usable address of the interface, IPv4 first then IPv6; a proxy profile leaves the public listener to the VPN client and forwards to the loopback front. The project writes no route, portproxy row, firewall rule, task or service, and never elevates. A failed profile is reported unhealthy and never falls back. On Windows, decline the per-program firewall prompt on the first direct bind; the client's peer allowance carries the traffic.
 
-The full standard is `ntfy-proj/docs/specsheet/13-network-vpn-switching.md`; this repository keeps no copy. The web role's implementation belongs to `fotonfrontend-proj`.
+The full standard is `ntfy-proj/docs/specsheet/13-network-vpn-switching.md`. The web role's implementation belongs to `fotonfrontend-proj`.
 
 ## Content pipeline
 
