@@ -50,7 +50,7 @@ This is also why the container does not carry the injection scanner: a filter in
 
 Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and the build smoke test writes PNG files, so a graphical stack would add image size and idle processes without serving this workload. Nothing outside the image runs a browser or Playwright.
 
-Firecrawl is the container's crawler. The image carries Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds. Node, Python, JavaScript and Redis run inside the container. Outside it, webmoat and `web-agent` are Rust binaries; a standalone install has no Node, Python, JavaScript runtime or package manager.
+Firecrawl is the container's crawler. The image carries Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds. Firecrawl's API and worker run on Node.js; its Playwright service, Redis, RabbitMQ and PostgreSQL run inside. Outside the container, webmoat and `web-agent` are Rust binaries; a standalone install has no Node, Python, JavaScript runtime or package manager.
 
 The base consumes no meaningful CPU at idle. Threads are consumed by the browsers: each runs a process per site and per renderer, and capture throughput stops improving at roughly four cores while memory becomes the limiting factor. Two to four vCPUs and six to eight gigabytes of memory fit this workload.
 
@@ -58,7 +58,7 @@ The base consumes no meaningful CPU at idle. Threads are consumed by the browser
 
 | Component | Role |
 |---|---|
-| Firecrawl | crawler; includes Playwright; API, worker and Redis run inside |
+| Firecrawl | API and worker on Node.js, Playwright service, Redis, RabbitMQ and PostgreSQL; includes Playwright |
 | Ungoogled Chromium | default engine; pinned portable build at a fixed path |
 | Firefox | second engine; Playwright's patched build at the pinned Playwright revision |
 | Playwright | drives both engines for Firecrawl's browser service; the build smoke test writes one PNG per engine |
@@ -75,11 +75,11 @@ webmoat and `web-agent` are specified in their own documents. This one describes
 
 ## Firecrawl
 
-Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. A fixed entrypoint script reads task files in order, submits each task to Firecrawl, writes the result and waits for the end marker, then exits. It makes no decisions and holds no state.
+Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. Its API and worker run on Node.js; its Playwright service, Redis, RabbitMQ and PostgreSQL run inside. A fixed entrypoint script reads task files in order, submits each task to Firecrawl, writes the result and waits for the end marker, then exits. It makes no decisions and holds no state.
 
 The test suite runs a fixture backend that returns recorded pages; it never enters the shipped image.
 
-Firecrawl returns rendered text or Markdown; webmoat screens it. The container may use Node, Python, JavaScript and Redis inside.
+Firecrawl returns rendered text or Markdown; webmoat screens it.
 
 ## Network behaviour
 
@@ -162,13 +162,13 @@ Base: minimal `ubuntu:26.04`, pinned by digest. The Firecrawl, browser and Playw
 Build stages:
 
 1. System packages for the browsers, from a dated Ubuntu snapshot.
-2. Firecrawl, which includes Playwright, and its Node, Python and Redis dependencies at fixed versions.
+2. Firecrawl, which includes Playwright, and its Node.js, Redis, RabbitMQ and PostgreSQL dependencies at fixed versions.
 3. Ungoogled Chromium from a pinned portable archive at a fixed path, and Playwright's Firefox build at the revision matching the pinned Playwright package.
 4. A build-time smoke test: render a local data URL in both engines, write a PNG from each, compare each size against a threshold, and fail the build below it.
 
 Versions are pinned, the Firefox build is the revision Playwright expects, and the finished image is referenced by digest.
-Two builds from the same pins give one digest only when the inputs and the image metadata are fixed: the apt sources point at a dated Ubuntu snapshot rather than the moving archive, every download (Firecrawl, Node, Python, Redis, Playwright, the Chromium build and the Firefox build) is pinned by checksum, and the build passes `--source-date-epoch` and `--rewrite-timestamp` so the image configuration carries the snapshot date instead of the build time.
-The build runs under its own network policy, separate from the runtime allowlist: it may reach the snapshot archive, the Node and Python distribution hosts, the npm and PyPI registries, the Redis package and the Chromium and Firefox release hosts, and none of those is in the container's runtime list. The build runs detached with logs, since it exceeds a minute.
+Two builds from the same pins give one digest only when the inputs and the image metadata are fixed: the apt sources point at a dated Ubuntu snapshot rather than the moving archive, every download (Firecrawl, Node.js, Redis, RabbitMQ, PostgreSQL, Playwright, the Chromium build and the Firefox build) is pinned by checksum, and the build passes `--source-date-epoch` and `--rewrite-timestamp` so the image configuration carries the snapshot date instead of the build time.
+The build runs under its own network policy, separate from the runtime allowlist: it may reach the snapshot archive, the Node.js distribution host, the npm registry, the Redis, RabbitMQ and PostgreSQL packages, and the Chromium and Firefox release hosts, and none of those is in the container's runtime list. The build runs detached with logs, since it exceeds a minute.
 
 ## Task flow
 
