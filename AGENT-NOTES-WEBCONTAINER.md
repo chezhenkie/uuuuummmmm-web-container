@@ -108,5 +108,11 @@ Agent to `web-agent` over MCP, then to the web role for the start request and fo
 ## Cross-project
 
 - Bridge: the only startup task and environment root; the relay is its child and sleeper. The contract is the split specsheet in `foton-api-bridge-proj/docs/specsheet/`: `02-service-definitions.md` and `06-web-stack.md`; the bridge runs the declared commands and implements no runtime API. The loader, `definitions add/list`, demand, wake, release, the relay observe path, the container bootstrap and the web stack have no code; the installed definitions stay unread.
-- ntfy: 0.7.5 is the pattern source for `run`/`ensure`/`status`, the root, lock, endpoint file, install and remove, the previous-copy swap, config write-once, tasks and units, the five-minute ensure, plain status, token file rules and stdio MCP. Its spec 13 is the host network standard. The relay container, ntfy token, discovery, SSE, asks and forms, and the VBS runtime host start do not carry over.
 - `fotonfrontend-proj`: the web role forwarder is a separate project. Bridged mode needs its local task-forwarding endpoint, task routes and client-id pass-through; standalone mode does not.
+
+## ntfy reference
+
+The ntfy project at `C:\Users\lap1user\ocdev\ntfy-proj` is the mature reference implementation for this stack. Read its `AGENT-NOTES-NTFY.md` and specsheet `00` to `13` before implementing the install, status, lock, endpoint, token, MCP shim or host network parts.
+Reuse its `run`/`ensure`/`status`, root with environment override, previous-copy install and remove, config write-once, tasks and units, the five-minute ensure, plain status, token file rules and stdio MCP shim. Its spec 13 is the host network standard.
+
+Do not copy its relay long-lived container, ntfy token, discovery, SSE, asks and forms, or the VBS runtime host start. ntfy is at 0.7.5; both deployment modes are implemented; the live install is standalone and stopped.
