@@ -290,15 +290,15 @@
   <h1>web-container: screened web access for agents</h1>
   <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat sends the task to a disposable Docker or Podman container running Firecrawl, screens the text and returns a short, quotation-led record.</p>
 
-  <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the web role. webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver, no direct route and no model key.</p>
+  <p>An agent calls the MCP daemon with a question and up to five URLs. The daemon authenticates the client, mints a task and forwards it to webmoat, directly or through the frontend server. webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver, no direct route and no model key.</p>
   <p>Firecrawl returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. The daemon holds the client token store and task metadata; webmoat holds the model key and the container's only route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
-  <p>Two deployment modes run the same binaries. In standalone mode, webmoat starts and owns the Firecrawl container. In bridged mode, an external bridge starts and controls the stack, and the web role is the browser entry and sends the start request. The container is disposable in both modes and never carries a task across a batch.</p>
+  <p>Two deployment modes run the same binaries. In standalone mode, webmoat starts and owns the Firecrawl container. In bridged mode, an external bridge starts and controls the stack, and the frontend server is the browser entry and sends the start request. The container is disposable in both modes and never carries a task across a batch.</p>
 
   <section>
     <div class="head">
       <h2>outline key</h2>
     </div>
-    <p class="note">Thick dashed marks the Firecrawl container; thin dashed accent marks the bridge, both the external process and the client crate. The gray dashed box is the web role, a separate project.</p>
+    <p class="note">Thick dashed marks the Firecrawl container; thin dashed accent marks the bridge, both the external process and the client crate. The gray dashed box is the frontend server, a separate project.</p>
     <svg viewBox="0 0 1040 64" role="img" aria-label="Outline key: a thick dashed accent border marks the Firecrawl container, a thin dashed accent border marks the bridge process and its client crate">
       <rect x="8" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="6" stroke-dasharray="12 6"/>
       <text class="d" x="80" y="34">Firecrawl container</text>
@@ -312,7 +312,7 @@
       <h2>processes: resident and single-shot</h2>
     </div>
     <p class="note">Two resident daemons own long-lived state; the shim and Firecrawl container live only as long as their client or batch. The bridge is an external process, present only in bridged mode.</p>
-    <svg viewBox="0 0 1040 660" role="img" aria-label="Map of the web stack: resident web-agent and webmoat daemons, the per-batch Firecrawl container, the external bridge and web role, and the single-shot tools">
+    <svg viewBox="0 0 1040 660" role="img" aria-label="Map of the web stack: resident web-agent and webmoat daemons, the per-batch Firecrawl container, the external bridge and frontend server, and the single-shot tools">
       <defs>
         <marker id="procHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -346,7 +346,7 @@
 
       <rect class="card" x="240" y="194" width="240" height="44" rx="3"/>
       <text class="t" x="256" y="214">forward client</text>
-      <text class="d" x="256" y="228">web role or webmoat</text>
+      <text class="d" x="256" y="228">frontend server or webmoat</text>
 
       <rect class="focus" x="560" y="40" width="280" height="230" rx="6"/>
       <rect class="tag" x="572" y="24" width="220" height="26" rx="3"/>
@@ -375,7 +375,7 @@
       <rect class="card" x="20" y="150" width="140" height="56" rx="3" stroke-dasharray="5 4"/>
       <rect class="tag" x="20" y="134" width="140" height="26" rx="3"/>
       <text class="side" x="32" y="152">external, separate</text>
-      <text class="t" x="36" y="176">web role</text>
+      <text class="t" x="36" y="176">frontend server</text>
       <text class="d" x="36" y="194">browser entry</text>
 
       <rect class="focus" x="20" y="240" width="140" height="90" rx="3" stroke-dasharray="5 4"/>
@@ -474,7 +474,7 @@
       <h2>supervision: bridged mode</h2>
     </div>
     <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay.</p>
-    <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts the web role, web-agent, webmoat and the delegated Firecrawl container">
+    <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts the frontend server, web-agent, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -498,7 +498,7 @@
       <text class="d" x="406" y="191">parent of the web stack</text>
 
       <rect class="card" x="40" y="300" width="220" height="70" rx="6"/>
-      <text class="t" x="56" y="326">web role</text>
+      <text class="t" x="56" y="326">frontend server</text>
       <text class="d" x="56" y="344">external project</text>
       <text class="d" x="56" y="359">browser entry, start request</text>
 
@@ -535,7 +535,7 @@
     <div class="head">
       <h2>supervision: standalone mode</h2>
     </div>
-    <p class="note">No bridge and no web role. One starter runs the daemons; webmoat owns the Firecrawl container.</p>
+    <p class="note">No bridge and no frontend server. One starter runs the daemons; webmoat owns the Firecrawl container.</p>
     <svg viewBox="0 0 1040 440" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure watchdog starts web-agent and webmoat, and webmoat owns the Firecrawl container">
       <defs>
         <marker id="supSoloHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -645,7 +645,7 @@
     <div class="head">
       <h2>external parts: outside this repository</h2>
     </div>
-    <p class="note">The bridge and the web role are separate projects. Standalone webmoat runs the Firecrawl container itself and needs neither.</p>
+    <p class="note">The bridge and the frontend server are separate projects. Standalone webmoat runs the Firecrawl container itself and needs neither.</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="text-align:left;border-bottom:1px solid var(--page-line)">
@@ -661,7 +661,7 @@
           <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task.</td>
         </tr>
         <tr>
-          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>web role</code></td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>frontend server</code></td>
           <td style="padding:8px 10px 8px 0">external, TTL open</td>
           <td style="padding:8px 0">Browser entry and browser-facing edge; sends the start request and forwards tasks to webmoat. Separate project.</td>
         </tr>
@@ -732,7 +732,7 @@
 
       <rect class="card" x="580" y="70" width="420" height="50" rx="3"/>
       <text class="t" x="596" y="90">forward client</text>
-      <text class="d" x="596" y="108">web role or webmoat, task JSON</text>
+      <text class="d" x="596" y="108">frontend server or webmoat, task JSON</text>
 
       <rect class="card" x="580" y="136" width="190" height="56" rx="3"/>
       <text class="t" x="596" y="158">mcp</text>
@@ -796,8 +796,8 @@
     <div class="head">
       <h2>the boundaries</h2>
     </div>
-    <p>The last table names the protocol on each boundary. Most are loopback JSON or files in a root. The bridge line protocol and the web role task routes are the two edges that leave this repository; the model call is the only outbound HTTPS request webmoat makes for itself.</p>
-    <p>Only the web role is the browser-facing edge; webmoat's task and control listeners stay on loopback, and its egress listener belongs to the container network.</p>
+    <p>The last table names the protocol on each boundary. Most are loopback JSON or files in a root. The bridge line protocol and the frontend server task routes are the two edges that leave this repository; the model call is the only outbound HTTPS request webmoat makes for itself.</p>
+    <p>Only the frontend server is the browser-facing edge; webmoat's task and control listeners stay on loopback, and its egress listener belongs to the container network.</p>
   </section>
 
   <section>
@@ -820,7 +820,7 @@
           <td style="padding:8px 0">JSON-RPC, bearer token, <code>ask</code> and <code>result</code>.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">web-agent to web role or webmoat</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">web-agent to frontend server or webmoat</td>
           <td style="padding:8px 10px 8px 0">loopback JSON</td>
           <td style="padding:8px 0">Task envelope, task state and record; <code>/v1/tasks</code>.</td>
         </tr>

@@ -20,7 +20,7 @@ webmoat is one Rust binary in the trusted zone, outside the Firecrawl container.
 Two install shapes, never both at once:
 
 - Bridged. The bridge launches `webmoat run --config <root>/config.json --bridge-endpoint <state>/endpoint` as a supervised idle child. webmoat demands `webmoat-container` at the batch edge and releases it at the end. It runs no runtime command except the last-resort stop of the Firecrawl container when the bridge is unreachable, and it releases before the next demand.
-- Standalone. The bridge argument is absent. webmoat reads the same container definition the bridge reads and runs its declared start, probe, state, remove and stop commands itself. The OS service manager or the five-minute `ensure` watchdog starts the process. No web role and no bridge are present.
+- Standalone. The bridge argument is absent. webmoat reads the same container definition the bridge reads and runs its declared start, probe, state, remove and stop commands itself. The OS service manager or the five-minute `ensure` watchdog starts the process. No frontend server and no bridge are present.
 
 Bridged and standalone are install choices. The installer writes the bridge definition or omits it; webmoat does not switch at runtime.
 
@@ -172,7 +172,7 @@ One loopback listener on `127.0.0.1:0`. The endpoint file carries the port. Two 
 | `/v1/tasks/{id}/cancel` | POST | none, loopback | cancel a task |
 
 - Control routes require `Authorization: Bearer <token>`. A missing or wrong token is `401` with the error envelope and no detail.
-- Task routes are local. The front-ender (`web-agent` standalone, the web role bridged) runs as the same user, and the root ACL protects files. The socket is open to local processes on the same host, and the random task id is the only correlation. A multi-user host needs a service token, which this design does not provide.
+- Task routes are local. The front-ender (`web-agent` standalone, the frontend server bridged) runs as the same user, and the root ACL protects files. The socket is open to local processes on the same host, and the random task id is the only correlation. A multi-user host needs a service token, which this design does not provide.
 - One request per connection, `Connection: close`. Head cap 8 KiB, body cap 32 KiB for task submit and 4 KiB for the other routes. A request deadline of 5 s.
 - Every response is JSON: `{"ok":true,"data":{...}}` or `{"ok":false,"error":{"code":"...","message":"...","details":{...}}}`. `details` is optional and carries a field name, denied hosts or a retry hint; it never carries task content.
 - HTTP status: 200 ok, 202 accepted, 400 invalid, 401 unauthorized, 403 `host_denied` or `unknown_client`, 404 not found, 405 method, 409 conflict, 429 busy, 500 internal, 503 unavailable while stopping.
@@ -216,7 +216,7 @@ The bridge's `stopGraceMs` is 10000 and its declared stop command is `webmoat st
 
 ## 5. Task intake
 
-The envelope the daemon and the web role send:
+The envelope the daemon and the frontend server send:
 
 ```json
 {
@@ -249,7 +249,7 @@ The agent sets the query, the URLs and the engine through the daemon. The daemon
 | `schema` | `record-v1` | required; anything else is `invalid` |
 | `createdAt` | ISO UTC | required; used only for logs and correlation |
 
-Unknown fields are rejected with `invalid`; the daemon owns the envelope and the web role forwards it unchanged.
+Unknown fields are rejected with `invalid`; the daemon owns the envelope and the frontend server forwards it unchanged.
 
 Admission, in order:
 
@@ -426,7 +426,7 @@ webmoat sweeps `in/` and `out/` on every start and at the end of every batch. A 
 
 ## 8. Egress listener
 
-The listener is part of the webmoat process. It is the container's only route out, not the host-facing edge: it serves the container network, accepts only the configured container sources, and writes no host network state. No TLS interception, no separate proxy service and no proxy component in the container. The web role is the browser-facing edge; its network switching follows the ntfy standard.
+The listener is part of the webmoat process. It is the container's only route out, not the host-facing edge: it serves the container network, accepts only the configured container sources, and writes no host network state. No TLS interception, no separate proxy service and no proxy component in the container. The frontend server is the browser-facing edge; its network switching follows the ntfy standard.
 
 - Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind. A wildcard bind is allowed here because the source check is the boundary; the listener is never the browser-facing edge.
 - Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list covers loopback plus the container network range (native Linux) or the runtime host range (Windows).
