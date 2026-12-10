@@ -22,3 +22,4 @@
 * Stated the on-demand rule without exemptions: container, webmoat and web-agent alike start only on demand in bridged mode and are shut down by the bridge when their time expires, superseding the daemon's current null expiry.
 * Recorded cold start as the initial web ask through the relay lane (`bridge:web`): agent tool posts it, the bridge polls the relay inbox, decides, starts the whole stack and answers on the lane, then shuts the whole stack down at TTL expiry.
 * Recorded cold-start progress answers: hold on while starting locally, and hold on, it will take a while for a stack on a sleeping peer after Wake-on-LAN and a peer-bridge start.
+* Recorded the relay lane client facts for the cold-start path: no relay dedupe of interim answers, bridge-side id and ack discipline, deliverability refusal, four-worker 503 behaviour with 35 s timeouts, and the token and fresh-root bootstrap windows.
