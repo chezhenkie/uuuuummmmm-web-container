@@ -4,24 +4,24 @@
 
 ### Changes
 
-* Specifications for the trusted service, the agent-facing daemon, the Firecrawl container image, the folded system plan, and the browser runtime note.
+* Specifications for webmoat, gatehouse, a managed service process and the MCP server, the Firecrawl container image, the folded system plan, and the browser runtime note.
 * Published map built from `docs/index.html`, with the README crop in `docs/assets/`.
 * Architecture audit in `audit/architecture-audit.md`, with open decisions for the architecture discussion.
 * Plain names throughout the repository, and a binding rule against importing jargon names from sibling projects.
 * Repository layout: license, changelog, ignore and attribute rules, a docs check script, and a CI workflow that runs it.
-* Synced to relay 0.7.9 and the bridge lane: the webcontainer allow-or-forbid decision before webmoat starts, the repeated-demand rule, toolchain and host-browser resource leases, and the traffic-integrity constraints for webmoat, with no gate client and no hash field built.
+* Synced to relay 0.7.9 and the bridge lane: the webmoat container allow-or-forbid decision before webmoat starts, the repeated-demand rule, toolchain and host-browser resource leases, and the traffic-integrity constraints for webmoat, with no gate client and no hash field built.
 * Absorbed the two agent sync notes (relay 0.7.9 lane detail, bridge data matrix, per-surface traffic-integrity rules and build order) into the agent notes, and deleted the note files.
 * Fleshed out the screening mechanism in spec 02 section 9 (matching, decode expansion, spans and counts, fixture baseline) from the sample prompt-injection scanner's pattern families, mapped onto S1 to S11 with severities and actions unchanged.
 * Added research pattern families, multi-slot bounded patterns, multi-copy and structural scanning, link analysis in code, tiered unicode handling and fixture seed sources to spec 02 section 9, severities unchanged.
 * Added the `e2e-smoke-tests/` folder mirroring the ntfy layout, holding smoke runners and their tools outside `tools/`.
-* Added the root `prompt-injection-defense/` folder holding all screen tooling, fixtures and results, with the sample scanner moved in as a local reference tool, and a root `scratch/` folder for temporary work.
+* Added the root `prompt-injection-defense/` folder holding all screen tools, fixtures and results, with the sample scanner moved in as a local reference tool, and a root `scratch/` folder for temporary work.
 * Added `BUILD-PLAN.md` in the root sequencing the build in seven phases, and brought the agent notes current as the entry read point: build plan pointer, workspace and folder layout, and the zero-touching-points rule for sibling UI projects.
 * Removed every external forwarder and start-requester role from specs 00 to 03, the map and the audit, leaving direct loopback in both modes and no such role named in the tracked tree.
-* Corrected the bridged start model: the bridge is the only boot process and parent of the environment, neither binary is resident from boot by default, both bridged start shapes are open pending per-service policy decisions, and a child starting its own subprocess is a declared exception only.
-* Restated the start model on its TTL basis: the bridge starts the relay first as its sleeper front, every other service is stopped by default until a wake or a demand starts it, and expiry values with wake triggers are the open decisions.
-* Stated the on-demand rule without exemptions: container, webmoat and web-agent alike start only on demand in bridged mode and are shut down by the bridge when their time expires, superseding the daemon's current null expiry.
-* Recorded cold start as the initial web ask through the relay lane (`bridge:web`): agent tool posts it, the bridge polls the relay inbox, decides, starts the whole stack and answers on the lane, then shuts the whole stack down at TTL expiry.
-* Recorded cold-start progress answers: hold on while starting locally, and hold on, it will take a while for a stack on a sleeping peer after Wake-on-LAN and a peer-bridge start.
-* Recorded the relay lane client facts for the cold-start path: no relay dedupe of interim answers, bridge-side id and ack discipline, deliverability refusal, four-worker 503 behaviour with 35 s timeouts, and the token and fresh-root bootstrap windows.
-* Recorded the bridge producer answer: the `bridge:web` inbox entry itself is the producer path with no relay wake recorded, interim answers are repeated status-only response envelopes, ack follows final delivery only, gate refusal starts nothing, and the whole-stack TTL duration stays open behind the `<web-agent-ttl-ms>` placeholder.
-* Stated webmoat as the bridge's only correspondent in the agent notes, with the daemon holding no bridge contact in either mode.
+* Corrected the bridged start model: the bridge is the only boot process and parent of the environment, neither binary starts at boot by default, both bridged start forms are open pending per-service policy decisions, and a child starting its own subprocess is a declared exception only.
+* Restated the start model on its TTL basis: the bridge starts the relay sleeper first, every other service is stopped by default until a wake or a demand starts it, and expiry values with wake triggers are the open decisions.
+* Stated the on-demand rule without exemptions: container, webmoat and gatehouse alike start only on demand in bridged mode and are shut down by the bridge when their time expires, superseding gatehouse's current null expiry.
+* Recorded the first web ask starting the whole stack through the relay lane (`bridge:web`): agent tool posts it, the bridge polls the relay inbox, decides, starts the whole stack and answers on the lane, then shuts the whole stack down at TTL expiry.
+* Recorded first-web-ask progress answers: hold on while starting locally, and hold on, it will take a while for a stack on a sleeping peer after Wake-on-LAN and a peer-bridge start.
+* Recorded the relay lane client facts for the first web ask that starts the whole stack: no relay dedupe of interim answers, bridge-side id and ack discipline, deliverability refusal, four-worker 503 behaviour with 35 s timeouts, and the token and fresh-root bootstrap windows.
+* Recorded the bridge producer answer: the `bridge:web` inbox entry itself is the the inbox entry itself starts the stack with no relay wake recorded, interim answers are repeated status-only response envelopes, ack follows final delivery only, gate refusal starts nothing, and the whole-stack TTL duration stays open behind the `<gatehouse-ttl-ms>` placeholder.
+* Stated webmoat as the bridge's only correspondent in the agent notes, with gatehouse holding no bridge contact in either mode.

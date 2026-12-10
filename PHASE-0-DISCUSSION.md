@@ -1,0 +1,119 @@
+# Phase 0 discussion
+
+Status: open. This document holds the discussion structure and the decisions as we make them. The discussion may take a couple of sessions, so unfinished items stay open here until we close them. Nothing in this document changes the specifications until a decision is integrated into the specs, the agent notes, and the map in the same pass. No building starts until Phase 0 is closed in BUILD-PLAN.md.
+
+## How we use this document
+
+1. We take the steps in order and we finish one step before we move to the next step.
+2. Each item stays open until we record a decision under it in this document.
+3. A decision names the chosen form and the items it affects, so a later item does not have to guess an earlier name.
+4. When a step is closed, its decisions move into the specifications and the agent notes, and this document records that the step is closed.
+5. Binding naming rule: no FRONTEND or FRONT- name, term, or title appears in any doc, code, or name in this stack. A candidate name that breaks this rule is withdrawn, not debated.
+6. Call the binary gatehouse by that name. Do not call gatehouse a daemon in chat, docs, or code. Say what gatehouse does in plain words instead: gatehouse is a managed service process and the MCP server. The OS service manager starts gatehouse in standalone mode, and the bridge starts gatehouse on demand in bridged mode.
+
+## Settled basis
+
+The settled basis is not reopened in this discussion. The chain is agent to web-agent to webmoat to the container in both modes. webmoat is the only outside link, the screen, the model caller, and the spool owner. The container holds no agent, key, credential, screen code, or task record. Standalone is built before bridged mode. No sibling UI project has any interface with this stack. The specifications in docs/specsheet/ are normative below the decisions we record here.
+
+## Discussion order
+
+1. Names and install layout, because every config path, definition file, lock file, and bridge registration depends on these names.
+2. Workspace and technology choices, because these choices decide what the Phase 1 skeleton code looks like.
+3. Common process shape for both binaries, because root, lock, endpoint, status, stop, and ensure are shared behaviour.
+4. The web-agent contract, because the MCP surface, token store, and forward client are one side of the loopback link.
+5. The webmoat contract, because intake, queue, spool, egress, screen, model call, and record-v1 are the other side of the link.
+6. The container interface and image, because the spool and egress interfaces from step 5 fix the entrypoint and the healthcheck.
+7. Supervision and bridge-facing work, because TTL values, definition files, and the demand line client belong to bridged mode.
+8. Deferred decisions, because hashing fields, screen severities, quota values, service trimming, and digest reproducibility wait for their wire pin or their measurements.
+9. The build sequence, because BUILD-PLAN.md phases 1 to 6 each carry evidence that must exist before the next phase starts.
+
+## Step 1: Names and install layout
+
+Each item stays open until a decision is recorded under it. The current form in each item is the form the specifications use today. Confirming an item keeps that form, and renaming an item changes every document and contract reference to that name.
+
+### 1.1 Binary names
+
+The specifications name the two executables webmoat and web-agent. We decide whether both names stay, or whether either name changes before code, definitions, and installer layout fix them in place. This item affects the bridge definitions, the status rows, the log lines, and every command example in the specifications.
+
+Decision: the name webmoat stays, and the name gatehouse replaces web-agent. The pair names one castle picture. webmoat is the moat and the trusted service behind it. gatehouse is where an agent is checked in, authenticated, admitted, entered in the task ledger, forwarded to webmoat, and handed back a result. A search of the bridge repo, the ntfy repo, and both foton UI project repos found no existing use of gatehouse, so the name conflicts with nothing in the related repos. Two disciplines carry into the specifications when this decision is integrated. The bridge allow-or-forbid decision is always written as gate decision in full, and the name gatehouse is always written in full and never shortened to gate. The place definition in spec 03 states that screening, host lists, and model keys belong to webmoat, so gatehouse is never read as the screen. The rename pass covers the bridge definition id and file, the root variable and folder, the lock, log, and managed marker names, the MCP server name, and the bridge spec 02 placeholder.
+
+### 1.2 Bridge definition ids and definition file names
+
+The specifications use the ids webmoat, webmoat-container, and web-agent, with definition files webmoat.json, webmoat-container.json, and web-agent.json under each root bridge/ directory. We decide whether the ids and file names stay aligned with the binary names from item 1.1, because the operator registers each file with foton-bridge definitions add and a duplicate id is refused at load.
+
+Decision: the ids are webmoat, webmoat-container, and gatehouse, with definition files webmoat.json, webmoat-container.json, and gatehouse.json under each root bridge/ directory. The container id keeps the webmoat-container form, so the id names the owner in the bridge registry and cannot collide with a plain container id from another stack.
+
+### 1.3 MCP server name, MCP endpoint, and tool names
+
+The specifications name the MCP server web-agent, the endpoint path /mcp, and the tools ask and result. We decide whether the server name, the endpoint path, and both tool names stay, because an agent client is configured with these names and the stdio shim uses the same tool schema.
+
+Clarification: the MCP server is gatehouse itself. There is no separate MCP server binary and no installed third-party server program. The gatehouse binary serves MCP over Streamable HTTP on its fixed MCP listener, and the gatehouse mcp subcommand is a stdio shim in the same binary that proxies newline-delimited JSON-RPC to that listener. webmoat serves no MCP surface. Whether the MCP protocol code is hand-written in the workspace or taken from a Rust MCP library is a step 2 choice. Spec 03 section 6 fixes the wire behaviour either way: stateless JSON-RPC over HTTP POST /mcp, initialize, ping, tools/list, and tools/call with the tools ask and result.
+
+Decision: the serverInfo name is gatehouse, the MCP endpoint path is /mcp, and the tool names are ask and result. Gatehouse itself is the MCP server.
+
+Deployment constraint recorded with this decision: the whole web stack will live on an old laptop connected to a network for extra isolation, and gatehouse must be reachable from other machines. In the owner's case the data crosses machines and domains bridge to bridge: bridge to bridge passing the data when crossing machines and domains. The protocols and APIs that carry that reachability are MCP Streamable HTTP at POST /mcp with a per-client bearer token on the fixed MCP port, and the stdio shim for a local client on the laptop itself. webmoat stays loopback only on that laptop, gatehouse forwards its task to webmoat over loopback, and neither webmoat nor the container is reachable from the network. Each machine domain has its own bridge, and cross-machine reachability rides the bridge to bridge path between those bridges, which is bridge project business outside the web definitions and clients. Gatehouse terminates no TLS under spec 03, so any direct non-loopback MCP listener the operator later chooses rides a private VPN link or an operator TLS terminator, and its bind and firewall treatment is settled with the step 4 config work under the ntfy spec 13 and spec 14 standards already cited in the specifications. A direct remote MCP connection to gatehouse remains a supported option under that bind choice. The layout may switch, with OpenCode also living on the laptop, or with multiple OpenCode installs on multiple machines, and this public repository stays flexible across those layouts instead of fixing one topology in names or protocols.
+
+### 1.4 Root folder names, environment overrides, and default locations
+
+The specifications resolve the webmoat root from WEBMOAT_HOME, else %LOCALAPPDATA%\webmoat on Windows and ~/.local/share/webmoat on Linux. The specifications resolve the web-agent root from WEB_AGENT_HOME, else %LOCALAPPDATA%\web-agent on Windows and ~/.local/share/web-agent on Linux. We decide whether the folder names, the variable names, and the default locations stay, because the installer, both status commands, and the bridge definitions all carry these paths.
+
+Owner comment recorded: the Windows habit of spreading one program's files across the system is not wanted, and the files of one binary stay together. Linux organization is not contested, provided the result is not a mess.
+
+Revised proposal under discussion: one root folder per binary holds everything that binary owns, on both systems, with the executable installed in that same root folder. On Windows the defaults stay %LOCALAPPDATA%\webmoat and %LOCALAPPDATA%\gatehouse as single folders, with no Program Files split and no second config location. On Linux the defaults stay ~/.local/share/webmoat and ~/.local/share/gatehouse as single folders, with config, state, spool, locks, and logs kept together in the one root instead of spread across several XDG locations. WEBMOAT_HOME and GATEHOUSE_HOME override the default root, so an operator can place each stack folder anywhere together, for example one visible folder tree on the old laptop.
+
+Decision: one root folder per binary holds everything that binary owns, with the executable installed in that root folder. Defaults are %LOCALAPPDATA%\webmoat and %LOCALAPPDATA%\gatehouse on Windows, and ~/.local/share/webmoat and ~/.local/share/gatehouse on Linux. WEBMOAT_HOME overrides the webmoat default, and GATEHOUSE_HOME overrides the gatehouse default.
+
+### 1.5 File names inside each root
+
+The specifications place config.json, the lock file, endpoint.json, and the log file in each root, plus spool/ and keys/ for webmoat and tokens.json, tokens/local.token, and tasks.json for web-agent. The specifications also name the managed markers webmoat-managed.json and web-agent-managed.json and the ensure child logs under logs/. We decide whether each file name stays, because the installer writes these files once and the CLI reads them on every start.
+
+Decision: every file name in the proposal stands, with gatehouse renamed in. The webmoat root holds config.json, webmoat.lock, endpoint.json, webmoat.log, spool/, keys/, bridge/webmoat.json, bridge/webmoat-container.json, webmoat-managed.json, and logs/webmoat-stdout.log plus logs/webmoat-stderr.log. The gatehouse root holds config.json, gatehouse.lock, endpoint.json, gatehouse.log, tokens.json, tokens/local.token, tasks.json, bridge/gatehouse.json, gatehouse-managed.json, and logs/gatehouse-stdout.log plus logs/gatehouse-stderr.log.
+
+### 1.6 Client names, the shim client, and the token form
+
+The specifications require a client id to match ^[a-z0-9][a-z0-9_-]{0,63}$, name the stdio shim client local by default, and form a token as wa_ plus 32 lowercase hex characters. We decide whether the pattern, the default shim client name, and the token prefix stay, because the webmoat clients map, the token store, and the shim token file all use these forms.
+
+Decision: the client id pattern ^[a-z0-9][a-z0-9_-]{0,63}$ stands, the shim client name local stands, and the shim file tokens/local.token stands. The token form is gh_ plus 32 lowercase hex characters. The prefix gh_ replaces wa_.
+
+### 1.7 CLI subcommand names for both binaries
+
+The specifications give both binaries the run, status, stop, ensure, reload, check, and version subcommands, give webmoat a cancel subcommand, and give web-agent the mcp subcommand plus token mint, rotate, revoke, list, and status. We decide whether the verb list stays identical for both binaries where the behaviour is shared, because the bridge definitions declare the stop command by name and the operator scripts call these verbs.
+
+Decision: the shared verbs run, status, stop, ensure, reload, check, and version stand identical on both binaries. Webmoat adds cancel. Gatehouse adds cancel, mcp, and token mint, rotate, revoke, list, and status.
+
+### 1.8 Container, image, network, and spool names in the definition
+
+The container definition carries the image reference by digest, the container name, the Docker or Podman network, the spool mounts, and the proxy environment. The spool uses in/, out/, batch.json, an end marker, and one <task-id>.json file per task in each direction. We decide whether these definition and spool names stay, because webmoat and the container entrypoint must agree on every name before any task runs.
+
+Decision: the spool names in/, out/, batch.json, end, and one <task-id>.json file per task in each direction stand. The container name is webmoat-container, the network name is webmoat-net, and the definition carries the image by digest. Any local image tag is settled in the phase 3 build.
+
+### 1.9 Fixed ports that belong to the layout
+
+The web-agent MCP listener uses a fixed port from its config, 8898 in the specification example. The webmoat egress listener uses its bind and advertise values, with port 8899 in the specification example. The control endpoints use port 0 and carry their assigned port in endpoint.json. We decide the fixed port allocation here as layout, and we settle the config validation ranges for the ports in steps 4 and 5.
+
+Decision: the gatehouse MCP port is 8898 and the webmoat egress port is 8899, each as a config value. The control endpoints use port 0. The container internal service ports stay as spec 04 defines them. Owner note recorded: the ports live in operator config and can always be changed later in a personal install.
+
+### 1.10 Deploy shape, binary placement, and version form
+
+The specifications speak of an installer but do not settle whether deploy is a separate installer binary or an install subcommand on each binary. The specifications also show each binary installed beside its root files, keep a previous copy on replacement, and print version 0.1.0 in the status rows. We decide the deploy shape, the on-disk placement of each executable, who writes the config, the definitions, and the managed marker, and the version form, because the screen crate isolation argument in BUILD-PLAN.md depends on the deploy shape.
+
+Deferred clearly, by owner decision: a fancy human-facing CLI for basic operator actions on the web stack and the pod or container settings is a fun project for when the repository is finished, in the manner of the advanced container config options the owner notes in ntfy, even where those options are not the default on the owner's systems. It is not now, and no CLI option is woven into the deploy shape or process shape decisions in this phase. When the repository is finished, the CLI configures host-local operator settings only, writes secret references and never secret values, and does not turn bridged and standalone into a runtime switch.
+
+Agreed future work: an install and deploy manual for agents in the README and docs. An agent follows the manual with the owner in a back-and-forth questioning exchange, scans the environment first, and only then runs install and deploy steps in order with dry runs and status checks. The manual is drafted after deploy shape in this item and process shape in step 3 are settled, so its paths, commands, and checks match the finished layout. The first layout question in the manual is the install mode: bridged under the bridge in this machine domain, as in the owner's case, or standalone with no bridge, which the owner may prefer for a direct install. The owner's bridged case is an example in the manual, never the assumed answer for another user.
+
+Decision: there is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. The webmoat installer writes the webmoat config, keys/, spool/, bridge/webmoat.json, and bridge/webmoat-container.json. The gatehouse installer writes the gatehouse config and bridge/gatehouse.json. Each installer writes its own managed marker under --no-autostart, places its executable in its root folder, and keeps the previous copy on replacement. One workspace version, 0.1.0, is printed by both binaries and carried in the MCP serverInfo.
+
+Step 1 status: all ten items are decided and integrated into the specifications, the agent notes, and the map, with the wording sweep, verified by the docs check and by grep proofs over tracked text. After integration, a message for the bridge agent is drafted in chat, listing the bridge-side renames for gatehouse and the definition, and it is left for the owner to pass on. No file in the bridge repo is edited from this repo.
+
+## Wording scan
+
+Status: applied in the step 1 integration pass. Specifications, agent notes, map, audit, and changelog are swept. Defined names stay exact, and the relay wire identifier frontAsleep stays exact where a sentence quotes that wire.
+
+1. The word daemon appears on 76 markdown lines and 7 html lines, concentrated in spec 03, then spec 00, spec 02, AGENT-NOTES-WEBCONTAINER.md, audit/architecture-audit.md, BUILD-PLAN.md, CHANGELOG.md, and docs/index.html. The sweep replaces the word with the binary name gatehouse or webmoat where a sentence means one binary, and with the two service processes where a sentence means both binaries. The description of what gatehouse does is written once, in rule 6 above, as a managed service process and the MCP server.
+2. FRONTEND and FRONT- appear on 1 markdown line, which is rule 5 in this document, and on 0 html lines. No part of this stack uses either form as a name, term, or title.
+3. The standalone word front and the relay wire identifier frontAsleep appear on 13 markdown lines and 2 html lines. The wire identifier stays exact when a sentence quotes the ntfy relay wire, because the identifier belongs to that wire and is not a name in this stack. The word sleeper is acceptable only together with a real name, as in relay sleeper. The phrase sleeper front in our own prose becomes relay sleeper, with the real name relay attached. The phrase loopback front becomes loopback listener. The phrase in front of this stack becomes outside this stack.
+4. The phrase trusted service appears on 26 markdown lines in spec 00, spec 01, the agent notes, the audit, the changelog, and this document. The sweep replaces the phrase with webmoat where a sentence means the webmoat binary.
+5. The word resident appears on 5 markdown lines and 14 html lines. The audit resident question is superseded by the TTL decision, and the map resident labels for webmoat and gatehouse conflict with bridged on-demand start. The sweep states the start owner per mode instead of the word resident.
+6. The word runtime appears as an adjective in a small number of places, meaning the running container or the Docker or Podman host. The sweep keeps the adjective where it means at run time, and writes Docker socket or Podman socket where a sentence means the container runtime socket.
+7. Exact phrases the sweep replaces with plain sentences: webcontainer becomes webmoat container or Firecrawl container, written in full. off the loop becomes a separate status command that the bridge runs for display and never uses for readiness. fan-out order becomes the order in which the bridge starts webmoat and gatehouse. cold start becomes the first web ask starts the whole stack, written as a sentence. producer path becomes the inbox entry itself starts the stack. choke point becomes the only process that holds model keys and screens returned bytes. single-shot and one-shot become runs once and exits. watchdog becomes the five-minute ensure command that starts the service when the lock is absent. shape and shapes, where a sentence means mode or form, become mode or form. tooling becomes tools.
+8. Defined names stay exact, because a config key, a file name, a wire verb, or a section definition carries the name: spool, packet, record-v1, egress, entrypoint, TTL, gate decision, demand, release, wake, lane, and surface in the screen sense of visible text, hidden text, and link destinations. The sweep keeps each name and keeps its definition at first use.

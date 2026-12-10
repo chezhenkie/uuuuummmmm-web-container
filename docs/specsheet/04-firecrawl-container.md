@@ -33,7 +33,7 @@ The exact patch versions live in `build.lock`; the build fails when a pin is mis
 | playwright-firefox | 3001 | Firecrawl's Playwright service, Firefox |
 | firecrawl-api | 3002 | `/v2/scrape`, points at `playwright-chromium` |
 | firecrawl-worker | none | consumes the Firecrawl queue |
-| init-proxy | none | one-shot: reads `in/batch.json`, writes `/run/proxy.env` |
+| init-proxy | none | runs once at start and exits: reads `in/batch.json`, writes `/run/proxy.env` |
 | entrypoint | none | spool reader and result writer |
 
 s6-overlay supervises the services. Start order: `init-proxy`, PostgreSQL, RabbitMQ and Redis, both Playwright services, the Firecrawl API and worker, then the entrypoint.
