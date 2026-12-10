@@ -18,7 +18,7 @@ The daemon is the MCP entry above webmoat. It authenticates each client's bearer
 
 The chain in both modes is agent to daemon (MCP) to webmoat over loopback, then to the Firecrawl container, which runs on Docker or Podman. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. No project outside this stack sits in the chain or sends start requests for it; how webmoat starts in bridged mode is open pending decision (bridge spec 06 names no start requester, and under the current bridge definitions this daemon reads no bridge endpoint).
 
-The daemon carries no TTL once started (`idleAfter: null`). In bridged mode the bridge is the only boot process and parent of the environment and starts this daemon under its definition policy; whether that start is at boot or on a wake is open pending decision, as it is for webmoat. It has no dependency on webmoat readiness: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
+In bridged mode the bridge is the only boot process and parent of the environment, and this daemon is a TTL service like webmoat: stopped by default, started on a wake under its definition policy, and stopped again at expiry. Its current definition carries no expiry once started (`idleAfter: null`); the wake trigger and expiry value are open pending decision. It has no dependency on webmoat readiness: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
 
 ## 2. Root and files
 
