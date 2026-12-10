@@ -105,6 +105,38 @@ Decision: there is no separate deploy binary in version 0.1.0. Each binary carri
 
 Step 1 status: all ten items are decided and integrated into the specifications, the agent notes, and the map, with the wording sweep, verified by the docs check and by grep proofs over tracked text. After integration, a message for the bridge agent is drafted in chat, listing the bridge-side renames for gatehouse and the definition, and it is left for the owner to pass on. Bridge side is done: commit 98783e1 in foton-bridge applies the gatehouse rename with zero occurrences of the old name in tracked files and every semantic rule unchanged, verified read-only from this repo. The bridge judgment call is accepted: the container name webmoat-container stands in the remove, stop, repair, probe, and state argv targets and the network name webmoat-net stands in the start argv prose, because the definition carries the full argv that the bridge runs unchanged, so the names are definition contents and not record-only notes. No message is sent to the ntfy agent. A search of the ntfy repo found no web-agent reference and one cross-project line naming no binary, so the gatehouse rename breaks nothing there, and the owner avoids the noise. No file in the bridge repo or the ntfy repo is edited from this repo.
 
+## Step 2: Workspace and technology choices
+
+### 2.1 Crate layout and names
+
+Decision: one Cargo workspace at the repository root, with the workspace files only at the root and every crate nested in its own folder under crates/ or bins/. No source files sit loose in the repository root. Shared library crates with no executables are webstack-core, webstack-control, webstack-wire, and webstack-definition. The screen crate is webmoat-screen. Webmoat feature crates are webmoat-intake, webmoat-queue, webmoat-spool, webmoat-egress, webmoat-runner, webmoat-bridge, and webmoat-model. Gatehouse feature crates are gatehouse-tokens, gatehouse-tasks, gatehouse-forward, and gatehouse-mcp. Two thin binary crates under bins/ produce the only installed executables, webmoat and gatehouse.
+
+### 2.2 Async runtime
+
+Decision: Tokio with the multi-thread runtime, using only the net, time, sync, io-util, signal, and fs features. Both binaries and the stdio shim use the same runtime.
+
+### 2.3 HTTP and JSON
+
+Decision: axum on hyper serves HTTP in gatehouse and webmoat, for the MCP listener, both control endpoints, and the webmoat task routes. The webmoat egress listener uses raw Tokio TCP for CONNECT tunnels. Reqwest with rustls serves every HTTP client call: gatehouse to webmoat over loopback, webmoat to the model provider over HTTPS, and CLI calls to control endpoints. Serde and serde_json carry all JSON. Exact methods, paths, headers, and body caps stay hand-checked in our handlers.
+
+### 2.4 MCP implementation
+
+Decision: gatehouse-mcp uses the official rmcp SDK, streamable HTTP server transport in stateless JSON response mode at /mcp. Bearer token check, body cap, and rate limits run in middleware before the SDK handler, and the handler holds ask and result logic over gatehouse-tasks. The stdio shim stays a hand-written newline JSON-RPC proxy to the gatehouse HTTP listener. Spec 03 section 6 is amended in step 4 only where SDK protocol negotiation differs, proven by interop tests against agent clients. Tool names ask and result and their schemas do not change.
+
+### 2.5 Screen stack
+
+Decision: webmoat-screen parses rendered HTML with scraper on html5ever. Unicode normalization uses unicode-normalization for the NFKC and marks-removed derived copies. Case folding, script and mark properties, default-ignorable ranges, and the confusable skeleton table are generated tables checked into webmoat-screen from one pinned Unicode version. Pattern matching uses the regex crate, one compiled set per rule class, with multi-slot word windows and equality comparisons in code. No backtracking regex crate is used in the screen crate.
+
+### 2.6 Model adapter
+
+Decision: webmoat-model owns one OpenAI-compatible chat completions client over reqwest with rustls, covering request build, timeout, response cap, JSON parse to answer and quotes, and typed errors carrying no key and no body. The one-retry policy and quotation verification stay in webmoat record code, which holds the screened packet. No provider SDK is used. The model key is resolved by webmoat at load and reload from its secret reference and handed to the adapter in memory only.
+
+### 2.7 Common small pieces
+
+Decision: the log line format and 5 MiB rotation are a hand-rolled writer in webstack-core. OS randomness comes from getrandom. UTC millisecond timestamps and civil date conversion are hand-rolled in webstack-core from system time, with unit tests. No other shared dependencies are added without a step 2 amendment recorded here.
+
+Step 2 status: all seven items are decided. Integration into the build plan, agent notes, specifications, and map follows in the same pass.
+
 ## Wording scan
 
 Status: applied in the step 1 integration pass. Specifications, agent notes, map, audit, and changelog are swept. Defined names stay exact, and the relay wire identifier frontAsleep stays exact where a sentence quotes that wire.

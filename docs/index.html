@@ -600,22 +600,17 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>webmoat &lt;verb&gt;</code></td>
           <td style="padding:8px 10px 8px 0">runs once and exits</td>
-          <td style="padding:8px 0">status, stop, ensure, reload, cancel and check.</td>
+          <td style="padding:8px 0">status, stop, ensure, reload, cancel, check, install and remove.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>gatehouse &lt;verb&gt;</code></td>
           <td style="padding:8px 10px 8px 0">runs once and exits</td>
-          <td style="padding:8px 0">status, stop, ensure, reload, cancel, check and token.</td>
+          <td style="padding:8px 0">status, stop, ensure, reload, cancel, check, install, remove and token.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>gatehouse mcp</code></td>
           <td style="padding:8px 10px 8px 0">client-spawned</td>
           <td style="padding:8px 0">Stdio JSON-RPC proxy to the MCP port; one process per client.</td>
-        </tr>
-        <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>web-deploy</code></td>
-          <td style="padding:8px 10px 8px 0">runs once and exits</td>
-          <td style="padding:8px 0">Proposed: installs or removes both roots, writes configs and definitions.</td>
         </tr>
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>Firecrawl container</code></td>
@@ -653,16 +648,16 @@
     <div class="head">
       <h2>the code</h2>
     </div>
-    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>wire</code> is the contract: the task envelope and record types both sides must read the same way.</p>
-    <p><code>screen</code> is separate because screening stays deterministic and never calls a model.</p>
+    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-wire</code> is the contract: the task envelope and record types both sides must read the same way.</p>
+    <p><code>webmoat-screen</code> is separate because screening stays deterministic and never calls a model.</p>
   </section>
 
   <section>
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note"><code>web-deploy</code> is proposed; it links only <code>core</code> and <code>definition</code>, so the installer cannot reach a task, key or spool. The crate split is open. Traffic-integrity hash hooks are designed into the bridge, spool, egress and task intake surfaces in the same pass as the copy, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts.</p>
-    <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared core, control, wire and definition crates, the webmoat feature crates, and the gatehouse feature crates">
+    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under crates/ and bins/ with workspace files only at the repository root. Traffic-integrity hash hooks are designed into the bridge, spool, egress and task intake surfaces in the same pass as the copy, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts.</p>
+    <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-wire and webstack-definition crates, the webmoat feature crates, and the gatehouse feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -739,24 +734,20 @@
       <text class="side" x="44" y="392">shared   lib</text>
 
       <rect class="card" x="40" y="420" width="230" height="56" rx="3"/>
-      <text class="t" x="56" y="442">core</text>
+      <text class="t" x="56" y="442">webstack-core</text>
       <text class="d" x="56" y="460">root, lock, endpoint, log</text>
 
       <rect class="card" x="290" y="420" width="230" height="56" rx="3"/>
-      <text class="t" x="306" y="442">control</text>
+      <text class="t" x="306" y="442">webstack-control</text>
       <text class="d" x="306" y="460">loopback JSON, client</text>
 
       <rect class="focus" x="540" y="420" width="200" height="56" rx="3"/>
-      <text class="t" x="556" y="442">wire</text>
+      <text class="t" x="556" y="442">webstack-wire</text>
       <text class="d" x="556" y="460">envelope, record</text>
 
       <rect class="card" x="760" y="420" width="240" height="56" rx="3"/>
-      <text class="t" x="776" y="442">definition</text>
+      <text class="t" x="776" y="442">webstack-definition</text>
       <text class="d" x="776" y="460">bridge and Firecrawl container</text>
-
-      <rect class="card" x="760" y="520" width="240" height="60" rx="6"/>
-      <text class="t" x="776" y="546">web-deploy bin</text>
-      <text class="d" x="776" y="564">install, remove</text>
 
       <line class="arrow" x1="556" y1="95" x2="504" y2="95" marker-end="url(#crateHead)"/>
       <text class="cap" x="510" y="85">task JSON</text>
@@ -767,8 +758,6 @@
       <line class="dash" x1="790" y1="334" x2="790" y2="386" marker-end="url(#crateHead)"/>
       <text class="cap" x="802" y="356">uses</text>
 
-      <line class="dash" x1="940" y1="516" x2="940" y2="480" marker-end="url(#crateHead)"/>
-      <text class="cap" x="952" y="500">schema</text>
     </svg>
   </section>
 

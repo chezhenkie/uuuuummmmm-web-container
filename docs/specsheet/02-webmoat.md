@@ -190,6 +190,8 @@ webmoat ensure [--config <path>]
 webmoat reload [--config <path>]
 webmoat cancel <task-id> [--config <path>]
 webmoat check [--config <path>]
+webmoat install [--config <path>] [--no-autostart] [--dry-run]
+webmoat remove [--config <path>] [--dry-run]
 webmoat version
 ```
 
@@ -199,6 +201,7 @@ webmoat version
 - `reload` calls the route; exit 0 applied, 1 refused, 3 no instance.
 - `cancel` calls the task route; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
 - `check` validates config, secret references, the definition cross-checks and the spool directories, prints the resolved root, config path, spool path, definition path and client count, and exits 0 or 2. It starts nothing.
+- `install` and `remove` are installer subcommands on this binary. They write or remove webmoat root files, the spool and keys directories, and both web definitions under the installer rules settled in step 3.
 - `run` exit codes: 0 clean stop, 2 config or usage, 3 startup failure (bind, spool, definition), 4 lock held.
 
 ### Stop sequence
@@ -442,7 +445,7 @@ The listener is part of the webmoat process. It is the container's only route ou
 
 ## 9. Screening
 
-Screening is deterministic code in its own crate. It never calls a model, never fetches and never writes the packet to disk. Any internal screen error completes the task `failed` with reason `screen`; unscreened text is never passed onward.
+Screening is deterministic code in its own crate. The crate uses scraper on html5ever for the rendered DOM, unicode-normalization for the NFKC and marks-removed copies, generated property and skeleton tables pinned to one Unicode version, and the regex crate with one compiled set per class. No backtracking regex engine is used. It never calls a model, never fetches and never writes the packet to disk. Any internal screen error completes the task `failed` with reason `screen`; unscreened text is never passed onward.
 
 Stages, in order:
 
@@ -561,6 +564,7 @@ The packet is never returned to gatehouse and never written to a log or the spoo
 Model call:
 
 - One OpenAI-compatible chat completions request per task, `POST model.endpoint`, `Authorization: Bearer <key>`.
+- The call is made by the `webmoat-model` crate over reqwest with rustls. No provider SDK is used.
 - Messages: a system message that names the source blocks as untrusted data, forbids following instructions in them, requires an answer only from the blocks and requires JSON; a user message with the query and the numbered sources. The input is capped at `model.maxInputChars`, allocated across sources; a partial source carries `source_truncated` and a source beyond the cap carries `source_dropped`.
 - The model sees visible text only: no hidden text, no warnings, no URLs, no client id and no task id.
 - Request: temperature 0, `max_tokens` from `min(budget.answerTokens, model.maxOutputTokens)`, JSON response if the provider supports it, timeout `model.timeoutMs`.

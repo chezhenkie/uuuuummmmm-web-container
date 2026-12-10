@@ -1,7 +1,7 @@
 # 03-gatehouse.md - gatehouse specification
 
 Status: design specification. Design only; nothing here runs. This document is the normative home for gatehouse. `01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
-`gatehouse` is the current name; the naming step may rename it across the bridge, the installer and these documents.
+`gatehouse` is the decided name. The bridge spec 02 definition carries the same name.
 
 ## 1. Place in the stack
 
@@ -85,6 +85,8 @@ gatehouse ensure [--config <path>]
 gatehouse reload [--config <path>]
 gatehouse cancel <task-id> [--config <path>]
 gatehouse check [--config <path>]
+gatehouse install [--config <path>] [--no-autostart] [--dry-run]
+gatehouse remove [--config <path>] [--dry-run]
 gatehouse mcp [--config <path>]
 gatehouse token mint --client <id> [--label <text>] [--out <file>] [--dry-run]
 gatehouse token list [--json]
@@ -101,6 +103,7 @@ gatehouse version
 - `reload` re-reads `tokens.json` and the `task` limits; exit 0 applied, 1 refused, 3 no instance.
 - `cancel` posts `/v1/cancel`; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
 - `check` validates config, the token store, the shim token state and the records file; prints mode, MCP endpoint, forward target, clients and shim state; exits 0 or 2.
+- `install` and `remove` are installer subcommands on this binary. They write or remove gatehouse root files and definitions under the installer rules settled in step 3.
 - `mcp` is the stdio shim in section 11, not a supervised process.
 - `token` verbs are in section 5.
 
@@ -242,6 +245,7 @@ The MCP listener is a fixed port from `config.mcp`, separate from the control en
 - Every POST requires `Authorization: Bearer <raw token>`. A missing, malformed, unknown or revoked token gets 401 with `WWW-Authenticate: Bearer` and no detail. The token is hashed and compared in constant time; the match yields the client id.
 - The listener is stateless: no `Mcp-Session-Id` is issued, and a supplied one is ignored for identity and quota. Session ids are correlation only and may appear in logs, never in task metadata as an authority.
 - The listener binds `mcp.bind`. Remote clients need `0.0.0.0` and a private link or a TLS terminator; gatehouse terminates no TLS and sets no CORS headers. It is an agent-facing listener, not a browser-facing one.
+- Gatehouse-mcp uses the rmcp SDK streamable HTTP server transport in stateless JSON response mode. Bearer token check, body cap, and rate limits run before the SDK handler. The protocol negotiation rows in the table below are amended only where rmcp negotiation differs, proven by interop tests against agent clients in step 4. Tool names and schemas do not change.
 - Rate limit: `mcp.requestsPerMinutePerClient` and `mcp.maxInFlightPerClient` per client; over the limit returns 429 with `Retry-After: 1`. The connection cap is `mcp.maxConnections`; above it the listener refuses the connection.
 - Timeouts: request read 10 s; `ask` handler up to `task.askWaitMs` plus 5 s; other tool calls 10 s. The client's own execution timeout is not the queue budget; the task id path removes that dependency.
 
@@ -482,7 +486,7 @@ The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage
 
 No wake poll or ack endpoint is added to gatehouse control endpoint. Gatehouse never calls the bridge and reads no bridge endpoint; a relay-style pulled wake would duplicate the demand path webmoat itself drives. A fresh root reaches ready with an empty token store; the first `token mint` creates the store and best-effort reloads the running gatehouse.
 
-The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane envelope enters gatehouse, webmoat, the spool or the container, and agents still reach gatehouse over MCP exactly as section 7 specifies. Resource leases sit outside gatehouse: the bridge leases two capacity-1 toolchain slots (one on the OpenCode host, one on a peer) and the installed Firefox and ungoogled Chromium on dedicated profiles, each lease carrying an owner, endpoint and expiry, and the next agent gets `busy`. This gatehouse gets no Docker or Podman socket under any lease, and no lease client is defined here. The bridge-to-sibling operational snapshot (systems, GPU, provider, token and queue data) is undefined in payload, port, cadence and authentication and wholly outside this stack (bridge spec 09); no snapshot client is defined in gatehouse or in webmoat, and the bridge endpoint file is the local control discovery file and carries no snapshot.
+The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane envelope enters gatehouse, webmoat, the spool or the container, and agents still reach gatehouse over MCP exactly as section 7 specifies. Resource leases sit outside gatehouse: the bridge leases two capacity-1 toolchain slots (one on the OpenCode host, one on a peer) and the installed Firefox and ungoogled Chromium on dedicated profiles, each lease carrying an owner, endpoint and expiry, and the next agent gets `busy`. Gatehouse gets no Docker or Podman socket under any lease, and no lease client is defined here. The bridge-to-sibling operational snapshot (systems, GPU, provider, token and queue data) is undefined in payload, port, cadence and authentication and wholly outside this stack (bridge spec 09); no snapshot client is defined in gatehouse or in webmoat, and the bridge endpoint file is the local control discovery file and carries no snapshot.
 
 ## 14. Verification checklist
 
@@ -508,10 +512,10 @@ The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane
 
 ## 15. Open items
 
-- Names: `gatehouse`, the MCP server name and the tools `ask` and `result` are the bridge contract's current names; the naming step may rename them across the bridge, installer and docs.
+- Names and install layout are decided in step 1 of PHASE-0-DISCUSSION.md and integrated here: gatehouse, /mcp, ask, result, installer subcommands on each binary, and no separate deploy binary in version 0.1.0.
 - How webmoat starts in bridged mode: open pending decision (bridge spec 06 names no start requester). This gatehouse is not a start requester under the current bridge definitions and reads no bridge endpoint.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
-- The MCP protocol version set and remote TLS. Gatehouse answers the current stable version over plain HTTP behind a private link or a terminator.
+- MCP protocol negotiation follows the rmcp SDK versions gatehouse-mcp supports, proven by interop tests in step 4, and remote TLS. Gatehouse answers plain HTTP behind a private link or a terminator.
 - A daily quota. Task queue quotas stay in webmoat; no daily counter is defined here.
 - The `local` client's host list in webmoat's config and the shim token provisioning at install.
