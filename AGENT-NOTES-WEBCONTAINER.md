@@ -14,7 +14,7 @@ No sibling UI project has any interface with webmoat or `gatehouse`: no forwardi
 
 ## Runtime and dependencies
 
-- The container runtime is Docker or Podman. The installer writes the full `docker` or `podman` argv into the container definition; the bridge runs it unchanged and never composes it.
+- The container runtime is Docker or Podman. The installer writes the full `docker` or `podman` argv into the container definition; the bridge runs it unchanged and never composes it. The owner's system and his personal installs use Podman; Docker stays available as the operator choice for other installs under the same definition form.
 - The image is minimal Ubuntu 26.04 pinned by digest. It runs Firecrawl's API and worker on Node.js, its Playwright service, Redis, RabbitMQ and PostgreSQL, with Playwright driving ungoogled Chromium and Firefox.
 - Outside the container, the stack is two Rust binaries, webmoat and `gatehouse`. A standalone install needs no Node, Python, JavaScript runtime or package manager; the host runs Docker or Podman for the container.
 - The container holds Firecrawl, Playwright, ungoogled Chromium and Firefox. It holds no agent, model key, credential, screen code, task record or trusted logic. webmoat validates and screens every byte that comes back.
