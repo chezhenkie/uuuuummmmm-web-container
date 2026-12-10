@@ -15,3 +15,4 @@
 * Added research pattern families, multi-slot bounded patterns, multi-copy and structural scanning, link analysis in code, tiered unicode handling and fixture seed sources to spec 02 section 9, severities unchanged.
 * Added the `e2e-smoke-tests/` folder mirroring the ntfy layout, holding smoke runners and their tools outside `tools/`.
 * Added the root `prompt-injection-defense/` folder holding all screen tooling, fixtures and results, with the sample scanner moved in as a local reference tool, and a root `scratch/` folder for temporary work.
+* Added `BUILD-PLAN.md` in the root sequencing the build in seven phases, and brought the agent notes current as the entry read point: build plan pointer, workspace and folder layout, and the zero-touching-points rule for both frontend projects.
