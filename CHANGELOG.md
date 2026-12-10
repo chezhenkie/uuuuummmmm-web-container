@@ -19,3 +19,4 @@
 * Removed every external forwarder and start-requester role from specs 00 to 03, the map and the audit, leaving direct loopback in both modes and no such role named in the tracked tree.
 * Corrected the bridged start model: the bridge is the only boot process and parent of the environment, neither binary is resident from boot by default, both bridged start shapes are open pending per-service policy decisions, and a child starting its own subprocess is a declared exception only.
 * Restated the start model on its TTL basis: the bridge starts the relay first as its sleeper front, every other service is stopped by default until a wake or a demand starts it, and expiry values with wake triggers are the open decisions.
+* Stated the on-demand rule without exemptions: container, webmoat and web-agent alike start only on demand in bridged mode and are shut down by the bridge when their time expires, superseding the daemon's current null expiry.
