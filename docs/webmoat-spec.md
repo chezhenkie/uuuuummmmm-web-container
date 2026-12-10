@@ -1,6 +1,6 @@
 # webmoat specification
 
-Status: design specification. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions and `06-web-stack.md` for the lifecycle.
+Status: design specification. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
 
 ## 1. Place in the stack
 
@@ -40,7 +40,7 @@ Root resolution: `WEBMOAT_HOME`, else `%LOCALAPPDATA%\webmoat` on Windows and `~
 | `keys/` | model key files, `0600`; the installer creates the directory, never a key |
 | `bridge/webmoat.json` | bridge definition for the process |
 | `bridge/webmoat-container.json` | bridge definition for the container; also read standalone |
-| `webmoat-managed.json` | managed-install marker `{"version":1,"mode":"managed","by":"bridge"}` for `ensure` |
+| `webmoat-managed.json` | managed-install marker `{"version":1,"mode":"managed"}` for `ensure`; the bridge never reads it |
 | `logs/webmoat-stdout.log`, `logs/webmoat-stderr.log` | `ensure` child output, 1 MiB rotation |
 
 There is no state file. The queue, the batch record, the screen counters and the completed records live in memory. A restart loses them; the spool is swept on start. Task metadata is the daemon's; webmoat must not become a second task store.
@@ -55,7 +55,7 @@ Lock body:
 - `started` is written at acquisition, UTC with millisecond precision. It is later than the OS process start time.
 - `phase` is `starting`, `ready` or `draining`. The lock is rewritten through a temp sibling and a rename, so a reader never sees half a body. A body without a phase reads as `starting`.
 - The lock is removed on clean exit only when its pid is this process.
-- The bridge reads `pid`, `started` and `phase` for readiness and never parses the status output for it.
+- The bridge reads `pid`, `started`, `exe` and `phase` for readiness and never parses the status output for it. A pid alone is not evidence: the canonical exe must match the child and `started` is a secondary check within the 30 second tolerance of bridge spec 04, because it is written at lock acquisition, after process start. Process readiness (alive child, matching lock) and service readiness (`phase` `ready`) are reported separately.
 
 Endpoint body:
 
@@ -64,8 +64,9 @@ Endpoint body:
 ```
 
 - Bound on `127.0.0.1:0`, port assigned by the OS. The token is 32 lowercase hex from OS randomness, fresh per process, never logged and never placed in argv.
-- Written `0600` after the bind, replaced atomically, removed on clean exit. A stale file is accepted only when the pid is alive and the request is answered.
-- The bridge never reads the token. The CLI reads it for control routes.
+- Written `0600` after the bind, replaced atomically on every start, removed on clean exit. A stale file is accepted only when the pid is alive and the request is answered.
+- The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads it for control routes, re-reads the file once on a 401 and retries the request once, because a restart writes a new token.
+- The JSON status snapshot is the machine read for the CLI. The plain `status` command composes its rows from files and this snapshot for display; the bridge runs it off the supervisor loop and never gates readiness on it.
 
 ## 3. Configuration
 
@@ -194,7 +195,7 @@ webmoat version
 
 - `status` always exits 0. It reads config, lock, endpoint, log and spool, and calls the status route when a live lock exists. It is a report and never a readiness gate; the bridge reads the lock for readiness.
 - `stop` reads the endpoint file, verifies the pid is alive, posts `/v1/stop`, and waits up to 10 s for the pid to exit. Exit 0 stopped, 1 still running, 3 no running instance, 4 a failed request.
-- `ensure` prints `managed` and exits 0 when `webmoat-managed.json` exists. A live lock prints `running pid=N` in phase ready or `starting pid=N` otherwise. Otherwise it starts `run` detached with stdin closed, stdout and stderr redirected to `logs/`, creation flags that create no window on Windows and a new process group on Unix, then waits up to 60 s for a live lock, printing `started pid=N`. A failed start exits 1 and names the log.
+- `ensure` prints `managed` and exits 0 when `webmoat-managed.json` exists. A live lock prints `running pid=N` in phase ready or `starting pid=N` otherwise. Otherwise it starts `run` detached with stdin closed, stdout and stderr redirected to `logs/`, creation flags that create no window on Windows and a new process group on Unix, then waits up to 60 s for a live lock, printing `started pid=N`. A failed start exits 1 and names the log. The detached child inherits no caller pipe, so a captured `ensure` or install returns while webmoat runs.
 - `reload` calls the route; exit 0 applied, 1 refused, 3 no instance.
 - `cancel` calls the task route; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
 - `check` validates config, secret references, the definition cross-checks and the spool directories, prints the resolved root, config path, spool path, definition path and client count, and exits 0 or 2. It starts nothing.
@@ -670,10 +671,15 @@ The webmoat definition in `foton-api-bridge-proj/docs/specsheet/02-service-defin
 The stop mapping is in `06-web-stack.md` and matches section 4: exit 0 is a clean reap; exit 1 means still running after the CLI's 10 s wait, and the bridge terminates the process and records forced; exit 3 means no instance; any other non-zero is a command failure, and the bridge waits the grace, terminates and records forced. The launch line, lock readiness, `staleAfterMs` 5000, status timeout 2000 and the demand whitelist match this document.
 The container definition keeps `restartLimit` at the bridge's value; a delegated service is never restarted by the bridge.
 
+The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage, 3 startup failure, 4 a live foreign instance holds the lock. Exit 4 is unowned, not a crash: the bridge reports it, holds, and neither retries nor kills. Exit 0 while the bridge is not stopping is reported and restarted under the budget.
+
+The bridge calls no webmoat control route and reads no endpoint token. It starts `run`, stops through `webmoat stop`, reads the lock for readiness and runs `status` off the loop for display; the control endpoint serves the CLI only. There is no wake list, poll or ack on the control endpoint: demand and release are pushed by webmoat on the bridge line protocol, so a relay-style wake endpoint would duplicate that line. A fresh root reaches ready with no model key; the key attaches on `reload` and tasks fail `no_model_key` until then.
+
 ## 14. Verification checklist
 
 - `check` rejects an unknown field, a missing version, a bad CIDR, a host entry with a path, a key file with `0644` and a definition whose start argv lacks the spool path or the advertised proxy.
-- A second `run` exits 4 on a live lock; a stale lock is replaced once; an unreadable lock fails closed.
+- A second `run` exits 4 on a live lock; a stale lock is replaced once; an unreadable lock fails closed. Under the bridge, exit 4 is reported unowned with no retry and no kill, and the bridge reads pid, exe, `started` (30 second tolerance) and phase from the lock, never readiness from `status`.
+- `stop` re-reads the endpoint file once on a 401 and retries once; a captured `ensure` returns while the detached child runs.
 - The endpoint file is `0600`, the token is 32 hex and a wrong token gets 401 on `/v1/stop`, `/v1/reload` and `/v1/status`.
 - Ready is reached with the model key absent; the status rows appear in fixed order, exit 0 and finish within 1800 ms.
 - A task with an unknown client is 403 `unknown_client`; a denied host is 403 `host_denied`; an oversized query or too many URLs is 400 `invalid`.

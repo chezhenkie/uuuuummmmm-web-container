@@ -1,6 +1,6 @@
 # web-agent specification
 
-Status: design specification. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the bridge definition.
+Status: design specification. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no daemon control route and reads no daemon control token.
 `web-agent` is the current name; the naming step may rename it across the bridge, the installer and these documents.
 
 ## 1. Place in the stack
@@ -34,7 +34,7 @@ Root resolution: `WEB_AGENT_HOME`, else `%LOCALAPPDATA%\web-agent` on Windows an
 | `endpoint.json` | local control endpoint, pid, port and per-process token |
 | `web-agent.log` | log, one rotated copy |
 | `bridge/web-agent.json` | bridge definition for the process |
-| `web-agent-managed.json` | managed-install marker `{"version":1,"mode":"managed","by":"bridge"}` for `ensure` |
+| `web-agent-managed.json` | managed-install marker `{"version":1,"mode":"managed"}` for `ensure`; the bridge never reads it |
 | `logs/web-agent-stdout.log`, `logs/web-agent-stderr.log` | `ensure` child output, 1 MiB rotation |
 
 No question, answer, URL, quotation, page text, model key or host list is written to any of these files. `tasks.json` carries metadata only; `tokens.json` carries salted hashes and prefixes, never a raw token. The result cache is memory only.
@@ -51,6 +51,7 @@ Lock body:
 - `phase` is `starting`, `ready` or `draining`, rewritten through a temp sibling and a rename. A body without a phase reads as `starting`.
 - Ready means the MCP listener is bound and the lock holds `ready`. The web role and webmoat are not part of readiness; the daemon retries them. The model key is webmoat's and irrelevant here.
 - The lock is removed on clean exit only when its pid matches.
+- The bridge reads `pid`, `started`, `exe` and `phase` from the lock and never parses `status` for readiness. A pid alone is not evidence: the canonical exe must match the child and `started` is a secondary check within the 30 second tolerance of bridge spec 04, because it is written at lock acquisition, after process start.
 
 Control endpoint body:
 
@@ -58,8 +59,9 @@ Control endpoint body:
 {"v":1,"pid":1234,"port":51234,"token":"0123456789abcdef0123456789abcdef","started":"2026-01-01T10:00:00.000Z"}
 ```
 
-- Bound on `127.0.0.1:0`; the token is 32 lowercase hex from OS randomness, fresh per process, never logged and never in argv. Written `0600`, replaced atomically, removed on clean exit.
-- The bridge never reads this file or its token. The CLI reads the token for the control routes. The MCP listener is separate and fixed; it is not this file.
+- Bound on `127.0.0.1:0`; the token is 32 lowercase hex from OS randomness, fresh per process, never logged and never in argv. Written `0600`, replaced atomically on every start, removed on clean exit.
+- The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads the token for the control routes and re-reads the file once on a 401, retrying the request once, because a restart writes a new token. The MCP listener is separate and fixed; it is not this file.
+- The JSON status snapshot is the machine read for the CLI, which composes the plain `status` rows from it. The bridge runs `status` off the supervisor loop for display and never gates readiness on it, and it calls no control route: stop goes through the declared `web-agent stop` command.
 - The lock's `create_new` rejects a second instance before the endpoint exists. The second run logs the pid and exits 4.
 
 Control routes:
@@ -95,7 +97,7 @@ web-agent version
 - `run` exit codes: 0 clean stop, 2 config or usage, 3 startup failure (MCP bind, an invalid token store, an unwritable records directory), 4 lock held.
 - `status` always exits 0 and is a report, never a readiness gate.
 - `stop` posts `/v1/stop` with the control token and waits 10 s for the pid; exit 0 stopped, 1 still running, 3 no instance, 4 a failed request.
-- `ensure` prints `managed` and exits 0 under `web-agent-managed.json`; a live lock prints `running pid=N` or `starting pid=N`; otherwise it starts `run` detached with output redirected to `logs/` and waits up to 60 s for the lock, printing `started pid=N`. A failed start exits 1 and names the log.
+- `ensure` prints `managed` and exits 0 under `web-agent-managed.json`; a live lock prints `running pid=N` or `starting pid=N`; otherwise it starts `run` detached with stdin closed and output redirected to `logs/` and waits up to 60 s for the lock, printing `started pid=N`. A failed start exits 1 and names the log. The detached child inherits no caller pipe, so a captured `ensure` or install returns while the daemon runs.
 - `reload` re-reads `tokens.json` and the `task` limits; exit 0 applied, 1 refused, 3 no instance.
 - `cancel` posts `/v1/cancel`; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
 - `check` validates config, the token store, the shim token state and the records file; prints mode, MCP endpoint, forward target, clients and shim state; exits 0 or 2.
@@ -482,6 +484,10 @@ The `web-agent` definition in `foton-api-bridge-proj/docs/specsheet/02-service-d
 
 Everything else matches: managed launch `web-agent run --config <root>/config.json`, lock readiness with `staleAfterMs` 5000, status timeout 2000, `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `idleAfter` null, and no dependencies because the daemon retries the web role. The MCP port and the token store stay in the daemon's config and are not in the definition. The web role's bridge definition belongs to `fotonfrontend-proj`.
 
+The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage, 3 startup failure, 4 a live foreign instance holds the lock. Exit 4 is unowned, not a crash: the bridge reports it, holds, and neither retries nor kills. Exit 0 while the bridge is not stopping is reported and restarted under the budget.
+
+No wake poll or ack endpoint is added to the daemon control endpoint. The daemon never calls the bridge; the web role pushes the start request on the bridge line protocol when a submit arrives, so a relay-style pulled wake would duplicate that line. A fresh root reaches ready with an empty token store; the first `token mint` creates the store and best-effort reloads the running daemon.
+
 ## 14. Verification checklist
 
 - `token mint` writes one entry, prints the raw token once or the file path, and `tokens.json` contains no raw token.
@@ -498,7 +504,7 @@ Everything else matches: managed launch `web-agent run --config <root>/config.js
 - The metadata file holds no content; 1000 records cap and oldest eviction hold; a restart marks queued, running and unread done tasks `lost`.
 - The result cache holds 512 records, retention expires an unread record as `lost`, and a read removes the cache entry.
 - `cancel` removes a queued task and caches its cancelled record; a running task is marked pending and fetches `cancelled` later; a done task is 409.
-- `status` rows are fixed and exit 0 within 1800 ms; the lock ready condition holds; the bridge reads the lock and runs status off the loop.
+- `status` rows are fixed and exit 0 within 1800 ms; the lock ready condition holds; the bridge reads pid, exe, `started` (30 second tolerance) and phase from the lock and runs status off the loop. Under the bridge, a foreign live lock exits 4 and is reported unowned with no retry and no kill; the CLI re-reads the endpoint file once on a 401 and retries once.
 - `stop` completes within the 10 s grace; in-flight `ask` calls get `unavailable`; no forwarded task is cancelled.
 - `ensure` reports managed under the marker and starts a standalone instance otherwise.
 - The stdio shim proxies initialize and a tool call, writes no protocol noise to stdout, exits 3 on a missing token and 1 on a refused connection.
