@@ -22,7 +22,7 @@ In bridged mode the bridge is the only boot process and parent of the environmen
 
 ## 2. Root and files
 
-Root resolution: `GATEHOUSE_HOME`, else `%LOCALAPPDATA%\gatehouse` on Windows and `~/.local/share/gatehouse` on Linux. The root is per user; on Windows the inherited `%LOCALAPPDATA%` ACL is the boundary, and on Unix the root is `0700`.
+Root resolution: `GATEHOUSE_HOME`, else `%LOCALAPPDATA%\gatehouse` on Windows and `~/.local/share/gatehouse` on Linux. The installer sets the Windows variable only when it is unset, and warns when it names another root; on Linux the installer never sets it. An explicit `--config <path>` makes its parent directory the root for that invocation. Install creates the root; `run`, `status` and `ensure` never create it. A missing config fails `run` with exit 2 before the lock is attempted. The root is per user; on Windows the inherited `%LOCALAPPDATA%` ACL is the boundary, and a root outside it is reported by `status` and warned by `check`. On Unix the installer creates the root with mode `0700`.
 
 | path | purpose |
 |---|---|
@@ -59,7 +59,7 @@ Control endpoint body:
 {"v":1,"pid":1234,"port":51234,"token":"0123456789abcdef0123456789abcdef","started":"2026-01-01T10:00:00.000Z"}
 ```
 
-- Bound on `127.0.0.1:0`; the token is 32 lowercase hex from OS randomness, fresh per process, never logged and never in argv. Written `0600`, replaced atomically on every start, removed on clean exit.
+- Bound on `127.0.0.1:0`; the token is 32 lowercase hex from OS randomness, fresh per process, never logged and never in argv. Written `0600`, replaced atomically on every start, removed on clean exit. A stale file is accepted only when the pid is alive and the request is answered.
 - The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads the token for the control routes and re-reads the file once on a 401, retrying the request once, because a restart writes a new token. The MCP listener is separate and fixed; it is not this file.
 - The JSON status snapshot is the machine read for the CLI, which composes the plain `status` rows from it. The bridge runs `status` off the supervisor loop for display and never gates readiness on it, and it calls no control route: stop goes through the declared `gatehouse stop` command.
 - The lock's `create_new` rejects a second instance before the endpoint exists. The second run logs the pid and exits 4.
@@ -98,16 +98,20 @@ gatehouse version
 
 - `run` exit codes: 0 clean stop, 2 config or usage, 3 startup failure (MCP bind, an invalid token store, an unwritable records directory), 4 lock held.
 - `status` always exits 0 and is a report, never a readiness gate.
-- `stop` posts `/v1/stop` with the control token and waits 10 s for the pid; exit 0 stopped, 1 still running, 3 no instance, 4 a failed request.
+- `stop` reads the endpoint file and the lock, verifies that the endpoint pid equals the lock pid and that the lock exe matches this binary in its root, then posts `/v1/stop` with the control token and waits 10 s for the pid. A mismatch or a dead pid is exit 3, sends nothing and kills nothing. Exit 0 stopped, 1 still running, 3 no instance, 4 a failed request. The CLI re-reads the endpoint file once on a 401 and retries the request once.
 - `ensure` prints `managed` and exits 0 under `gatehouse-managed.json`; a live lock prints `running pid=N` or `starting pid=N`; otherwise it starts `run` detached with stdin closed and output redirected to `logs/` and waits up to 60 s for the lock, printing `started pid=N`. A failed start exits 1 and names the log. The detached child inherits no caller pipe, so a captured `ensure` or install returns while gatehouse runs.
+- Plain install registers startup entries that run `ensure` only, never `run` directly. On Windows one task named `gatehouse-startup` carries a logon trigger and a five-minute repeat trigger, with the interactive token, least privilege, IgnoreNew, StartWhenAvailable, a ten minute limit and no console window. On Linux a oneshot user unit `gatehouse-startup.service` wanted by `default.target` runs `ensure`, and a timer `gatehouse-ensure.timer` with `gatehouse-ensure.service` runs `ensure` every five minutes. When no systemd user session answers, install writes no unit, warns that there is no autostart, and still installs and starts once. Entry names are global per binary, so installing a second root rewrites the entries to that root. An OS service unit running `run` directly is an operator choice outside the installer; never run both.
 - `reload` re-reads `tokens.json` and the `task` limits; exit 0 applied, 1 refused, 3 no instance.
 - `cancel` posts `/v1/cancel`; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
 - `check` validates config, the token store, the shim token state and the records file; prints mode, MCP endpoint, forward target, clients and shim state; exits 0 or 2.
-- `install` and `remove` are installer subcommands on this binary. They write or remove gatehouse root files and definitions under the installer rules settled in step 3.
+- `install` and `remove` are installer subcommands on this binary. Install refuses before any change when its own executable beside the installer is missing or unreadable. It stops a live instance before replacing the executable, accepting stop exits 0, 1 and 3. It copies the executable into the root only when the bytes differ, keeps the outgoing image as `gatehouse.previous.exe` on Windows or `gatehouse.previous` on Linux, or as `.previous.N` for N from 2 to 9 when a running image holds the name, and restores the backup on a failed copy. It creates the root and `tokens/`, writes `config.json` only when absent with `forward.webmoatEndpoint` set to the absolute resolved webmoat `endpoint.json` path, rewrites `bridge/gatehouse.json` on every install, and validates the written config with the same validation as `check`, refusing with the field name on a failure. It does not create `tokens.json` or `tasks.json`; the first token mint creates the store and the first task write creates the records file. Plain install registers the ensure startup entries and starts the instance through `ensure`. Install `--no-autostart` removes the startup entries, writes the managed marker, stops a live instance and starts none. `--dry-run` prints the plan and changes nothing, and runs no stop and no start. `remove` stops the instance, deletes the startup entries that name this root, deletes the executable and its previous copies, and keeps every other file in the root. A previous copy held by a running process is reported as kept and does not fail the remove. Install and remove exit 0 on success, 2 when refused or a file operation fails, and 4 when a platform command fails.
+- `version` prints `gatehouse 0.1.0` and exits 0. An unknown subcommand, an unknown flag, or a bad argument on any verb exits 2 and prints one usage line to stderr. Token verbs keep the exit table in section 5.
 - `mcp` is the stdio shim in section 11, not a supervised process.
 - `token` verbs are in section 5.
 
 Stop sequence:
+
+`/v1/stop`, SIGTERM and Ctrl+C run one sequence:
 
 1. Close MCP intake. New tool calls get a transport `503` while stopping.
 2. In-flight `ask` calls return a tool error `unavailable` with `stopping`; `result` calls finish and are written to the cache if already fetched.
@@ -118,7 +122,7 @@ The bridge's 10 s `stopGraceMs` and the declared `gatehouse stop` command with a
 
 ## 4. Configuration
 
-Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absolute.
+Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absolute. Gatehouse never rewrites `config.json`; config writes belong to the installer and the operator.
 
 ```json
 {
@@ -427,7 +431,7 @@ result: ok
 - Rows: binary, root, config, lock, endpoint, mcp, forward, tasks, clients, last task, tokens, root clean, log, result. The order is fixed.
 - `forward` prints `webmoat`, the endpoint path and `reachable|unreachable|missing`. Reachability is a 500 ms TCP connect to the endpoint's port; it is display only and never changes readiness.
 - `tasks` counts `queued` and `running` as pending, `done` and `lost` separately.
-- `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale`).
+- `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale`). The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
 - `root clean` or `residue=N` counts temp files and stray files in the root; it does not judge task state.
 - The internal bound is 1800 ms; each external probe gets 500 ms, and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
 - Ready is the MCP listener bound and the lock phase `ready`; the forward endpoint is not required. The bridge reads the lock for readiness and runs `status` off the supervisor loop for display.
@@ -445,7 +449,7 @@ result: ok
 
 ## 12. Logging and failure modes
 
-Log format: UTC ISO timestamp, level, message, key=value fields; one line per event; append; 5 MiB rotation to `.1`; one file plus the rotated copy. A write failure never stops the process or a tool call.
+Log format: UTC ISO timestamp, level, message, key=value fields; one line per event; append; 5 MiB rotation to `.1`; one file plus the rotated copy. A write failure never stops the process or a tool call. `run` writes to the log file only and writes nothing to stdout or stderr.
 
 Never logged: query, URLs with paths or queries, answer, quotations, page text, warnings with text, raw token, hash, salt, request or response body. Logged instead: task id, client id, tool name, state, outcome, reason, durations, byte counts, status codes and endpoint paths.
 
@@ -507,12 +511,14 @@ The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane
 - `status` rows are fixed and exit 0 within 1800 ms; the lock ready condition holds; the bridge reads pid, exe, `started` (30 second tolerance) and phase from the lock and runs status as a separate display command. Under the bridge, a foreign live lock exits 4 and is reported unowned with no retry and no kill; the CLI re-reads the endpoint file once on a 401 and retries once.
 - `stop` completes within the 10 s grace; in-flight `ask` calls get `unavailable`; no forwarded task is cancelled.
 - `ensure` reports managed under the marker and starts a standalone instance otherwise.
+- A reinstall with changed bytes keeps one previous copy, a dry run changes nothing, configs survive reinstall and remove, and install and remove exit 0, 2 or 4 as section 3 states.
+- Plain install registers the `gatehouse-startup` and `gatehouse-ensure` entries running `ensure` only, and a managed install removes them and writes the marker.
 - The stdio shim proxies initialize and a tool call, writes no protocol noise to stdout, exits 3 on a missing token and 1 on a refused connection.
 - Logs carry no query, URL, answer, token, hash or page text.
 
 ## 15. Open items
 
-- Names and install layout are decided in step 1 of PHASE-0-DISCUSSION.md and integrated here: gatehouse, /mcp, ask, result, installer subcommands on each binary, and no separate deploy binary in version 0.1.0.
+- Names and install layout are decided in step 1 of PHASE-0-DISCUSSION.md and integrated here: gatehouse, /mcp, ask, result, installer subcommands on each binary, and no separate deploy binary in version 0.1.0. Step 3 common process shape is decided in step 3 of the same document and integrated here.
 - How webmoat starts in bridged mode: open pending decision (bridge spec 06 names no start requester). This gatehouse is not a start requester under the current bridge definitions and reads no bridge endpoint.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.

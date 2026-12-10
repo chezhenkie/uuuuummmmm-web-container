@@ -28,7 +28,7 @@ Bridged and standalone are install choices. The installer writes the bridge defi
 
 Binary: `webmoat`, one executable, subcommands in section 4.
 
-Root resolution: `WEBMOAT_HOME`, else `%LOCALAPPDATA%\webmoat` on Windows and `~/.local/share/webmoat` on Linux. The installer sets the Windows variable. The root is per user. On Windows the inherited `%LOCALAPPDATA%` ACL is the boundary; a root outside it is reported by `status` and warned by `check`. On Unix the root is `0700` and token and key files are `0600`.
+Root resolution: `WEBMOAT_HOME`, else `%LOCALAPPDATA%\webmoat` on Windows and `~/.local/share/webmoat` on Linux. The installer sets the Windows variable only when it is unset, and warns when it names another root; on Linux the installer never sets it. An explicit `--config <path>` makes its parent directory the root for that invocation. Install creates the root; `run`, `status` and `ensure` never create it. A missing config fails `run` with exit 2 before the lock is attempted. The root is per user. On Windows the inherited `%LOCALAPPDATA%` ACL is the boundary; a root outside it is reported by `status` and warned by `check`. On Unix the installer creates the root with mode `0700`, and token and key files are `0600`.
 
 | path | purpose |
 |---|---|
@@ -196,12 +196,14 @@ webmoat version
 ```
 
 - `status` always exits 0. It reads config, lock, endpoint, log and spool, and calls the status route when a live lock exists. It is a report and never a readiness gate; the bridge reads the lock for readiness.
-- `stop` reads the endpoint file, verifies the pid is alive, posts `/v1/stop`, and waits up to 10 s for the pid to exit. Exit 0 stopped, 1 still running, 3 no running instance, 4 a failed request.
+- `stop` reads the endpoint file and the lock, verifies that the endpoint pid equals the lock pid and that the lock exe matches this binary in its root, then posts `/v1/stop` and waits up to 10 s for the pid to exit. A mismatch or a dead pid is exit 3, sends nothing and kills nothing. Exit 0 stopped, 1 still running, 3 no running instance, 4 a failed request. The CLI re-reads the endpoint file once on a 401 and retries the request once.
 - `ensure` prints `managed` and exits 0 when `webmoat-managed.json` exists. A live lock prints `running pid=N` in phase ready or `starting pid=N` otherwise. Otherwise it starts `run` detached with stdin closed, stdout and stderr redirected to `logs/`, creation flags that create no window on Windows and a new process group on Unix, then waits up to 60 s for a live lock, printing `started pid=N`. A failed start exits 1 and names the log. The detached child inherits no caller pipe, so a captured `ensure` or install returns while webmoat runs.
+- Plain install registers startup entries that run `ensure` only, never `run` directly. On Windows one task named `webmoat-startup` carries a logon trigger and a five-minute repeat trigger, with the interactive token, least privilege, IgnoreNew, StartWhenAvailable, a ten minute limit and no console window. On Linux a oneshot user unit `webmoat-startup.service` wanted by `default.target` runs `ensure`, and a timer `webmoat-ensure.timer` with `webmoat-ensure.service` runs `ensure` every five minutes. When no systemd user session answers, install writes no unit, warns that there is no autostart, and still installs and starts once. Entry names are global per binary, so installing a second root rewrites the entries to that root. An OS service unit running `run` directly is an operator choice outside the installer; never run both.
 - `reload` calls the route; exit 0 applied, 1 refused, 3 no instance.
 - `cancel` calls the task route; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
 - `check` validates config, secret references, the definition cross-checks and the spool directories, prints the resolved root, config path, spool path, definition path and client count, and exits 0 or 2. It starts nothing.
-- `install` and `remove` are installer subcommands on this binary. They write or remove webmoat root files, the spool and keys directories, and both web definitions under the installer rules settled in step 3.
+- `install` and `remove` are installer subcommands on this binary. Install refuses before any change when its own executable beside the installer is missing or unreadable. It stops a live instance before replacing the executable, accepting stop exits 0, 1 and 3. It copies the executable into the root only when the bytes differ, keeps the outgoing image as `webmoat.previous.exe` on Windows or `webmoat.previous` on Linux, or as `.previous.N` for N from 2 to 9 when a running image holds the name, and restores the backup on a failed copy. It creates the root, `spool/in`, `spool/out` and `keys/`, writes `config.json` only when absent, rewrites both bridge definitions on every install, and validates the written config with the same validation as `check`, refusing with the field name on a failure. It never creates a key file. Plain install registers the ensure startup entries and starts the instance through `ensure`. Install `--no-autostart` removes the startup entries, writes the managed marker, stops a live instance and starts none. `--dry-run` prints the plan and changes nothing, and runs no stop and no start. `remove` stops the instance, deletes the startup entries that name this root, deletes the executable and its previous copies, and keeps every other file in the root. A previous copy held by a running process is reported as kept and does not fail the remove. Install and remove exit 0 on success, 2 when refused or a file operation fails, and 4 when a platform command fails.
+- `version` prints `webmoat 0.1.0` and exits 0. An unknown subcommand, an unknown flag, or a bad argument on any verb exits 2 and prints one usage line to stderr.
 - `run` exit codes: 0 clean stop, 2 config or usage, 3 startup failure (bind, spool, definition), 4 lock held.
 
 ### Stop sequence
@@ -671,7 +673,7 @@ log 2026-01-01T10:00:00.000Z INFO webmoat ready pid=1234
 result: ok
 ```
 
-- Rows that do not apply print their absence: `bridge none` standalone, `container absent`, `endpoint missing` when stopped.
+- Rows that do not apply print their absence: `bridge none` standalone, `container absent`, `endpoint missing` when stopped. The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
 - Container rows: `present` or `absent`, `health=healthy|starting|unhealthy|unknown`, `state=running|exited|dead|unknown`, `code=N|null`.
 - `root clean` or `residue=N` counts `.part` files and files that outlive the batch.
 - The internal bound is 1800 ms: each external probe (the status route, the declared container probe, the bridge status line) gets 500 ms and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
@@ -679,7 +681,7 @@ result: ok
 
 ## 12. Logging and failure modes
 
-Log format: UTC ISO timestamp, level, message, key=value fields. One line per event, append, 5 MiB rotation to `.1`, one file plus the rotated copy. A write failure never stops the process or a task.
+Log format: UTC ISO timestamp, level, message, key=value fields. One line per event, append, 5 MiB rotation to `.1`, one file plus the rotated copy. A write failure never stops the process or a task. `run` writes to the log file only and writes nothing to stdout or stderr.
 
 Never logged: page text, query, answer, hidden text, quotations, task URLs with paths or queries, client tokens, model keys, proxy tag, request or response bodies. Logged instead: task id, client id, batch id, rule id, outcome, reason, host name, byte counts, durations, exit codes and bridge phases.
 
@@ -749,6 +751,8 @@ Traffic-integrity hashing, when its wire pin settles, lives inside this binary a
 - `stop` completes within the 10 s bridge grace; queued and running tasks are lost as `cancelled` `stopped`; the container is released.
 - A restart drops queued tasks and unread records; the next start sweeps the spool and reaches ready without a container.
 - `ensure` reports managed under the marker and starts a standalone instance otherwise.
+- A reinstall with changed bytes keeps one previous copy, a dry run changes nothing, configs survive reinstall and remove, and install and remove exit 0, 2 or 4 as section 4 states.
+- Plain install registers the `webmoat-startup` and `webmoat-ensure` entries running `ensure` only, and a managed install removes them and writes the marker.
 
 ## 15. Open items
 

@@ -25,7 +25,7 @@ Evidence: specs, agent notes and map agree with each other and with the rewritte
 
 ## Phase 1: workspace skeleton
 
-Create the Cargo workspace at the repository root with workspace files only at the root and crates nested under `crates/` and `bins/`: `webstack-core`, `webstack-control`, `webstack-wire`, `webstack-definition`, `webmoat-screen`, the webmoat and gatehouse feature crates, and the two thin binary crates. Add CI running the docs check plus `cargo test`. Each binary gets its full process form before any feature: root resolution with environment override, lock acquisition with the exit 4 foreign-instance rule, loopback control endpoint with per-process token and atomic endpoint file, strict config with secret references, plain `status` always exiting 0 composed from the JSON snapshot, `stop` with the 10 second grace, `ensure` reporting managed under the marker, and logging that carries no content. Fresh roots reach ready with no model key and an empty token store.
+Create the Cargo workspace at the repository root with workspace files only at the root and crates nested under `crates/` and `bins/`: `webstack-core`, `webstack-control`, `webstack-wire`, `webstack-definition`, `webmoat-screen`, the webmoat and gatehouse feature crates, and the two thin binary crates. Add CI running the docs check plus `cargo test`. Each binary gets its full process form before any feature: root resolution with environment override, lock acquisition with the exit 4 foreign-instance rule, loopback control endpoint with per-process token and atomic endpoint file, strict config with secret references, plain `status` always exiting 0 composed from the JSON snapshot, `stop` with the 10 second grace, `ensure` reporting managed under the marker, and logging that carries no content, with `run` writing to the log file only. Installer subcommands on each binary carry the previous-copy rules, write-once config, rewritten definitions, dry run, and the 0, 2 and 4 exit table. Plain install registers ensure-only startup entries (one Windows task per binary with logon and five-minute repeat triggers, and on Linux a startup unit plus a five-minute timer) and starts through `ensure`; `--no-autostart` writes the managed marker instead. Fresh roots reach ready with no model key and an empty token store.
 
 Evidence: both binaries start, report ready, stop cleanly and refuse a second instance; the spec 02 and spec 03 process-form checklist items pass.
 
@@ -68,7 +68,6 @@ Evidence: bridged demand and release work against the real bridge; held and exha
 - TTL wake triggers, the order in which the bridge starts webmoat and gatehouse and expiry values for `gatehouse` and webmoat (phase 0, blocks phase 6 definitions and policies).
 - Gate form and client-identity visibility (bridge-side; blocks only the gate client, phase 6).
 - Traffic-integrity wire pin: algorithm (candidate BLAKE3), field names and tag, keying per hop, stream chunk and trailer form (blocks hash fields only; hooks ship in phase 2).
-- Deploy as separate binary or subcommand (phase 0).
 - Quota values (per-client pending, queue, batch) and parallel-page concurrency: initial values in specs, measured and fixed after phase 2 evidence.
 - Screen severities: v1 proposal until the phase 4 baseline tunes them by spec change.
 - Image digest reproducibility: proven or refuted in phase 3.

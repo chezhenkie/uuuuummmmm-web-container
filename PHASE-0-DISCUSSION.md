@@ -137,6 +137,54 @@ Decision: the log line format and 5 MiB rotation are a hand-rolled writer in web
 
 Step 2 status: all seven items are decided and integrated into the build plan, agent notes, specifications, and map. Bridge side pasteback records step 2 noted with no contract change and no action taken there. Bridge lane, bridge:web suffix, and all bridge rules are unchanged there. Opens carried forward on the bridge side are the TTL number behind <gatehouse-ttl-ms>, webmoat and gatehouse start order on the first web ask, gate form and client identity, and the hash wire pin. The bridge alignment check of the spec 02 definitions stays queued until the settled step 3 common-process-shape text lands here.
 
+## Step 3: Common process shape for both binaries
+
+### 3.1 Installer subcommands and copy rules
+
+Decision: each binary carries its own installer and checks only its own executable. Install refuses before any change when its own executable beside the installer is missing or unreadable. It stops a live instance before replacing the executable, accepting stop exits 0, 1 and 3. It copies the executable into its root only when the bytes differ, keeps the outgoing image as the canonical previous copy, or as .previous.N for N from 2 to 9 when a running image holds the name, and restores the backup on a failed copy. It creates its working directories, writes config.json only when absent, rewrites its bridge definitions on every install, and validates the written config with the same validation as check. Webmoat creates spool/in, spool/out and keys, and never creates a key file. Gatehouse creates tokens, does not create tokens.json or tasks.json, and writes forward.webmoatEndpoint as the absolute resolved webmoat endpoint.json path. Plain install registers the ensure startup entries and starts the instance through ensure. Install --no-autostart removes the startup entries, writes the managed marker, stops a live instance and starts none. The --dry-run flag prints the plan and changes nothing, and runs no stop and no start. Remove stops the instance, deletes the startup entries that name its root, deletes the executable and its previous copies, and keeps every other file in the root. A previous copy held by a running process is reported as kept and does not fail the remove. Install and remove exit 0 on success, 2 when refused or a file operation fails, and 4 when a platform command fails. On Windows the installer sets WEBMOAT_HOME or GATEHOUSE_HOME only when unset and warns when the variable names another root. On Linux the installer never sets the variable.
+
+### 3.2 Root
+
+Decision: one root per binary from step 1 stands. Resolution is the environment variable, else the platform default, with no fallback to the executable directory on Linux. Install creates the root. Run, status and ensure never create it. A missing config fails run with exit 2 before the lock is attempted. An explicit --config path makes its parent directory the root for that invocation. On Windows a root outside LOCALAPPDATA is reported by status and warned by check in both binaries. On Unix the installer creates the root with mode 0700.
+
+### 3.3 Lock
+
+Decision: the lock form in specs 02 and 03 stands with no change. The lock is created with create_new before the endpoint exists, carries v, pid, started, phase and exe, and is rewritten by temp sibling and rename. A live pid with a matching canonical exe exits 4 and logs the pid. A dead pid or another image is replaced once. An unreadable lock fails closed with exit 4. The lock is removed on clean exit only by its own pid. The bridge reads it for readiness with the 30 second started tolerance. The file names webmoat.lock and gatehouse.lock stand.
+
+### 3.4 Endpoint
+
+Decision: the control endpoint form in specs 02 and 03 stands. One shared endpoint.json shape carries pid, port, per-process token and started, bound on 127.0.0.1 port 0, fresh token per process, mode 0600, replaced atomically and removed on clean exit. The CLI re-reads it once on a 401 and retries once. The bridge never reads the token. A stale endpoint file is accepted only when its pid is alive and the request is answered. Routes and body caps stay per binary, because webmoat serves task routes on the same listener and gatehouse serves control routes only.
+
+### 3.5 Strict config
+
+Decision: the strict config rules in specs 02 and 03 stand. Version 1 is required, unknown fields and missing required fields fail, the document cap is 8 MiB, and check names the field. Missing or invalid config exits run with 2. Neither binary rewrites config.json. The generic reload rule stands: validate fully first, a failure keeps the old values, and structural changes return restart_required and apply nothing. The per-field restart lists stay in specs 02 and 03 for steps 4 and 5.
+
+### 3.6 Status rows
+
+Decision: plain status keeps the fixed rows in spec 02 section 11 and spec 03 section 10, always exits 0, bound at 1800 ms, composed from files and the JSON snapshot, with no --json flag on plain status. The config row reads ok, missing, or invalid with the field name. The lock row reads alive with its phase when live, absent when stopped, or stale with the pid when the pid is dead or holds another exe. The result row reads ok only when every row resolved, and incomplete otherwise. Exit stays 0 in all three cases.
+
+### 3.7 Stop
+
+Decision: the stop CLI table in both specs stands: exit 0 stopped, 1 still running, 3 no instance, 4 failed request, with a 10 second wait and the bridge mapping unchanged. Before posting, the CLI verifies that the endpoint pid equals the lock pid and that the lock exe matches this binary in its root. A mismatch or a dead pid is exit 3, sends nothing and kills nothing. SIGTERM and Ctrl+C run the same stop sequence as /v1/stop in both binaries.
+
+### 3.8 Ensure
+
+Decision: the ensure lines, 60 second lock wait, detached start and exit 1 naming the log stand as written. Plain install registers startup entries that run ensure only, never run directly, one set per binary. On Windows one task named webmoat-startup or gatehouse-startup carries a logon trigger and a five-minute repeat trigger, with the interactive token, least privilege, IgnoreNew, StartWhenAvailable, a ten minute limit and no console window. On Linux a oneshot user unit named webmoat-startup.service or gatehouse-startup.service wanted by default.target runs ensure, and a timer named webmoat-ensure.timer or gatehouse-ensure.timer with its service runs ensure every five minutes. When no systemd user session answers, install writes no unit, warns that there is no autostart, and still installs and starts once. Entry names are global per binary, so installing a second root rewrites the entries to that root. An OS service unit running run directly is an operator choice outside the installer. Never run both.
+
+### 3.9 Managed marker
+
+Decision: the managed marker rules in both specs stand. Presence of webmoat-managed.json or gatehouse-managed.json is the whole test for ensure. The content is exactly {"version":1,"mode":"managed"} and only the installer writes or deletes it. Install --no-autostart writes it, removes the startup entries, stops a live instance and starts none. Plain install deletes it, restores the startup entries and starts through ensure. The bridge never reads it. Corrupt marker content still prints managed.
+
+### 3.10 Log
+
+Decision: the log rules from step 2 and both specs stand: hand-rolled writer in webstack-core, UTC timestamp, level, message and key=value fields, 5 MiB default rotation to one .1 copy, a write failure never stops the process or a task, a logging.maxBytes change needs a restart, and the ensure child logs keep 1 MiB rotation in logs. Run writes to the log file only and writes nothing to stdout or stderr.
+
+### 3.11 Exit codes
+
+Decision: the run exit table in both specs stands: 0 clean stop, 2 config or usage, 3 startup failure, 4 lock held. Install and remove exit 0 on success, 2 when refused or a file operation fails, and 4 when a platform command fails. An unknown subcommand, an unknown flag, or a bad argument on any verb exits 2 and prints one usage line to stderr. The version verb prints the binary name and 0.1.0 and exits 0 in both binaries.
+
+Step 3 status: all eleven items are decided and integrated into specs 01, 02 and 03, the agent notes, the build plan and the map. The bridge alignment check of the spec 02 definitions, queued at the end of step 2 until the settled step 3 text lands, is unblocked by this integration.
+
 ## Wording scan
 
 Status: applied in the step 1 integration pass. Specifications, agent notes, map, audit, and changelog are swept. Defined names stay exact, and the relay wire identifier frontAsleep stays exact where a sentence quotes that wire.
