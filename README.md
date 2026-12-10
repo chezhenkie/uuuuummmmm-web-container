@@ -20,7 +20,7 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 
 ## Checks
 
-`python3 tools/check-docs.py` checks that text files are ASCII, that relative links resolve, and that plain names are used. The same check runs in CI.
+`python tools/check-docs.py` (on Linux, `python3 tools/check-docs.py`) checks that text files are ASCII, that relative links resolve, and that plain names are used. The same check runs in CI.
 
 ## License
 

@@ -2,6 +2,8 @@
 
 Status: findings for the architecture discussion. No decision is taken here and no specification is changed by this audit. Names are plain in this repository.
 
+Phase 0 disposition: Phase 0 is closed and building starts at phase 1 (`PHASE-0-DISCUSSION.md` steps 1 to 9, `BUILD-PLAN.md`). This audit is retained as findings history and is not a build instruction. Findings 1 (forwarding hop removed), 4 (webmoat carries no expiry; gatehouse `idleAfterMs` 900000 is the whole-stack TTL), 5 (standalone first on the same declared definition) and 6 (model success stays a hard requirement until standalone evidence argues otherwise) are settled there. Finding 7 is settled in step 2 (shared crates) and steps 4 and 5 (cap and provisioning ownership). Findings 2 (multi-user service token), 3 (service trimming) and 8 (parallel pages and client switching) stay open only as recorded in step 8: loopback same-user authentication in v1, a phase 3 trimming measurement, and phase 2 memory measurements. The repository layout pass the last section calls open is done.
+
 Scope: the specifications in this repository (`docs/specsheet/02-webmoat.md`, `docs/specsheet/03-gatehouse.md`, `docs/specsheet/01-system-plan.md`, `docs/specsheet/04-firecrawl-container.md`), the published map (`docs/index.html`), and the bridge contract this stack answers to (definitions, lifecycle, and the web stack chapter). Nothing here runs yet, so every finding is about the design on paper, not about observed behaviour.
 
 ## Binary and process count

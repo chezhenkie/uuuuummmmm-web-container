@@ -111,7 +111,7 @@ Agent to `gatehouse` over MCP, then directly to webmoat over loopback, then to t
 
 ## Toolchain containers
 
-- Bridge helper that runs once and exitss: full declared run argv, image by digest, network name, timeout, workspace mount, result directory and caps. The bridge runs the command, writes `exit.json` plus `stdout.log` and `stderr.log` (64 KiB each) and cleans up. `gatehouse` gets no Docker or Podman socket.
+- Bridge helper that runs once and exits: full declared run argv, image by digest, network name, timeout, workspace mount, result directory and caps. The bridge runs the command, writes `exit.json` plus `stdout.log` and `stderr.log` (64 KiB each) and cleans up. `gatehouse` gets no Docker or Podman socket.
 - Toolchain containers also run as two leased capacity-1 slots (one on the OpenCode host, one on a peer) started or woken by the bridge, and the installed host Firefox and ungoogled Chromium on dedicated profiles are leased the same way, each lease carrying an owner, endpoint and expiry; the next agent gets `busy`. The helper that runs once and exits stays for a single declared run. `gatehouse` gets no Docker or Podman socket under any lease. The webmoat container remains the only internet path.
 
 ## Definitions
