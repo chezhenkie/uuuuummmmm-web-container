@@ -1,0 +1,15 @@
+# local instruction file, never published
+agents.md
+
+# private records
+*PRIVATE*
+
+# session scratch
+handoff-current.txt
+/map-check.png
+__pycache__/
+.scratch/
+
+# operating system junk
+.DS_Store
+Thumbs.db

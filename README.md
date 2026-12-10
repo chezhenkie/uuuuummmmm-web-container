@@ -14,3 +14,12 @@ Screened web access for agents. An agent sends `web-agent` a question and up to 
 - [decision record](AGENT-NOTES-WEBCONTAINER.md)
 - [system plan](docs/unified-internet-container.md)
 - [browser runtime note](docs/playwright-ungoogled-chromium.md)
+- [architecture audit](audit/architecture-audit.md)
+
+## Checks
+
+`python3 tools/check-docs.py` checks that text files are ASCII, that relative links resolve, and that plain names are used. The same check runs in CI.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
