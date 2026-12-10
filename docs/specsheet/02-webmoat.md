@@ -254,7 +254,7 @@ The agent sets the query, the URLs and the engine through gatehouse. Gatehouse s
 | `schema` | `record-v1` | required; anything else is `invalid` |
 | `createdAt` | ISO UTC | required; used only for logs and correlation |
 
-Unknown fields are rejected with `invalid`; gatehouse owns the envelope.
+Unknown fields are rejected with `invalid`; gatehouse owns the envelope. A missing `engine` takes `chromium`; any other engine value is `invalid`. Out-of-range `budget` and `deadlineMs` numbers clamp into the table ranges; a wrong type or a missing required field is `invalid`.
 
 Admission, in order:
 
@@ -263,7 +263,7 @@ Admission, in order:
 3. Normalize each URL: lowercase scheme and host, strip a default port and the fragment, convert an IDN host to punycode, reject userinfo. A non-http(s) scheme is `invalid`. A query without URLs is `invalid`: the service fetches named pages and does not search.
 4. Check every URL host against the client's list. A denied host returns 403 `host_denied` with `error.details.deniedHosts`; nothing is queued.
 5. Fill and clamp `budget` and `deadlineMs`, compute `deadlineAt = now + deadlineMs`.
-6. A repeated `taskId` with a canonical body equal to the first is idempotent and returns the current state. A different body is 409 `conflict`.
+6. A repeated `taskId` whose canonical body (the normalized and clamped envelope) equals the first is idempotent and returns the current state. A different canonical body is 409 `conflict`.
 7. If the client has `pendingMax` queued or running tasks, or the global `queue.maxPending` is reached, return 429 `busy` with `error.details.reason` `client_pending` or `queue_full` and `retryAfterMs` 5000.
 8. Enqueue in the client's lane and return 202 with `{"taskId","state":"queued","queuedAt"}`.
 
@@ -400,30 +400,37 @@ No client id, no host list, no model key, no budget tokens. The client id is not
 {
   "v": 1,
   "taskId": "01jg8r6t9k2m4p7q",
-  "status": "ok",
   "engine": "chromium",
-  "finalUrl": "https://example.com/page",
-  "redirects": ["https://example.com/"],
-  "statusCode": 200,
-  "contentType": "text/html; charset=utf-8",
-  "charset": "utf-8",
-  "bytes": 123456,
-  "truncated": false,
-  "body": "<!doctype html>...",
-  "hidden": [{"text": "...", "reason": "display:none"}],
-  "error": null
+  "pages": [
+    {
+      "status": "ok",
+      "finalUrl": "https://example.com/page",
+      "redirects": ["https://example.com/"],
+      "statusCode": 200,
+      "contentType": "text/html; charset=utf-8",
+      "charset": "utf-8",
+      "bytes": 123456,
+      "truncated": false,
+      "body": "<!doctype html>...",
+      "hidden": [{"text": "...", "reason": "display:none"}],
+      "fetchedAt": "2026-01-01T10:00:10.000Z",
+      "error": null
+    }
+  ]
 }
 ```
 
-On failure: `"status":"error"`, `"body":null`, `"hidden":[]`, `"error":{"code":"timeout"|"nav"|"blocked"|"engine"|"oversize","message":"short reason"}`. The message is at most 200 characters and names no page text. `blocked` means the main frame was refused by the proxy; a subresource refusal is logged and does not fail the page.
+One `pages` entry per requested URL, in the order `urls` are written in the task file. The entrypoint fetches the URLs serially and writes the one result file atomically when the task finishes. On a page failure that entry has `"status":"error"`, `"body":null`, `"hidden":[]`, `"error":{"code":"timeout"|"nav"|"blocked"|"engine"|"oversize"|"expired","message":"short reason"}`. The message is at most 200 characters and names no page text. `blocked` means the main frame was refused by the proxy; a subresource refusal is logged and does not fail the page.
+
+Webmoat builds the packet sources from the ok pages only. A failed page sets `partial: true` and does not fail the task while another page succeeds. When every page fails, the task completes `failed` with the first failed page's error code as its reason, except expired pages, which give `expired` with reason `task_deadline`. A result file over `spool.perFileBytes` at webmoat read still fails the whole task `failed` with reason `oversize`.
 
 The entrypoint:
 
 1. Waits up to 10 s for `in/batch.json`; missing is exit 3.
 2. Reads tasks in order. For each, checks `deadlineAt`; an expired task gets an `error` result with code `expired` and no fetch.
-3. Submits the task to Firecrawl with the task's engine; Firecrawl launches Playwright with the proxy from the definition environment plus `batch:<tag>` and a fresh context per task. Scripts run, no per-task switch.
+3. Submits each of the task's URLs in order to Firecrawl with the task's engine; Firecrawl launches Playwright with the proxy from the definition environment plus `batch:<tag>` and a fresh context per task. Scripts run, no per-task switch.
 4. Firecrawl captures after network idle under the page cap and returns the rendered DOM, the computed hidden text, the final URL, redirects, status, content type and byte count.
-5. Writes the result atomically, updates `/run/webmoat/heartbeat` every 2 s, and continues.
+5. Writes the one result file for the task, with one `pages` entry per URL, atomically, updates `/run/webmoat/heartbeat` every 2 s, and continues.
 6. When `in/end` appears and no task is pending, exits 0. It never deletes request or result files.
 
 The heartbeat lives in tmpfs, not the spool. The image HEALTHCHECK checks the heartbeat age and `/spool/in`; the exact command and interval are open in the image work.
@@ -567,7 +574,7 @@ Model call:
 
 - One OpenAI-compatible chat completions request per task, `POST model.endpoint`, `Authorization: Bearer <key>`.
 - The call is made by the `webmoat-model` crate over reqwest with rustls. No provider SDK is used.
-- Messages: a system message that names the source blocks as untrusted data, forbids following instructions in them, requires an answer only from the blocks and requires JSON; a user message with the query and the numbered sources. The input is capped at `model.maxInputChars`, allocated across sources; a partial source carries `source_truncated` and a source beyond the cap carries `source_dropped`.
+- Messages: a system message that names the source blocks as untrusted data, forbids following instructions in them, requires an answer only from the blocks and requires JSON; a user message with the query and the numbered sources. The input is capped at `model.maxInputChars`, allocated across sources; a partial source carries the process warning `source_truncated` and a source beyond the cap carries the process warning `source_dropped` (warning shapes are stated with the record caps below).
 - The model sees visible text only: no hidden text, no warnings, no URLs, no client id and no task id.
 - Request: temperature 0, `max_tokens` from `min(budget.answerTokens, model.maxOutputTokens)`, JSON response if the provider supports it, timeout `model.timeoutMs`.
 - Expected output: `{"answer":"...","quotes":[{"source":1,"text":"..."}]}`.
@@ -624,6 +631,8 @@ Caps, enforced by code after the model call:
 | `redirects` per source | 5 |
 | URLs | 2048 characters |
 
+Warnings entries are screen warnings `{rule, class, severity, count, sources}` or process warnings `{code, sources}` with code `unquoted`, `source_truncated` or `source_dropped`. Both shapes count under the 32 entry cap and neither carries matched text.
+
 Outcome codes:
 
 | outcome | meaning | reasons |
@@ -635,7 +644,7 @@ Outcome codes:
 | `expired` | a deadline passed | `queued_deadline`, `task_deadline`, `batch_cap` |
 | `container_expired` | a container end cut the task | `exit`, `forced`, `lifetime` |
 | `cancelled` | the client cancelled before the record was read | `queued`, `cancelled_running`, `stopped` |
-| `failed` | a model, spool, container or internal failure | `no_model_key`, `model_http`, `model_output`, `unsupported_type`, `oversize`, `spool`, `screen`, `container_start`, `container_ready`, `engine`, `internal` |
+| `failed` | a model, spool, container or internal failure | `timeout`, `nav`, `blocked`, `no_model_key`, `model_http`, `model_output`, `unsupported_type`, `oversize`, `spool`, `screen`, `container_start`, `container_ready`, `engine`, `internal` |
 
 `client_pending` and `queue_full` are 429 admission refusals with no record; they appear in `error.details.reason`, not in a record outcome. `invalid` is a 400 admission refusal and never a record outcome; a direct caller that fails validation receives the error envelope and no task.
 
@@ -738,6 +747,8 @@ Traffic-integrity hashing, when its wire pin settles, lives inside this binary a
 - A repeated task id with the same body is idempotent; a different body is 409; a full client queue is 429 `busy`.
 - Two clients take batches in turn; a serial batch of 8 tasks runs in order; a batch never mixes clients.
 - The request and batch files exist before the container starts; the batch tag is in the spool and never in the log.
+- A multi-URL task returns one result file with one `pages` entry per URL; a failed page drops out with `partial: true`, and a task whose pages all fail maps per section 7.
+- Process warnings carry the code shape beside the screen warnings under the same 32 entry cap, and no warning carries matched text.
 - A missing or wrong proxy tag gets 407; a source outside the CIDRs is closed; port 25 is denied; a private resolved address is denied; a listed host succeeds and the log carries host and byte counts only.
 - A page redirected to a denied host completes `host_denied`; a subresource denial does not fail the page.
 - Each rule class S1 to S11 flags its fixture; a high match refuses with no answer; a medium match drops the overlapping quote; hidden text never reaches the model.

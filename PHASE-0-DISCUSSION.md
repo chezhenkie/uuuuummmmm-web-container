@@ -13,14 +13,14 @@ Status: open. This document holds the discussion structure and the decisions as 
 
 ## Settled basis
 
-The settled basis is not reopened in this discussion. The chain is agent to web-agent to webmoat to the container in both modes. webmoat is the only outside link, the screen, the model caller, and the spool owner. The container holds no agent, key, credential, screen code, or task record. Standalone is built before bridged mode. No sibling UI project has any interface with this stack. The specifications in docs/specsheet/ are normative below the decisions we record here.
+The settled basis is not reopened in this discussion. The chain is agent to gatehouse to webmoat to the container in both modes. webmoat is the only outside link, the screen, the model caller, and the spool owner. The container holds no agent, key, credential, screen code, or task record. Standalone is built before bridged mode. No sibling UI project has any interface with this stack. The specifications in docs/specsheet/ are normative below the decisions we record here.
 
 ## Discussion order
 
 1. Names and install layout, because every config path, definition file, lock file, and bridge registration depends on these names.
 2. Workspace and technology choices, because these choices decide what the Phase 1 skeleton code looks like.
 3. Common process shape for both binaries, because root, lock, endpoint, status, stop, and ensure are shared behaviour.
-4. The web-agent contract, because the MCP surface, token store, and forward client are one side of the loopback link.
+4. The gatehouse contract, because the MCP surface, token store, and forward client are one side of the loopback link.
 5. The webmoat contract, because intake, queue, spool, egress, screen, model call, and record-v1 are the other side of the link.
 6. The container interface and image, because the spool and egress interfaces from step 5 fix the entrypoint and the healthcheck.
 7. Supervision and bridge-facing work, because TTL values, definition files, and the demand line client belong to bridged mode.
@@ -224,6 +224,58 @@ Decision: gatehouse owns transport limits only, from item 4.2. Task queue quotas
 Decision: spec 03 section 11 stands with one change from its current text. The shim is spawned per client directory, holds no state and no lock, resolves the root like run including the step 3 --config parent rule, and proxies newline-delimited JSON-RPC to POST /mcp on loopback with the shim token. A 0.0.0.0 mcp bind is reached on 127.0.0.1. HTTP timeout is task.askWaitMs plus 10 s for ask and 10 s for other calls. Stdout carries protocol messages only, a notification 202 writes nothing, and errors are one FAIL line on stderr. Missing config or shim token exits 3, and a refused connection or a 401 exits 1. The shim writes no file and logs no token. The change: the config and the shim token file are re-read on every tools/call, following the ntfy shim behaviour, instead of once at start as section 11 states now. A rotated shim token therefore applies without restarting the client shim. This supersedes the read-at-start sentence in section 11. The section 12 log field lists stand unchanged.
 
 Step 4 status: all nine items are decided and integrated into spec 03, the agent notes, the build plan and the changelog. The map shim and gatehouse labels already match this contract, so no map text changes. Two stale gatehouse-name occurrences in BUILD-PLAN phase 2 were corrected in this pass. Step 3 text landing already unblocked the bridge alignment check of the spec 02 definitions, and the step 4 text now lands on the gatehouse side of that same loopback seam. No message was sent to the bridge or to ntfy this session.
+
+## Step 5: The webmoat contract
+
+### 5.1 Webmoat config block and reload
+
+Decision: spec 02 section 3 stands with no new v1 fields: spool, egress, queue, clients, batch, task, model, container and logging. Reload applies host lists, per-client `pendingMax`, `queue.maxPending`, `batch` and `task` caps at the next batch boundary, and model endpoint, name, key and timeouts at the next task. Changes to spool, egress bind, advertise and allowedSources, container or logging return `restart_required` and apply nothing, and a validation failure keeps the old values. The section 3 cross-checks stand, including the container definition checks and `batch.maxMs` plus 60000 at most `maxLifetimeMs`. Configured defaults are initial values to measure in phase 2.
+
+### 5.2 Task intake and envelope validation
+
+Decision: the spec 02 section 5 field table and admission order stand. Webmoat validates every field: out-of-range budget and deadline numbers clamp into the table ranges, a missing engine takes chromium, and a wrong type, a missing required field, an unknown field or a non-enum engine is 400 `invalid`. A repeated task id is idempotent only when its canonical body, the normalized and clamped envelope, equals the first; a different canonical body is 409 `conflict`. The wide task id pattern stands for direct loopback callers, and the gatehouse 16 lowercase hex mint from item 4.6 sits inside it. Task routes stay unauthenticated loopback same-user for v1 with no service token, recorded as an open security decision. Read and cancel semantics in section 5 stand.
+
+### 5.3 URL normalization and host rejection
+
+Decision: webmoat alone normalizes, closing the seam left in item 4.6. Lowercase scheme and host, strip a default port and the fragment, convert an IDN host to punycode, reject userinfo; a non-http(s) scheme and an empty urls list are 400 `invalid`. A `*.suffix` client entry matches subdomains only, never the apex. The normalized URLs are what the spool files, provenance and record sources carry, while gatehouse passes urls as supplied. A denied host at intake is 403 `host_denied` with `deniedHosts`, nothing queued and no record. A fetched page whose final URL or redirect host is off the client's list completes later as a `host_denied` record with reason `final_url`.
+
+### 5.4 Queue and batch formation
+
+Decision: spec 02 section 5 queue and fairness rules stand. One queue with one FIFO lane per client, served round-robin starting after the lane last served. A batch takes up to `batch.maxTasks` consecutive tasks from one lane only, serial with one task in flight at a time, and never mixes clients. A task whose `deadlineAt` passes while queued completes `expired` with reason `queued_deadline`. `pendingMax` 16 and `queue.maxPending` 64 stand as initial values to measure in phase 2. Completed records live in memory only, at most 512 and 300000 ms, and a restart drops the queue and every record.
+
+### 5.5 Spool writes and caps
+
+Decision: spec 02 section 7 stands. Files are written before the container starts: sweep `in/` and `out/`, write `batch.json` and one task file per selected task atomically in execution order, and only then demand or start the container. Both sides write `.part` then rename, and webmoat ignores and deletes any `.part` it finds. Caps stand: request file 32 KiB, batch file 1 KiB, result file `spool.perFileBytes` at 16 MiB default, body `budget.bodyBytes`. Task file fields stand with no client id, host list, key or token amounts, and the batch tag stays a per-batch selector that is never logged. The spool is swept on start and at batch end. The result example gains `fetchedAt`, which spec 04 already writes.
+
+### 5.6 Multi-page spool result
+
+Decision: the section 7 result envelope is amended, because a task carries 1 to 5 URLs and the current envelope holds one page. The result file keeps `v`, `taskId` and `engine` and carries `pages`, one entry per requested URL in spool order, each entry with status, finalUrl, redirects, statusCode, contentType, charset, bytes, truncated, body, hidden, fetchedAt and error. The entrypoint fetches the URLs serially and writes the one result file atomically when the task finishes. A per-page error drops that page from the packet, sets `partial: true`, and the other pages proceed. When every page fails, the task completes `failed` with the first page error code as its reason (timeout, nav, blocked, engine, oversize), except expired pages, which give `expired` with reason `task_deadline`. A result file over `perFileBytes` at webmoat read still fails the whole task `failed` with reason `oversize`. The spec 04 entrypoint fetch-loop wording follows in step 6.
+
+### 5.7 Egress listener and destination policy
+
+Decision: spec 02 section 8 stands wholesale. A source outside `egress.allowedSources` is closed with no response. Only ports 80 and 443 and the http and https schemes pass, by CONNECT or absolute-form. A missing or wrong batch tag gets 407, the tag is compared in constant time against the active batch, and every request is denied when no batch is active. The requested host is normalized and matched against the active batch client's list only. The host is resolved on the host and refused when any resolved address is loopback, private, link-local, CGNAT, multicast, unspecified or one of the host's own interface addresses; webmoat connects only to the vetted address and never resolves a second time. Limits stand at 64 tunnels, 10 s connect, 60 s idle and 16 MiB per tunnel, closed at batch end. The log line carries host, port, result and byte counts only, and the listener never reads a page body and never intercepts TLS.
+
+### 5.8 Screen seam
+
+Decision: spec 02 section 9 stands as the screen seam. Screening is deterministic code in `webmoat-screen` per item 2.5: validate, strip, separate hidden text, remove format characters, normalize, extract links, then apply S1 to S11 over visible text, derived scan copies and structural and link surfaces, with hidden text scanned only for S7. High refuses the task `refused_screen` with no answer and no quotations, medium attaches a warning whose internal spans drive quotation dropping in item 5.10, and low warns. Warnings carry rule, class, severity, count and sources, never matched text. The validate stage outcomes stand: off-list final URL is `host_denied` with reason `final_url`, unsupported content type is `failed` with reason `unsupported_type`, and a malformed field is `failed` with reason `spool`. An internal screen error is `failed` with reason `screen`, and unscreened text never goes onward. Severities stay the v1 proposal until the phase 4 fixture baseline tunes them.
+
+### 5.9 Packet assembly and model call
+
+Decision: spec 02 section 10 packet and model call rules stand. The packet lives in memory only and is never returned to gatehouse and never written to a log or the spool. Sources come from the ok pages with provenance attached by code, the input is capped at `model.maxInputChars` allocated across sources, and the model sees visible text only: no hidden text, no warnings, no URLs, no client id and no task id. Item 2.6 stands: `webmoat-model` owns request build, timeout, response cap and JSON parse to answer and quotes, while the one-retry policy, temperature 0 and the smaller of `budget.answerTokens` and `model.maxOutputTokens` stay in webmoat record code. A missing key completes the task `failed` with reason `no_model_key`, and the key is held in memory only.
+
+### 5.10 Quotation verification and process warnings
+
+Decision: spec 02 section 10 quotation rules stand. A quote is accepted only when its text appears in the named source visible text after whitespace normalization, and a quote is never taken from hidden text. Not-found quotes and quotes overlapping a medium-severity span are dropped and counted, then deduplicated and capped at 5 quotes of 400 characters, mapped to source URLs. An answer with no verified quotation is kept with `partial: true`, and an empty answer or unparsable output after the retry is `failed` with reason `model_output`. One amendment: the process warnings `unquoted`, `source_truncated` and `source_dropped` join `warnings` as code-shaped entries `{code, sources}` beside the screen warnings, all under the 32 entry cap. Gatehouse passes the record through unchanged, so no gatehouse change follows.
+
+### 5.11 Record-v1 outcomes and caps
+
+Decision: the record-v1 shape, caps table and outcome table in spec 02 section 10 stand, with the item 5.6 amendment adding timeout, nav and blocked to the `failed` reasons. Admission refusals create no record: 400 `invalid`, intake 403 `host_denied`, 403 `unknown_client`, and 429 `client_pending` or `queue_full` are error envelopes only. A refused bridged demand arrives instead as a done `busy` record. Gatehouse maps these codes to its MCP result and does not re-screen and does not apply a host list.
+
+### 5.12 Standalone container lifecycle
+
+Decision: the spec 02 section 6 standalone lifecycle stands. The same declared definition, states, caps and files-before-start serve both modes, and webmoat runs only the declared start argv and never composes a runtime command. Probe and state poll every 500 ms with `healthy` expected within 15000 ms. The end sequence stands: write `in/end`, poll state up to 10 s for `exited` with its code, run remove, and a miss runs stop and records forced. The 15 minute lifetime timer and the 10 minute batch cap stand with reasons `lifetime` and `batch_cap`. A task with no result may be retried once on a fresh container when its deadline has not passed and the end was not a lifetime expiry, and a second failure is final. A container end is never `failed`, which stays reserved for start and readiness failure before a batch. The bridged demand, release, status poll and repair-once mapping stays step 7.
+
+Step 5 status: all twelve items are decided and integrated into spec 02, the agent notes, the build plan and the changelog. The map result-file and record labels are generic and already match this contract, so no map text changes. The spec 04 entrypoint fetch-loop wording follows in step 6, and the bridged lifecycle mapping stays step 7. Two present-tense stale old-name lines in this document, the settled basis chain and discussion order item 4, are corrected to gatehouse in this pass; the step 1 item texts keep the old name as decision history. No message was sent to the bridge or to ntfy this session.
 
 ## Wording scan
 
