@@ -17,3 +17,4 @@
 * Added the root `prompt-injection-defense/` folder holding all screen tooling, fixtures and results, with the sample scanner moved in as a local reference tool, and a root `scratch/` folder for temporary work.
 * Added `BUILD-PLAN.md` in the root sequencing the build in seven phases, and brought the agent notes current as the entry read point: build plan pointer, workspace and folder layout, and the zero-touching-points rule for sibling UI projects.
 * Removed every external forwarder and start-requester role from specs 00 to 03, the map and the audit, leaving direct loopback in both modes and no such role named in the tracked tree.
+* Corrected the bridged start model: the bridge is the only boot process and parent of the environment, neither binary is resident from boot by default, both bridged start shapes are open pending per-service policy decisions, and a child starting its own subprocess is a declared exception only.
