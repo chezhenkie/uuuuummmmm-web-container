@@ -24,3 +24,4 @@
 * Recorded cold-start progress answers: hold on while starting locally, and hold on, it will take a while for a stack on a sleeping peer after Wake-on-LAN and a peer-bridge start.
 * Recorded the relay lane client facts for the cold-start path: no relay dedupe of interim answers, bridge-side id and ack discipline, deliverability refusal, four-worker 503 behaviour with 35 s timeouts, and the token and fresh-root bootstrap windows.
 * Recorded the bridge producer answer: the `bridge:web` inbox entry itself is the producer path with no relay wake recorded, interim answers are repeated status-only response envelopes, ack follows final delivery only, gate refusal starts nothing, and the whole-stack TTL duration stays open behind the `<web-agent-ttl-ms>` placeholder.
+* Stated webmoat as the bridge's only correspondent in the agent notes, with the daemon holding no bridge contact in either mode.
