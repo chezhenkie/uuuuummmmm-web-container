@@ -522,7 +522,7 @@ The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane
 
 - Names and install layout are decided in step 1 of PHASE-0-DISCUSSION.md and integrated here: gatehouse, /mcp, ask, result, installer subcommands on each binary, and no separate deploy binary in version 0.1.0. Step 3 common process shape is decided in step 3 of the same document and integrated here. Step 4 gatehouse contract is decided in step 4 of the same document and integrated here.
 - How webmoat starts in bridged mode is decided in step 7 (PHASE-0-DISCUSSION.md): the bridge starts webmoat first on a `bridge:web` ask, waits for lock phase `ready`, then starts gatehouse, with no dependencies field on either definition. This gatehouse is not a start requester and reads no bridge endpoint.
-- Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
+- Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial values to measure in phase 2 and fix by spec change on that evidence (step 8.4).
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
 - MCP protocol negotiation follows the rmcp SDK versions gatehouse-mcp supports, proven by interop tests in phase 2, and remote TLS. Gatehouse answers plain HTTP behind a private link or a terminator.
 - A daily quota. Task queue quotas stay in webmoat; no daily counter is defined here.

@@ -1,6 +1,6 @@
 # Phase 0 discussion
 
-Status: open. This document holds the discussion structure and the decisions as we make them. The discussion may take a couple of sessions, so unfinished items stay open here until we close them. Nothing in this document changes the specifications until a decision is integrated into the specs, the agent notes, and the map in the same pass. No building starts until Phase 0 is closed in BUILD-PLAN.md.
+Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building starts at Phase 1 in BUILD-PLAN.md.
 
 ## How we use this document
 
@@ -380,6 +380,64 @@ Decision: the status channel stands with the aggregate list stated in full. Webm
 Step 7 status: all eleven items are decided and integrated into spec 02 sections 5, 6 and 13, spec 01 start and stop order, lifetime, deployment and open-items lines, spec 03 sections 1, 13 and 15, spec 00, the agent notes, the build plan and the changelog. The map carries no TTL number, idle value or start-order specifics, so no map text changes. A step 7 bridge message is drafted in chat carrying the TTL number, the start order, the webmoat expiry removal and the definition values, and is left for the owner to pass on; nothing is sent from this repo and no bridge file is edited here. Gate form and client identity and the hash wire pin stay open bridge-side and block only their own features. Steps 8 and 9 remain before Phase 0 closes.
 
 Bridge step 7 pasteback: the step 7 message was drafted in chat after the step 7 integration and passed by the owner to the bridge agent. Bridge side answered at commit 3b37d6c (master, local there): step 7 is applied with no mismatches. Spec 02 carries gatehouse `idleAfterMs` 900000 counting from the last bridge-visible activity (stack start, webmoat demand, webmoat release, webmoat status line) as the sole process expiry for both binaries, webmoat `idleAfterMs` null replacing 60000 because gatehouse cannot wake a stopped webmoat, and the container `maxLifetimeMs` 900000 per batch unchanged. Spec 06 carries the TTL closing the whole stack to bridge and relay only with the next episode by a fresh `bridge:web` ask, and the start order gate decision, webmoat started and lock ready, gatehouse started and lock ready, final lane answer, no dependencies field added, container only at the demand edge, stop in reverse. The gatehouse record poll stays in spec 06 with the 60 second webmoat idle stop clause removed. Spec 04, spec 00 and spec 09 carry the closed TTL item with this repo's step 7 commit a981449 cited in spec 09. Every item 4 definition value is verified unchanged. Verified read-only from this repo at the cited lines (spec 02 expiry paragraph and the webmoat and gatehouse policies, spec 06 TTL, start order and record poll lines, spec 04 expiry line, spec 09 settled step 7 item). Gate form and client identity and the hash wire pin stay open bridge-side and block only their own features. No message was sent to ntfy.
+
+## Step 8: Deferred decisions
+
+### 8.1 Gate form and client identity
+
+Decision: the gate form stays open bridge-side: a static allow list or a per-request grant, and how the bridge sees client identity. Webmoat stays the asking correspondent as settled in 7.10, and no gate client is built here until the bridge settles the form. This blocks only the gate client in bridged mode (phase 6). The batch and host-list rules do not change either way, and no definition or standalone build waits on it.
+
+### 8.2 Hash wire pin
+
+Decision: the traffic-integrity wire pin stays open bridge-side: algorithm (candidate BLAKE3), field names and tag, keying per hop, stream chunk and trailer form, and the absent-field policy. No hash field ships in v1. The hooks are designed into the spool read and write loops and the buffered task and record handlers during phase 2, with no wire fields. This blocks hash fields only.
+
+### 8.3 Screen severities
+
+Decision: the v1 severities and actions in spec 02 section 9 stand as a policy proposal until the phase 4 fixture baseline in prompt-injection-defense/ tunes them. Tuning lands only as a spec change with a new baseline, never as a runtime knob. English-only v1 patterns stand as a stated miss class. Owner: this repo, phase 4.
+
+### 8.4 Quota values and parallel pages
+
+Decision: the spec quota values stand as initial values for the phase 1 and phase 2 build: gatehouse transport limits (4.2), gatehouse task defaults (4.5) and webmoat per-client pending, queue and batch values (5.4). Phase 2 evidence measures them and fixes them by spec change. Parallel pages stay out of v1: the batch stays serial until the phase 2 memory measurements support a per-batch concurrency cap. Owner: this repo, phase 2.
+
+### 8.5 Service trimming
+
+Decision: the full spec 04 service list ships in the first image build. Whether the synchronous entrypoint path can drop the Firecrawl API, worker, PostgreSQL, RabbitMQ and Redis is a phase 3 measurement only, with no trimming guessed in Phase 0. Any trimming lands later as a spec 04 change with the healthcheck port list updated to match, here and in bridge spec 06.
+
+### 8.6 Image proofs
+
+Decision: three items are phase 3 evidence. Two builds from the same pins produce one digest. The container reaches healthy inside the definition readyTimeoutMs of 15000 (6.10). The definition user mapping holds: webmoat can read and delete results and the container cannot write in/ (6.9). Pins, timings and isolation flags stand until the proof. A healthy-timing miss changes the healthcheck start period and the definition readyTimeoutMs together as a spec change on both sides; this is the one phase 3 trigger that touches bridge definition values.
+
+### 8.7 Task route caller authentication
+
+Decision: task routes stay unauthenticated loopback same-user for v1 as settled in 5.2, with the root ACL protecting files. A multi-user host needs a service token, which v1 does not provide; that token stays an open security decision owned here and blocks nothing in v1.
+
+### 8.8 Decisions outside this stack
+
+Decision: the wake producer for non-web scenarios and the bridge-to-sibling snapshot (payload, port, cadence and authentication) stay bridge-and-relay and bridge-and-sibling decisions, wholly outside the web definitions and clients. Nothing in this stack waits on either one. The operator CLI deferred in 1.10 until the repository is finished stays as decided there and is not a Phase 0 open item.
+
+Step 8 status: all eight items are decided as deferred records with owners named and integrated into spec 01 open items, spec 02 sections 13 and 15, spec 03 section 15, spec 04 services and readiness lines, the agent notes, the build plan and the changelog. Gate form and the hash pin stay open bridge-side and block only their own features. Screen severities, quota values, service trimming, the image proofs and task route caller authentication are web-owned measurements or decisions with no bridge conflict, apart from the readyTimeoutMs trigger in 8.6 and the healthcheck port list in 8.5.
+
+## Step 9: The build sequence
+
+### 9.1 Sequence
+
+Decision: the BUILD-PLAN.md sequence stands: phase 1 workspace skeleton, phase 2 standalone stack (gatehouse, then webmoat), phase 3 container image, phase 4 screen fixtures and tuning, phase 5 end-to-end smoke, and phase 6 bridged mode. Standalone is proven before bridged mode is built.
+
+### 9.2 Evidence gates and parallel phases
+
+Decision: each phase produces the evidence BUILD-PLAN.md names for it before the next phase starts. Phases 3 and 4 are independent and may run in parallel: phase 3 needs the image pins from step 6 and phase 4 needs the screen rules from spec 02 section 9, and neither needs the other product. Phase 5 waits for both the built image and the fixture baseline, and phase 6 waits for the standalone proof in phase 2 and the phase 5 smokes.
+
+### 9.3 Phase 6 order
+
+Decision: inside phase 6, the webmoat bridge line client is built and tested against a fake behind the spec 02 section 6 interface first, then against the real bridge when its loader ships. The gate client is built only when the bridge settles item 8.1. The fake carries no dependency on the loader.
+
+### 9.4 Closing Phase 0
+
+Decision: Phase 0 closes with this step. The decisions in steps 8 and 9 move into spec 01 open items, spec 02 sections 13 and 15, spec 03 section 15, spec 04 services and readiness lines, the agent notes, BUILD-PLAN.md and the changelog in the same pass; the map is checked by grep and carries generic labels only, so no map text changes. The integration commit lands in this repository only. Nothing is sent to the bridge or to ntfy from this repository and no sibling file is edited here. Building starts at phase 1 in the next session.
+
+Step 9 status: all four items are decided and integrated as item 9.4 states, and Phase 0 is closed. The next build step is phase 1, the workspace skeleton.
+
+Bridge steps 8 and 9 pasteback: the step 8 and 9 proposals were drafted in chat, passed by the owner to the bridge agent, and answered bridge-side at commit 50934c3 (master, local there) before the owner approved all items here. Bridge side records steps 8 and 9 with Phase 0 closed on this side, narrows the gate blocker to the phase 6 gate client only (webmoat stays the asking correspondent, no gate client built on either side until the bridge settles the gate form and client identity), and keeps the hash pin open with hooks only and hash fields blocked only. Screen severities, quota values, service trimming and loopback same-user task route authentication are recorded web-owned with no bridge conflict. The three phase 3 image proofs are recorded in bridge spec 09 as the one trigger touching bridge values: a healthy-timing miss changes the start period and the definition readyTimeoutMs together by spec change. The wake producer and the bridge-to-sibling snapshot stay bridge-side decisions outside this stack, and the phase 6 order is confirmed: webmoat line client against a fake first, then the real bridge when the loader ships. Verified read-only from this repo at commit 50934c3 (bridge AGENT-NOTES-BRIDGE.md steps 8 and 9 record, CHANGELOG.md, spec 09 gate line, build sequence item 8 and container probes line). No mismatches remain. No message was sent to ntfy.
 
 ## Wording scan
 

@@ -38,6 +38,8 @@ The exact patch versions live in `build.lock`; the build fails when a pin is mis
 
 s6-overlay supervises the services. Start order: `init-proxy`, PostgreSQL, RabbitMQ and Redis, both Playwright services, the Firecrawl API and worker, then the entrypoint.
 
+The full list above ships in the first image build. Whether the synchronous entrypoint path can drop the Firecrawl API, worker, PostgreSQL, RabbitMQ and Redis is a phase 3 measurement; any trimming lands as a change to this specification with the healthcheck port list updated to match (step 8.5).
+
 The Playwright service is Firecrawl's `apps/playwright-service-ts`, patched only at the launch call: `BROWSER=chromium` launches `CHROMIUM_PATH`, `BROWSER=firefox` launches Playwright's Firefox. The two instances share the same patched service code.
 
 ## Entrypoint
@@ -73,7 +75,7 @@ The image runs `HEALTHCHECK` every 5 s, timeout 2 s, start period 10 s, retries 
 - `/spool/in` exists and is readable;
 - TCP connects succeed to 5432, 5672, 6379, 3000, 3001 and 3002.
 
-It never renders a page. The bridge's declared probe reads the health status; the container must reach `healthy` inside the container definition's 15 s `readyTimeoutMs`. Phase 3 proves `healthy` inside that timeout on the target hardware; if it is missed, the start period and the ready timeout change together as a spec change.
+It never renders a page. The bridge's declared probe reads the health status; the container must reach `healthy` inside the container definition's 15 s `readyTimeoutMs`. Phase 3 proves `healthy` inside that timeout on the target hardware; if it is missed, the start period and the definition `readyTimeoutMs` change together as a spec change on both sides (step 8.6).
 
 ## Build
 

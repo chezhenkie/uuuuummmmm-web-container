@@ -23,6 +23,8 @@ Nothing is built on the pre-decision bridged chain. This phase closes the open d
 
 Evidence: specs, agent notes and map agree with each other and with the rewritten bridge specs; `python tools/check-docs.py` passes.
 
+Phase 0 is closed: steps 8 and 9 in `PHASE-0-DISCUSSION.md` record the deferred items with owners named and confirm the phase sequence below, so building starts at phase 1. The gate form and the hash wire pin stay open bridge-side and block only the phase 6 gate client and the hash fields (step 8).
+
 ## Phase 1: workspace skeleton
 
 Create the Cargo workspace at the repository root with workspace files only at the root and crates nested under `crates/` and `bins/`: `webstack-core`, `webstack-control`, `webstack-wire`, `webstack-definition`, `webmoat-screen`, the webmoat and gatehouse feature crates, and the two thin binary crates. Add CI running the docs check plus `cargo test`. Each binary gets its full process form before any feature: root resolution with environment override, lock acquisition with the exit 4 foreign-instance rule, loopback control endpoint with per-process token and atomic endpoint file, strict config with secret references, plain `status` always exiting 0 composed from the JSON snapshot, `stop` with the 10 second grace, `ensure` reporting managed under the marker, and logging that carries no content, with `run` writing to the log file only. Installer subcommands on each binary carry the previous-copy rules, write-once config, rewritten definitions, dry run, and the 0, 2 and 4 exit table. Plain install registers ensure-only startup entries (one Windows task per binary with logon and five-minute repeat triggers, and on Linux a startup unit plus a five-minute timer) and starts through `ensure`; `--no-autostart` writes the managed marker instead. Fresh roots reach ready with no model key and an empty token store.
@@ -65,9 +67,10 @@ Evidence: bridged demand and release work against the real bridge; held and exha
 
 ## Open decisions register
 
-- Gate form and client-identity visibility (bridge-side; blocks only the gate client, phase 6).
+- Gate form and client-identity visibility (bridge-side; blocks only the gate client in phase 6, with webmoat staying the asking correspondent and no gate client built on either side until the bridge settles the form).
 - Traffic-integrity wire pin: algorithm (candidate BLAKE3), field names and tag, keying per hop, stream chunk and trailer form (blocks hash fields only; hooks ship in phase 2).
 - Quota values (per-client pending, queue, batch) and parallel-page concurrency: initial values in specs, measured and fixed after phase 2 evidence.
 - Screen severities: v1 proposal until the phase 4 baseline tunes them by spec change.
-- Image digest reproducibility: proven or refuted in phase 3.
+- Image proofs in phase 3: digest reproducibility (two builds, one digest), reaching `healthy` inside the 15 s ready timeout, and the definition user mapping. A healthy-timing miss changes the healthcheck start period and the definition `readyTimeoutMs` together by spec change on both sides; this is the one phase 3 trigger that touches bridge values.
+- Service trimming: the full spec 04 list ships first; any trimming is a phase 3 measurement landing as a spec 04 change with the healthcheck port lists here and in bridge spec 06 updated to match.
 - Wake producer and bridge-to-sibling snapshot: bridge-and-relay or bridge-and-sibling decisions, wholly outside this stack; nothing here waits on either.
