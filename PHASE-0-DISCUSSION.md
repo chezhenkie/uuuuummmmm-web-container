@@ -135,7 +135,7 @@ Decision: webmoat-model owns one OpenAI-compatible chat completions client over 
 
 Decision: the log line format and 5 MiB rotation are a hand-rolled writer in webstack-core. OS randomness comes from getrandom. UTC millisecond timestamps and civil date conversion are hand-rolled in webstack-core from system time, with unit tests. No other shared dependencies are added without a step 2 amendment recorded here.
 
-Step 2 status: all seven items are decided. Integration into the build plan, agent notes, specifications, and map follows in the same pass.
+Step 2 status: all seven items are decided and integrated into the build plan, agent notes, specifications, and map. Bridge side pasteback records step 2 noted with no contract change and no action taken there. Bridge lane, bridge:web suffix, and all bridge rules are unchanged there. Opens carried forward on the bridge side are the TTL number behind <gatehouse-ttl-ms>, webmoat and gatehouse start order on the first web ask, gate form and client identity, and the hash wire pin. The bridge alignment check of the spec 02 definitions stays queued until the settled step 3 common-process-shape text lands here.
 
 ## Wording scan
 
