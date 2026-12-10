@@ -16,6 +16,7 @@ Screened web access for agents. An agent sends `web-agent` a question and up to 
 - [system plan](docs/specsheet/01-system-plan.md)
 - [browser runtime note](docs/specsheet/05-browser-runtime.md)
 - [architecture audit](audit/architecture-audit.md)
+- [prompt injection defense](prompt-injection-defense/README.md)
 
 ## Checks
 

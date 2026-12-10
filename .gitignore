@@ -5,12 +5,14 @@ agents.md
 *PRIVATE*
 
 # sample scanner reference basis, not published
-docs/prompt-injection-defense/
+prompt-injection-defense/tools/sample-scanner/
 
 # session scratch
 handoff-current.txt
 /map-check.png
 __pycache__/
+# root scratch folder for temporary work, never published
+/scratch/
 .scratch/
 
 # operating system junk
