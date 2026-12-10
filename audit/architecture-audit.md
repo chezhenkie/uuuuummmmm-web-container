@@ -1,6 +1,6 @@
 # Architecture audit
 
-Status: findings for the architecture discussion. No decision is taken here and no specification is changed by this audit. Names are plain in this repository: the frontend's server process is the frontend server.
+Status: findings for the architecture discussion. No decision is taken here and no specification is changed by this audit. Names are plain in this repository.
 
 Scope: the specifications in this repository (`docs/specsheet/02-webmoat.md`, `docs/specsheet/03-web-agent.md`, `docs/specsheet/01-system-plan.md`, `docs/specsheet/04-firecrawl-container.md`), the published map (`docs/index.html`), and the bridge contract this stack answers to (definitions, lifecycle, and the web stack chapter). Nothing here runs yet, so every finding is about the design on paper, not about observed behaviour.
 
@@ -13,22 +13,21 @@ The design names these host executables:
 | `webmoat` | specified here | yes, the trusted service |
 | `web-agent` | specified here | yes, the agent-facing daemon |
 | bridge | external project, first step built | yes, in bridged mode only |
-| frontend server | separate project, no production binary yet | yes, in bridged mode only |
 | `web-deploy` | proposed on the map only | no, install and remove only |
 
-The command verbs (`status`, `stop`, `ensure`, `reload`, `cancel`, `token`, `check`) are subcommands of the daemon binaries, and the per-client stdio shim is a `web-agent mcp` subcommand, so those add processes but no binaries. Processes are the real cost. In bridged mode the operating system starts the bridge, which starts the daemon, the frontend server and the trusted service, plus one container per batch holding nine supervised services (see the container finding below), plus one shim process per client directory.
+The command verbs (`status`, `stop`, `ensure`, `reload`, `cancel`, `token`, `check`) are subcommands of the daemon binaries, and the per-client stdio shim is a `web-agent mcp` subcommand, so those add processes but no binaries. Processes are the real cost. In bridged mode the operating system starts the bridge, which starts the daemon and the trusted service, plus one container per batch holding nine supervised services (see the container finding below), plus one shim process per client directory.
 
 Two daemon binaries are defensible: the trusted service holds model keys and host lists and reads fetched pages, while the daemon holds client tokens and reads agent requests, so the secrets and the untrusted inputs sit in different processes with different lifecycles (the daemon stays resident, the trusted service currently does not). On a single-user host both run as the same user, so the separation is about blast radius and failure isolation, not an operating-system boundary. A third host binary (`web-deploy`) is not justified yet: installing both roots without linking daemon code is the only argument for it, and a deploy subcommand in each daemon binary, or one deploy mode linked into both, reaches the same place with one fewer executable to version and place.
 
 ## Findings
 
-### 1. The frontend server hop in bridged mode
+### 1. The external forwarding hop in bridged mode
 
-Bridged mode routes every task agent to daemon to frontend server to trusted service, and the frontend server is also the only sender of the start request (the bridge's name for "start this service now", distinct from an operator start). Standalone mode proves the daemon can call the trusted service directly over loopback. The frontend server's own jobs are the browser interface and browser sign-in, which are a real product, plus forwarding tasks unchanged and sending the start request. Only the forwarding touches this stack, and its one benefit, being the only start requester, is a policy statement rather than an enforced boundary: the bridge line protocol carries no credential, so any local process can send the same line. The cost is a second project's endpoint contract, duplicated body caps and timeouts, and one more failure point on every task. Open decision: keep the hop because browser sign-in must map a browser session to a client id, or reduce the frontend server to browser interface plus start request and let the daemon call the trusted service directly in both modes.
+Bridged mode routed every task agent to daemon to an external UI server to trusted service, and that server was also the only sender of the start request (the bridge's name for "start this service now", distinct from an operator start). Standalone mode proves the daemon can call the trusted service directly over loopback. The external server's own jobs are the browser interface and browser sign-in, which are a real product, plus forwarding tasks unchanged and sending the start request. Only the forwarding touched this stack, and its one benefit, being the only start requester, was a policy statement rather than an enforced boundary: the bridge line protocol carries no credential, so any local process can send the same line. The cost was a second project's endpoint contract, duplicated body caps and timeouts, and one more failure point on every task. Decision since taken: the hop is removed, the daemon calls the trusted service directly in both modes, and no sibling UI project has any interface with this stack. How the trusted service starts in bridged mode remains open pending that recording (bridge spec 06 names no start requester).
 
 ### 2. Task routes have no caller authentication
 
-The trusted service's task routes (submit, read, cancel) carry no token. Quotas and per-client host lists are keyed on the client id string inside the task envelope, which the caller asserts. The control routes do carry the per-process token, so the design protects `status` and `stop` while leaving the powerful routes (internet fetching, model spending, reading finished records) open to any process running as the same user on the same host. The trusted service specification states this plainly in its local-surfaces section, including that a multi-user host would need a service token the design does not provide. Open decision: authenticate the daemon (and frontend server) as callers, for example with a shared secret file under the root, or state the accepted risk in a threat model where a reader will actually see it.
+The trusted service's task routes (submit, read, cancel) carry no token. Quotas and per-client host lists are keyed on the client id string inside the task envelope, which the caller asserts. The control routes do carry the per-process token, so the design protects `status` and `stop` while leaving the powerful routes (internet fetching, model spending, reading finished records) open to any process running as the same user on the same host. The trusted service specification states this plainly in its local-surfaces section, including that a multi-user host would need a service token the design does not provide. Open decision: authenticate the daemon as caller, for example with a shared secret file under the root, or state the accepted risk in a threat model where a reader will actually see it.
 
 ### 3. The container runs a crawl platform as a synchronous scraper
 
@@ -36,7 +35,7 @@ One container serves one batch of at most eight tasks, serially, one client at a
 
 ### 4. The trusted service stops itself after 60 quiet seconds
 
-In bridged mode the bridge stops the trusted service 60 seconds after the last batch ends (its idle expiry), then starts it again on the next start request. It is the only service that idles out: the daemon stays resident, the bridge and relay stay resident, and this project's position is that the frontend server stays resident too. The recorded reason, that a resident trusted service would be a second browser-facing listener, does not hold, because its listeners are loopback and the container network and never face a browser. The costs are concrete: the first task after a quiet minute pays a service start (up to 10 seconds) plus a container start (up to 15 seconds), held and exhausted states surface to agents as errors, and the daemon carries background polling machinery whose only job is to cache a finished record before the idle stop lands. Open decision: keep the trusted service resident like the daemon and measure the startup cost it avoids, or keep the idle stop and record what it buys.
+In bridged mode the bridge stops the trusted service 60 seconds after the last batch ends (its idle expiry), then starts it again on the next start request. It is the only service that idles out: the daemon stays resident, and the bridge and relay stay resident. The recorded reason, that a resident trusted service would be a second browser-facing listener, does not hold, because its listeners are loopback and the container network and never face a browser. The costs are concrete: the first task after a quiet minute pays a service start (up to 10 seconds) plus a container start (up to 15 seconds), held and exhausted states surface to agents as errors, and the daemon carries background polling machinery whose only job is to cache a finished record before the idle stop lands. Open decision: keep the trusted service resident like the daemon and measure the startup cost it avoids, or keep the idle stop and record what it buys.
 
 ### 5. Standalone mode implements container supervision twice
 
@@ -56,12 +55,12 @@ A batch holds one client's tasks because the container's proxy credentials bind 
 
 ## What is sound
 
-The zone split is the core of the design and should not be reopened casually: nothing holding a key, a token or an agent runs inside the browser container, and screening runs outside the zone it filters. Single egress ownership in the trusted service, with no resolver in the container and the listener resolving once and connecting only to the vetted address, is a sound SSRF and DNS-rebinding defence. The token shapes (hashed per-client bearer tokens, per-process control tokens, model keys by file or environment reference) follow a proven pattern. A standalone mode that works without the bridge and without the frontend server is the right first build.
+The zone split is the core of the design and should not be reopened casually: nothing holding a key, a token or an agent runs inside the browser container, and screening runs outside the zone it filters. Single egress ownership in the trusted service, with no resolver in the container and the listener resolving once and connecting only to the vetted address, is a sound SSRF and DNS-rebinding defence. The token shapes (hashed per-client bearer tokens, per-process control tokens, model keys by file or environment reference) follow a proven pattern. A standalone mode that works without the bridge is the right first build.
 
 ## Decisions for the architecture discussion
 
 1. Binary map: keep two daemon binaries, and settle whether install is a third binary or a subcommand per daemon.
-2. Frontend server: keep the task forwarding hop, or reduce it to browser interface plus start request.
+2. External forwarding hop: keep it, or remove it and call the trusted service directly in both modes. (Since decided: removed.)
 3. Caller authentication for the trusted service task routes, or a written accepted risk.
 4. Trusted service residency: resident, or idle stop with a recorded benefit.
 5. Container diet: full Firecrawl stack, or Playwright services plus entrypoint only.

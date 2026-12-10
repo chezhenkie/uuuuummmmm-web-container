@@ -5,20 +5,20 @@ Status: design specification. Design only; nothing here runs. This document is t
 
 ## 1. Place in the stack
 
-The daemon is the MCP entry above webmoat. It authenticates each client's bearer token, admits and tracks tasks, forwards them to webmoat through the client's frontend server in bridged mode or directly over loopback standalone, and returns the record. It holds no browser, no model key, no host list, no screen and no task content in persistent state.
+The daemon is the MCP entry above webmoat. It authenticates each client's bearer token, admits and tracks tasks, forwards them directly to webmoat over loopback in both modes, and returns the record. It holds no browser, no model key, no host list, no screen and no task content in persistent state.
 
 | the daemon owns | the daemon does not own |
 |---|---|
 | MCP listener and per-client bearer tokens | browser authentication |
 | token store and token CLI | host lists, quotas for the task queue |
 | admission, task ids, task metadata | screening, model calls, the record |
-| forwarding client to the frontend server or webmoat | the container and the bridge records |
-| result cache and read-once delivery | the frontend server's local endpoint and start request |
+| forwarding client to webmoat | the container and the bridge records |
+| result cache and read-once delivery | browser-facing services of any sibling project |
 | lock, status, local control endpoint | the MCP model keys |
 
-The chain in bridged mode is agent to daemon (MCP) to frontend server (start request and forward) to webmoat, then to the Firecrawl container, which runs on Docker or Podman. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. The frontend server is the only start requester; the daemon's task submit is what triggers the start request. In standalone the frontend server is absent and the daemon calls webmoat's task endpoint directly.
+The chain in both modes is agent to daemon (MCP) to webmoat over loopback, then to the Firecrawl container, which runs on Docker or Podman. The daemon never calls the bridge, never runs a container runtime and never reads webmoat's control token. No project outside this stack sits in the chain or sends start requests for it; how webmoat starts in bridged mode is open pending decision (bridge spec 06 names no start requester, and under the current bridge definitions this daemon reads no bridge endpoint).
 
-The daemon is resident in bridged mode with no TTL (`idleAfter: null`), kept beside the frontend server. It has no dependency on the frontend server: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
+The daemon is resident in bridged mode with no TTL (`idleAfter: null`), starting with the bridge. It has no dependency on webmoat readiness: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` watchdog starts it.
 
 ## 2. Root and files
 
@@ -49,7 +49,7 @@ Lock body:
 
 - Acquired with `create_new` before the control endpoint exists. A live matching pid and exe is reported and the process exits 4. A dead pid or another image is replaced once. An unreadable lock fails closed with exit 4. The exe comparison is case-insensitive on Windows.
 - `phase` is `starting`, `ready` or `draining`, rewritten through a temp sibling and a rename. A body without a phase reads as `starting`.
-- Ready means the MCP listener is bound and the lock holds `ready`. The frontend server and webmoat are not part of readiness; the daemon retries them. The model key is webmoat's and irrelevant here.
+- Ready means the MCP listener is bound and the lock holds `ready`. Webmoat is not part of readiness; the daemon retries it. The model key is webmoat's and irrelevant here.
 - The lock is removed on clean exit only when its pid matches.
 - The bridge reads `pid`, `started`, `exe` and `phase` from the lock and never parses `status` for readiness. A pid alone is not evidence: the canonical exe must match the child and `started` is a secondary check within the 30 second tolerance of bridge spec 04, because it is written at lock acquisition, after process start.
 
@@ -73,7 +73,7 @@ Control routes:
 | `/v1/reload` | POST | control token | reload the token store and task limits |
 | `/v1/cancel` | POST | control token | cancel a task by id |
 
-One request per connection, `Connection: close`, head cap 8 KiB, body cap 16 KiB, request deadline 5 s. Responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"mode","reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
+One request per connection, `Connection: close`, head cap 8 KiB, body cap 16 KiB, request deadline 5 s. Responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
 
 CLI:
 
@@ -129,8 +129,7 @@ Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absol
     "maxConnections": 64
   },
   "forward": {
-    "mode": "bridged",
-    "frontendServerEndpoint": "<frontend server root>/endpoint.json"
+    "webmoatEndpoint": "<webmoat root>/endpoint.json"
   },
   "task": {
     "askWaitMs": 60000,
@@ -160,9 +159,7 @@ Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absol
 | `mcp.maxInFlightPerClient` | 1 to 16, default 4 |
 | `mcp.requestsPerMinutePerClient` | 10 to 600, default 60 |
 | `mcp.maxConnections` | connection cap; default 64, above it the listener refuses the connection |
-| `forward.mode` | `bridged` or `standalone`; exactly one endpoint |
-| `forward.frontendServerEndpoint` | bridged only; path to the frontend server endpoint file |
-| `forward.webmoatEndpoint` | standalone only; path to webmoat's `endpoint.json` |
+| `forward.webmoatEndpoint` | path to webmoat's `endpoint.json`; required in both modes |
 | `task.askWaitMs` | 5000 to 300000, default 60000 |
 | `task.pollMs` | 100 to 5000, default 500 |
 | `task.deadlineMs` | 5000 to 300000, default 60000 |
@@ -180,7 +177,7 @@ Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absol
 
 Cross-checks at load:
 
-- `forward.mode` is `bridged` and `frontendServerEndpoint` is set, or `standalone` and `webmoatEndpoint` is set. Both or neither fails.
+- `forward.webmoatEndpoint` is set. A missing endpoint fails.
 - The token store, when present, is valid JSON and is owner-only on Unix. A missing store starts empty; the first `token mint` creates it. An invalid store is a startup failure.
 - The records file may be absent and is created on first write; its directory must exist and be writable.
 - The shim file is optional; a missing file is reported by `status` and `check` but does not stop the daemon.
@@ -337,21 +334,19 @@ Tools:
 | 403 `host_denied` | tool error `host_denied` with `deniedHosts` | `done`, outcome `host_denied`, no record |
 | 403 `unknown_client` | tool error `internal` with `config` | `lost`, reason `auth` |
 | 429 `busy` | tool error `busy` with `retryAfterMs` | `done`, outcome `busy`, no record |
-| 503 `busy` with `held` or `exhausted` | tool error `busy` with the reason | `done`, outcome `busy`, no record |
 | 401 | tool error `internal` | `lost`, reason `auth` |
 | 5xx, refused connection, timeout | tool error `unavailable` | `lost`, reason `forward` |
 
-A 400 means the daemon built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. The frontend server's submit returns a 503 `busy` when the start request finds the service held or exhausted; the daemon passes it as an MCP error, never as a task. webmoat's own 429 `busy` is also an MCP error, because the task never entered the queue.
+A 400 means the daemon built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. webmoat's 429 `busy` is an MCP error, because the task never entered the queue. A held or exhausted bridge demand in bridged mode arrives instead as a done `busy` record (spec 02 outcome codes) and returns as a record, never as an admission refusal.
 A refused admission from the client's side has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
 
 ### Forward client
 
-- Bridged: read `forward.frontendServerEndpoint` for `{"pid","port"}`, use `http://127.0.0.1:<port>`. The frontend server exposes the same `/v1/tasks`, `/v1/tasks/{id}` and `/v1/tasks/{id}/cancel` routes and the same envelope and record as webmoat. Its submit triggers the start request; the daemon makes no separate call.
-- Standalone: read `forward.webmoatEndpoint` (webmoat's `endpoint.json`) for `pid` and `port`, use `http://127.0.0.1:<port>`. The task routes are loopback-trusted; the daemon reads only the port and never the control token.
+- Read `forward.webmoatEndpoint` (webmoat's `endpoint.json`) for `pid` and `port`, use `http://127.0.0.1:<port>`, in both modes. The task routes are loopback-trusted; the daemon reads only the port and never the control token.
 - Envelopes are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection re-reads the endpoint file and retries once. A pid mismatch re-reads. A generation is not present on these files.
 - The daemon passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token.
-- The frontend server's local task endpoint belongs to `fotonfrontend-proj`. This document defines the daemon's client side; the frontend server must implement the same routes, body caps, task id pass-through and client-id pass-through. Standalone mode does not need it.
+- No other project implements any part of this client: there is no forwarding endpoint, task-id pass-through duty or start-request trigger outside webmoat and this daemon, in either mode.
 
 ### cancel
 
@@ -415,7 +410,7 @@ config C:\Users\user\AppData\Local\web-agent\config.json ok
 lock C:\Users\user\AppData\Local\web-agent\web-agent.lock pid=1234 alive phase=ready
 endpoint C:\Users\user\AppData\Local\web-agent\endpoint.json port=51234 listening
 mcp 127.0.0.1:8898 bound
-forward frontend-server C:\Users\user\AppData\Local\fotonfrontend\endpoint.json reachable
+forward webmoat C:\Users\user\AppData\Local\webmoat\endpoint.json reachable
 tasks pending=0 done=12 lost=1
 clients 2
 last task 01jg8r6t9k2m4p7q done answered 2026-01-01T10:00:05.000Z
@@ -426,7 +421,7 @@ result: ok
 ```
 
 - Rows: binary, root, config, lock, endpoint, mcp, forward, tasks, clients, last task, tokens, root clean, log, result. The order is fixed.
-- `forward` prints `frontend-server` or `webmoat`, the endpoint path and `reachable|unreachable|missing`. Reachability is a 500 ms TCP connect to the endpoint's port; it is display only and never changes readiness.
+- `forward` prints `webmoat`, the endpoint path and `reachable|unreachable|missing`. Reachability is a 500 ms TCP connect to the endpoint's port; it is display only and never changes readiness.
 - `tasks` counts `queued` and `running` as pending, `done` and `lost` separately.
 - `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale`).
 - `root clean` or `residue=N` counts temp files and stray files in the root; it does not judge task state.
@@ -461,8 +456,7 @@ Never logged: query, URLs with paths or queries, answer, quotations, page text, 
 | records file unwritable | log; keep the in-memory map; a later write retries |
 | unknown or revoked token | 401; log the client id when known, never the token |
 | rate or in-flight limit | 429 with `Retry-After: 1`; the task is not created |
-| frontend server missing or unreachable | submit fails; tool error `unavailable`; metadata `lost` `forward`; one retry after re-reading the endpoint |
-| start request held or exhausted (via frontend server) | tool error `busy` with the reason; metadata `done` `busy` |
+| webmoat endpoint missing or unreachable | submit fails; tool error `unavailable`; metadata `lost` `forward`; one retry after re-reading the endpoint |
 | webmoat busy | tool error `busy`; metadata `done` `busy` |
 | webmoat host denied at admission | tool error `host_denied` with `deniedHosts`; metadata `done` `host_denied` |
 | webmoat unknown client | tool error `internal`; metadata `lost` `auth`; log the client id |
@@ -482,13 +476,13 @@ The `web-agent` definition in `foton-api-bridge-proj/docs/specsheet/02-service-d
 }
 ```
 
-Everything else matches: managed launch `web-agent run --config <root>/config.json`, lock readiness with `staleAfterMs` 5000, status timeout 2000, `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `idleAfter` null, and no dependencies because the daemon retries the frontend server. The MCP port and the token store stay in the daemon's config and are not in the definition. The frontend server's bridge definition belongs to `fotonfrontend-proj`.
+Everything else matches: managed launch `web-agent run --config <root>/config.json`, lock readiness with `staleAfterMs` 5000, status timeout 2000, `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `idleAfter` null, and no dependencies because the daemon calls webmoat over loopback at task time and its readiness does not depend on webmoat being ready first. The MCP port and the token store stay in the daemon's config and are not in the definition. No definition in this stack belongs to any sibling project.
 
 The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage, 3 startup failure, 4 a live foreign instance holds the lock. Exit 4 is unowned, not a crash: the bridge reports it, holds, and neither retries nor kills. Exit 0 while the bridge is not stopping is reported and restarted under the budget.
 
-No wake poll or ack endpoint is added to the daemon control endpoint. The daemon never calls the bridge; the frontend server pushes the start request on the bridge line protocol when a submit arrives, so a relay-style pulled wake would duplicate that line. A fresh root reaches ready with an empty token store; the first `token mint` creates the store and best-effort reloads the running daemon.
+No wake poll or ack endpoint is added to the daemon control endpoint. The daemon never calls the bridge and reads no bridge endpoint; a relay-style pulled wake would duplicate the demand path webmoat itself drives. A fresh root reaches ready with an empty token store; the first `token mint` creates the store and best-effort reloads the running daemon.
 
-The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane envelope enters this daemon, webmoat, the spool or the container, and agents still reach this daemon over MCP exactly as section 7 specifies. Resource leases sit outside this daemon: the bridge leases two capacity-1 toolchain slots (one on the OpenCode host, one on a peer) and the installed Firefox and ungoogled Chromium on dedicated profiles, each lease carrying an owner, endpoint and expiry, and the next agent gets `busy`. This daemon gets no runtime socket under any lease, and no lease client is defined here. The bridge-to-foton operational snapshot (systems, GPU, provider, token and queue data) is undefined in payload, port, cadence and authentication; no snapshot client is defined in this daemon or in webmoat, and the bridge endpoint file is the local control discovery file and carries no snapshot.
+The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane envelope enters this daemon, webmoat, the spool or the container, and agents still reach this daemon over MCP exactly as section 7 specifies. Resource leases sit outside this daemon: the bridge leases two capacity-1 toolchain slots (one on the OpenCode host, one on a peer) and the installed Firefox and ungoogled Chromium on dedicated profiles, each lease carrying an owner, endpoint and expiry, and the next agent gets `busy`. This daemon gets no runtime socket under any lease, and no lease client is defined here. The bridge-to-sibling operational snapshot (systems, GPU, provider, token and queue data) is undefined in payload, port, cadence and authentication and wholly outside this stack (bridge spec 09); no snapshot client is defined in this daemon or in webmoat, and the bridge endpoint file is the local control discovery file and carries no snapshot.
 
 ## 14. Verification checklist
 
@@ -501,8 +495,8 @@ The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane
 - `ask` validates and clamps, mints one task id, persists metadata, forwards the envelope, polls to the wait, and returns the record or the id and state.
 - `result` returns a fetched record once, then `not_found` `consumed`; a running task returns its state; an unknown id is `not_found`.
 - A webmoat `host_denied` is a tool error with `deniedHosts`; a `busy` is a tool error with `retryAfterMs`; a webmoat record with `refused_screen` or `failed` is a successful tool result.
-- Bridged forwarding reaches the frontend server and its start request; standalone reaches webmoat; the daemon never calls the bridge or a container runtime.
-- A held or exhausted start request from the frontend server is an MCP error; a stopped webmoat in standalone is `unavailable` after one retry.
+- Forwarding reaches webmoat over loopback in both modes; the daemon never calls the bridge or a container runtime.
+- A stopped webmoat is `unavailable` after one retry; a held or exhausted bridge demand returns as a done `busy` record.
 - The metadata file holds no content; 1000 records cap and oldest eviction hold; a restart marks queued, running and unread done tasks `lost`.
 - The result cache holds 512 records, retention expires an unread record as `lost`, and a read removes the cache entry.
 - `cancel` removes a queued task and caches its cancelled record; a running task is marked pending and fetches `cancelled` later; a done task is 409.
@@ -515,7 +509,7 @@ The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane
 ## 15. Open items
 
 - Names: `web-agent`, the MCP server name and the tools `ask` and `result` are the bridge contract's current names; the naming step may rename them across the bridge, installer and docs.
-- The frontend server's local task endpoint in `fotonfrontend-proj`: endpoint file, body caps, the same task routes, task id and client id pass-through, and the start request triggered by submit. Bridged mode needs it; standalone mode does not.
+- How webmoat starts in bridged mode: open pending decision (bridge spec 06 names no start requester). This daemon is not a start requester under the current bridge definitions and reads no bridge endpoint.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
 - The MCP protocol version set and remote TLS. The daemon answers the current stable version over plain HTTP behind a private link or a terminator.
