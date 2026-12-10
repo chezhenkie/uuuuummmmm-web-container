@@ -373,10 +373,10 @@ Writes are always `.part` then rename, so a reader never sees a partial file. we
 `in/batch.json`:
 
 ```json
-{"v":1,"batchId":"b-0123456789abcdef","tag":"<32 hex>","deadlineAt":"2026-01-01T10:10:00.000Z","maxTasks":8}
+{"v":1,"batchId":"b-0123456789abcdef","tag":"<32 hex>","deadlineAt":"2026-01-01T10:10:00.000Z","maxTasks":8,"perFileBytes":16777216}
 ```
 
-The tag is a per-batch selector for the egress listener, not a credential. It is written to the spool, read by the entrypoint, used as the proxy password with the fixed user name `batch`, and never logged. The container can read it; it grants only the active batch's own host list.
+The tag is a per-batch selector for the egress listener, not a credential. It is written to the spool, read by the entrypoint, used as the proxy password with the fixed user name `batch`, and never logged. The container can read it; it grants only the active batch's own host list. `perFileBytes` carries `spool.perFileBytes` from webmoat's config so the entrypoint can guard the cumulative result size per page (spec 04).
 
 `in/<task-id>.json`:
 
@@ -427,8 +427,8 @@ Webmoat builds the packet sources from the ok pages only. A failed page sets `pa
 The entrypoint:
 
 1. Waits up to 10 s for `in/batch.json`; missing is exit 3.
-2. Reads tasks in order. For each, checks `deadlineAt`; an expired task gets an `error` result with code `expired` and no fetch.
-3. Submits each of the task's URLs in order to Firecrawl with the task's engine; Firecrawl launches Playwright with the proxy from the definition environment plus `batch:<tag>` and a fresh context per task. Scripts run, no per-task switch.
+2. Reads tasks in order. For each, checks `deadlineAt`; an expired task gets an `expired` entry per URL and no fetch.
+3. Submits each of the task's URLs in order to Firecrawl with the task's engine; Firecrawl launches Playwright with the proxy from the definition environment plus `batch:<tag>` and a fresh context per fetch. Scripts run, no per-task switch.
 4. Firecrawl captures after network idle under the page cap and returns the rendered DOM, the computed hidden text, the final URL, redirects, status, content type and byte count.
 5. Writes the one result file for the task, with one `pages` entry per URL, atomically, updates `/run/webmoat/heartbeat` every 2 s, and continues.
 6. When `in/end` appears and no task is pending, exits 0. It never deletes request or result files.

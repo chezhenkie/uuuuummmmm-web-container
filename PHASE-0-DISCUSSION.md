@@ -277,6 +277,58 @@ Decision: the spec 02 section 6 standalone lifecycle stands. The same declared d
 
 Step 5 status: all twelve items are decided and integrated into spec 02, the agent notes, the build plan and the changelog. The map result-file and record labels are generic and already match this contract, so no map text changes. The spec 04 entrypoint fetch-loop wording follows in step 6, and the bridged lifecycle mapping stays step 7. Two present-tense stale old-name lines in this document, the settled basis chain and discussion order item 4, are corrected to gatehouse in this pass; the step 1 item texts keep the old name as decision history. No message was sent to the bridge or to ntfy this session.
 
+## Step 6: The container interface and image
+
+### 6.1 Image and pins
+
+Decision: the spec 04 image table stands: Ubuntu 26.04 by digest, Firecrawl v2.11.162 built from release source, Node.js 22 LTS pinned patch, pinned pnpm, Playwright 1.58.1, pinned portable ungoogled Chromium at `CHROMIUM_PATH`, Playwright's Firefox build, Redis 7.4, RabbitMQ 4.0, PostgreSQL 17, s6-overlay 3.2.1.0 and pinned cheerio, with exact patch versions and checksums in `build.lock` and the build failing on any missing pin. Owner query recorded: no Python needed? Answered and decided: no Python runs in the image at runtime, because the Firecrawl API, worker, Playwright service and entrypoint are Node.js and the rest are packaged binaries. A build stage may use python3 only to compile a pinned native Node module when the phase 3 build shows one needs it; build tooling does not ship in the runtime image, and a proven runtime Python need would be a spec change with evidence. The `build.lock` format lands with the phase 3 build; this step fixes the pin list.
+
+### 6.2 Services and start order
+
+Decision: the spec 04 service table and s6 start order stand: `init-proxy` runs once and exits, then PostgreSQL, RabbitMQ and Redis, both Playwright services, the Firecrawl API and worker, then the entrypoint. The Playwright service is patched only at the launch call: `BROWSER=chromium` launches `CHROMIUM_PATH` through the launcher's `executablePath` mapping, and `BROWSER=firefox` launches Playwright's own Firefox build, which a stock Firefox cannot replace. Whether the synchronous entrypoint path can drop the API, worker, PostgreSQL, RabbitMQ and Redis stays a phase 3 measurement, not a step 6 guess, and any trimming lands later as a spec 04 change with the healthcheck port list updated to match.
+
+### 6.3 init-proxy and the proxy environment
+
+Decision: `init-proxy` reads `in/batch.json` for the batch tag and writes `/run/proxy.env` on tmpfs before the Playwright services start and read it. `PROXY_SERVER` is read from the container environment the definition carries, which is the advertised egress host and port cross-checked in spec 02 section 3; `init-proxy` adds `PROXY_USERNAME=batch` and `PROXY_PASSWORD` from the tag. A missing `batch.json` after 15 s is exit 3, as written. The tag stays readable in the spool by design and is never logged.
+
+### 6.4 Entrypoint waits and task reading
+
+Decision: the entrypoint waits for the Firecrawl API and both Playwright services to answer on their ports, with no entrypoint-side bound added: the definition's 15 s readiness probe governs, and the owner releases and removes the container on timeout. It then reads tasks in batch order from the spool files, checking each task's `deadlineAt` before its first fetch and again before each URL fetch. The spec 02 bound stands beside it: `in/batch.json` missing after 10 s is exit 3.
+
+### 6.5 Fetch loop per URL
+
+Decision: for each task the entrypoint fetches the URLs serially, one scrape call per URL, and each call runs in a fresh browser context, so cookies and storage from one page never carry into the next page of the same task; this amends the spec 02 section 7 wording from a fresh context per task to a fresh context per fetch. Chromium calls `POST http://127.0.0.1:3002/v2/scrape` on the Firecrawl API, which points at the Chromium Playwright instance, and Firefox calls `POST http://127.0.0.1:3001/scrape` on the Firefox Playwright service directly, because the API has no Firefox upstream. The scrape body stands as written in spec 04: html format, `onlyMainContent` false, `waitFor` 1000, timeout at most 30000 ms and at most the task's remaining time. Scripts run with no per-task switch.
+
+### 6.6 Per-page result mapping
+
+Decision: each fetch maps to one step 5 `pages` entry. `body` is the returned HTML string with charset recorded as utf-8 because the browser already decoded the response, `finalUrl` and `statusCode` come from Firecrawl metadata, `bytes` is the HTML byte count, `fetchedAt` is the fetch time, and hidden text is extracted from the HTML with cheerio into `hidden`. `redirects` holds the one final URL Firecrawl reports, since Firecrawl does not return the chain; the full redirect chain stays unavailable in v1 and the screen's redirect-host check runs on that one URL.
+
+### 6.7 Caps and errors per page
+
+Decision: `budget.bodyBytes` applies per page: a body over the cap is that page's `oversize` error entry. `batch.json` gains `perFileBytes` from webmoat's spool config, and the entrypoint keeps a running size estimate over the `pages` entries (body bytes plus a per-page allowance) at or under it; a page that would cross it becomes an `oversize` entry with its body dropped, and later pages are still tried. Webmoat's read-side file rejection stays as the backstop. The error mapping stands per page: Firecrawl timeout to `timeout`, refused or blocked main frame to `blocked`, browser launch failure to `engine`, any other response failure to `nav`, deadline passed before fetch to `expired` with no fetch made, and a subresource denial logged without failing the page.
+
+### 6.8 Result write and batch end
+
+Decision: the entrypoint writes the one result file per task atomically (`.part` then rename in `out/`) when the task's pages finish, updates `/run/webmoat/heartbeat` on tmpfs every 2 s from an independent timer that runs through idle waits and in-flight fetches alike, and never deletes request or result files. When `in/end` appears and no task is pending it stops the services and exits 0.
+
+### 6.9 Network, mounts and isolation
+
+Decision: services bind `127.0.0.1` inside the container and nothing is published. There is no resolver and no nameserver: `/etc/resolv.conf` lists none, Chromium launches with `--host-resolver-rules` mapping every name to NOTFOUND and DNS over HTTPS disabled, and Firefox runs with the proxy set for every protocol and an empty no-proxy list, as spec 01 states. Direct 80 and 443 drops are a property of the definition's network, not firewall rules the image installs, and the phase 5 egress smoke proves them. Mounts stand: spool `in/` read-only and `out/` writable, nothing else from the host. The spec 01 runtime isolation flags (rootless, all capabilities dropped, `no-new-privileges`, read-only root filesystem with tmpfs for service data and browser profiles) are carried by the definition's start argv in both modes; user mapping is definition content proved at the phase 3 build, where webmoat must be able to read and delete results and the container must not be able to write `in/`.
+
+### 6.10 Readiness and healthcheck
+
+Decision: the timings stand: interval 5 s, timeout 2 s, start period 10 s, retries 3, against the definition's 15000 ms `readyTimeoutMs`. The check exits 0 only when the heartbeat is at most 15 s old, `/spool/in` exists and is readable, and TCP connects succeed to 5432, 5672, 6379, 3000, 3001 and 3002; it never renders a page. Phase 3 must prove the container reaches `healthy` inside the 15 s ready timeout on the target hardware; if it does not, the start period and the ready timeout change together as a spec change, not by tuning one alone.
+
+### 6.11 Build
+
+Decision: the spec 04 build steps stand: digest-pinned Ubuntu base, dated apt snapshot, checksum-pinned downloads for every part, `--source-date-epoch` and `--rewrite-timestamp`, detached build with logs, and two builds producing one digest as the phase 3 evidence. Any local image tag is settled in phase 3, already recorded in step 1. The build-time smoke test renders a local page on each engine, writes one PNG per engine compared against a size threshold, checks the spool result and the health status, and fails the build on any miss.
+
+### 6.12 Verification
+
+Decision: the spec 04 verification list stands, extended by the step 5 loop: a multi-URL task writes one `pages` entry per URL, a blocked page does not fail the task's other pages, `init-proxy` writes the batch tag before the Playwright services start, the healthcheck fails on a stale heartbeat, and the container reaches no host except through webmoat's listener. These checks run in the phase 5 spool and egress smokes against the built image.
+
+Step 6 status: all twelve items are decided and integrated into spec 04, the spec 02 section 7 batch file and entrypoint lines, the spec 01 entrypoint and result-envelope lines, the agent notes, the build plan and the changelog. The map container labels are generic and carry no port, healthcheck or PNG specifics, so no map text changes. Service trimming, digest reproducibility and reaching `healthy` inside the 15 s ready timeout stay phase 3 measurements. No message was sent to the bridge or to ntfy this session.
+
 ## Wording scan
 
 Status: applied in the step 1 integration pass. Specifications, agent notes, map, audit, and changelog are swept. Defined names stay exact, and the relay wire identifier frontAsleep stays exact where a sentence quotes that wire.

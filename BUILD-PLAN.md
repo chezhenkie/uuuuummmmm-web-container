@@ -41,7 +41,7 @@ Evidence: the spec 02 and spec 03 verification checklists pass against a fake sp
 
 ## Phase 3: container image
 
-Build the image in `container/` per spec 04: digest-pinned minimal Ubuntu base, Firecrawl with Playwright, ungoogled Chromium and Firefox, Redis, RabbitMQ and PostgreSQL under s6-overlay, the spool entrypoint, and the healthcheck reading the tmpfs heartbeat and `/spool/in` without rendering. All downloads checksum-pinned at build time; the build runs detached with logs.
+Build the image in `container/` per spec 04: digest-pinned minimal Ubuntu base, Firecrawl with Playwright, ungoogled Chromium and Firefox, Redis, RabbitMQ and PostgreSQL under s6-overlay, the spool entrypoint, and the healthcheck reading the tmpfs heartbeat and `/spool/in` without rendering. No Python runs in the runtime image; build-stage python3 only if a pinned native module compile needs it (phase 3 evidence). All downloads checksum-pinned at build time; the build runs detached with logs.
 
 Evidence: two builds from the same pins produce the same digest; the both-engine smoke test renders the test page on each engine and writes one PNG per engine (build-time only); the container passes the phase 5 spool and egress smokes. The service-trimming measurement (whether the synchronous entrypoint path can drop the API, worker, PostgreSQL, RabbitMQ and Redis) is taken here and, if it favours trimming, lands as a spec 04 change with the measurements recorded.
 

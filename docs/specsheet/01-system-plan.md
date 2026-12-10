@@ -75,7 +75,7 @@ webmoat and `gatehouse` are specified in their own documents. This one describes
 
 ## Firecrawl
 
-Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. Its API and worker run on Node.js; its Playwright service, Redis, RabbitMQ and PostgreSQL run inside. A fixed entrypoint script reads task files in order, submits each task to Firecrawl, writes the result and waits for the end marker, then exits. It makes no decisions and holds no state.
+Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. Its API and worker run on Node.js; its Playwright service, Redis, RabbitMQ and PostgreSQL run inside. A fixed entrypoint script reads task files in order, submits each task's URLs in order to Firecrawl, writes one result file per task with one entry per URL, and waits for the end marker, then exits. It makes no decisions and holds no state.
 
 The image is specified in `docs/specsheet/04-firecrawl-container.md`.
 
@@ -131,7 +131,7 @@ Nothing leaves the container except a fetch result addressed to webmoat. webmoat
 
 webmoat keeps the model keys and makes the model calls. The container never sees a credential, and the agents never see raw fetched bytes.
 
-A result crosses on the spool. webmoat writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The result envelope carries the task id, status, final URL, redirect chain, content type, byte count and the body.
+A result crosses on the spool. webmoat writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The result envelope carries the task id, the engine and one entry per requested URL, each with status, final URL, redirects, content type, byte count and body.
 webmoat validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; webmoat and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so webmoat and the container share a host; a split across hosts is outside this interface.
 
 The agent-facing result is separate. `gatehouse` holds it in memory until read, within the result retention cap, and task records persist metadata only: client id, task id, state, timestamps and outcome. No question or answer content is logged or written to persistent state; a gatehouse restart drops unread results and marks them lost.
@@ -175,7 +175,7 @@ The build runs under its own network policy, separate from the runtime allowlist
 ## Task flow
 
 1. `gatehouse` accepts the task from the agent, authenticates the client and forwards it directly to webmoat over loopback. The task envelope carries URLs and a query, the engine, the budget, the deadline, the output schema, the client id and the task id; the agent may set the URLs, the query and the engine, and the server clamps budget and deadline.
-2. webmoat owns the queue and forms the batch. It writes task files into the spool and demands a start; in bridged mode the bridge creates or replaces the container, in standalone webmoat runs the same command when a batch starts. The entrypoint submits each task to Firecrawl in order; the batch is serial.
+2. webmoat owns the queue and forms the batch. It writes task files into the spool and demands a start; in bridged mode the bridge creates or replaces the container, in standalone webmoat runs the same command when a batch starts. The entrypoint submits each task's URLs in order to Firecrawl; the batch is serial.
 3. Results return to webmoat, which screens them, builds the packet and then the answer record.
 4. webmoat makes the model calls and returns the record to `gatehouse` directly over loopback; `gatehouse` tracks the task, polls it until the record is cached, holds it in memory until read within the result retention cap and returns it to the client. Task records persist metadata only. The packet never leaves webmoat.
 5. webmoat writes the end marker and calls release when the queue is empty or the batch cap is reached; in bridged mode the bridge stops accepting demands, waits 10 s for the exit, reads the code and removes the container. The maximum lifetime ends a container webmoat abandoned by crashing or hanging; the bridge marks the record unowned once the old pid and start are dead and allows cleanup. The 15-minute maximum is the backstop, not the cleanup path.
