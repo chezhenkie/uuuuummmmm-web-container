@@ -31,9 +31,9 @@ Evidence: both binaries start, report ready, stop cleanly and refuse a second in
 
 ## Phase 2: standalone stack
 
-Web-agent first, then webmoat; the container lifecycle in this phase runs from the declared definition by webmoat itself.
+`gatehouse` first, then webmoat; the container lifecycle in this phase runs from the declared definition by webmoat itself.
 
-1. Web-agent: token store and token CLI (mint, rotate, revoke, list, status; salted hashes, owner-only atomic store), MCP Streamable HTTP surface with `ask` and `result`, admission and quota mapping, task metadata and the read-once result cache with the background poll that caches a running task before any idle stop can lose it, the forward client over loopback (submit 5 s, get and cancel 2 s, one retry after re-reading the endpoint file), and the stdio shim.
+1. `gatehouse`: token store and token CLI (mint, rotate, revoke, list, status; salted hashes, owner-only atomic store), MCP Streamable HTTP surface with `ask` and `result`, admission and quota mapping, task metadata and the read-once result cache with the background poll that caches a running task before any idle stop can lose it, the forward client over loopback (submit 5 s, get and cancel 2 s, one retry after re-reading the endpoint file; gatehouse validates shape and caps only, and webmoat normalizes URLs at intake), and the stdio shim re-reading config and shim token on every `tools/call`.
 2. Webmoat: task intake with envelope validation and per-client quotas, the single queue and single-client batch formation, spool request writes under the caps, the egress listener (destination policy only, per-client host lists, batch tag as proxy password, resolved-address checks), standalone container start, probe, release and forced remove from the declared commands, the screen crate per spec 02 section 9, packet assembly, the model call with the output clamp, quotation verification, and `record-v1` under its caps and outcome codes.
 3. Traffic-integrity hooks designed into the spool read and write loops and the buffered task and record handlers, with no wire fields shipped until the bridge wire pin settles.
 

@@ -48,6 +48,7 @@ Agent to `gatehouse` over MCP, then directly to webmoat over loopback, then to t
 - Quotas are keyed by the authenticated client id. `gatehouse` maps the bearer token to the client id; session ids are correlation only.
 - Per-client host lists live in webmoat's config keyed by client id. `gatehouse` never sends a host list. The container's list is the narrowest.
 - One client per batch. The batch is serial: one task is in flight at a time. Parallel pages wait for memory measurements.
+- Gatehouse transport limits sit at the MCP listener: per-client in-flight and per-minute caps with body and connection caps, answered 429 before JSON-RPC parsing. They are not task quotas; webmoat owns the per-client queue quotas.
 
 ## Result and screening
 
@@ -102,7 +103,7 @@ Agent to `gatehouse` over MCP, then directly to webmoat over loopback, then to t
 
 ## Tokens and MCP
 
-- Per-client bearer tokens, managed by `gatehouse token mint|rotate|revoke|list|status`: one salted SHA-256 hash per client, printed once or written with `--out`, owner-only atomic store, revoked by deleting the entry. The stdio shim reads `tokens/local.token`. The ntfy file rules apply: owner-only, atomic replace, no secret in argv or logs, prefix-only output.
+- Per-client bearer tokens, managed by `gatehouse token mint|rotate|revoke|list|status`: one salted SHA-256 hash per client, printed once or written with `--out`, owner-only atomic store, revoked by deleting the entry. A successful store write reloads a running gatehouse best-effort, printing `reload: skipped` when none runs and `FAIL reload` on failure while the write stands. The stdio shim re-reads config and `tokens/local.token` on every `tools/call`, so a rotated shim token applies without restarting the shim. The ntfy file rules apply: owner-only, atomic replace, no secret in argv or logs, prefix-only output.
 - Config values that carry a secret use one `{"env":"NAME"}` or `{"file":"path"}` object, resolved against the config directory; 1 MiB value cap, 8 MiB document cap; errors name the key, path and limit, never the value.
 - MCP Streamable HTTP for remote clients; `gatehouse mcp` stdio shim for local clients, spawned per directory. One tool schema, `ask` plus `result`.
 

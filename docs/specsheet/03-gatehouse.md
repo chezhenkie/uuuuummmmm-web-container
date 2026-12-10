@@ -249,7 +249,7 @@ The MCP listener is a fixed port from `config.mcp`, separate from the control en
 - Every POST requires `Authorization: Bearer <raw token>`. A missing, malformed, unknown or revoked token gets 401 with `WWW-Authenticate: Bearer` and no detail. The token is hashed and compared in constant time; the match yields the client id.
 - The listener is stateless: no `Mcp-Session-Id` is issued, and a supplied one is ignored for identity and quota. Session ids are correlation only and may appear in logs, never in task metadata as an authority.
 - The listener binds `mcp.bind`. Remote clients need `0.0.0.0` and a private link or a TLS terminator; gatehouse terminates no TLS and sets no CORS headers. It is an agent-facing listener, not a browser-facing one.
-- Gatehouse-mcp uses the rmcp SDK streamable HTTP server transport in stateless JSON response mode. Bearer token check, body cap, and rate limits run before the SDK handler. The protocol negotiation rows in the table below are amended only where rmcp negotiation differs, proven by interop tests against agent clients in step 4. Tool names and schemas do not change.
+- Gatehouse-mcp uses the rmcp SDK streamable HTTP server transport in stateless JSON response mode. Bearer token check, body cap, and rate limits run before the SDK handler. The protocol negotiation rows in the table below are amended only where rmcp negotiation differs, proven by interop tests against agent clients in phase 2. Tool names and schemas do not change.
 - Rate limit: `mcp.requestsPerMinutePerClient` and `mcp.maxInFlightPerClient` per client; over the limit returns 429 with `Retry-After: 1`. The connection cap is `mcp.maxConnections`; above it the listener refuses the connection.
 - Timeouts: request read 10 s; `ask` handler up to `task.askWaitMs` plus 5 s; other tool calls 10 s. The client's own execution timeout is not the queue budget; the task id path removes that dependency.
 
@@ -316,7 +316,7 @@ Tools:
 1. Authenticate the token and map it to the client id.
 2. Validate `query`, `urls` and `engine` against the tool schema and gatehouse caps. A bad shape is a tool error `invalid`.
 3. Mint a task id: 16 lowercase hex from OS randomness, checked against the metadata for a collision.
-4. Build the webmoat envelope: `v 1`, `taskId`, `client`, `query`, normalized `urls`, `engine`, `budget` from `task.bodyBytes` and `task.answerTokens`, `deadlineMs` from `task.deadlineMs`, `schema: "record-v1"`, `createdAt` now.
+4. Build the webmoat envelope: `v 1`, `taskId`, `client`, `query`, `urls`, `engine`, `budget` from `task.bodyBytes` and `task.answerTokens`, `deadlineMs` from `task.deadlineMs`, `schema: "record-v1"`, `createdAt` now.
 5. Persist metadata `queued`, then POST `/v1/tasks` to the forward target with a 5000 ms timeout.
 6. On 202, persist metadata `running` and poll `GET /v1/tasks/{id}` every `task.pollMs` up to `task.askWaitMs`.
 7. On a done record, fetch it, cache it, mark metadata `done` with the outcome and `read: true`, and return it. The record is consumed.
@@ -353,7 +353,7 @@ A refused admission from the client's side has no record; the metadata is marked
 - Read `forward.webmoatEndpoint` (webmoat's `endpoint.json`) for `pid` and `port`, use `http://127.0.0.1:<port>`, in both modes. The task routes are loopback-trusted; gatehouse reads only the port and never the control token.
 - Envelopes are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection re-reads the endpoint file and retries once. A pid mismatch re-reads. A generation is not present on these files.
-- Gatehouse passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token.
+- Gatehouse passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token. Gatehouse validates envelope shape and caps only; URL normalization and host rejection are webmoat intake rules settled in step 5.
 - No other project implements any part of this client: there is no forwarding endpoint, task-id pass-through duty or start-request trigger outside webmoat and gatehouse, in either mode.
 
 ### cancel
@@ -440,11 +440,11 @@ result: ok
 
 `gatehouse mcp` is the local transport for clients that spawn a process instead of speaking HTTP. It is not supervised by gatehouse and holds no state.
 
-- Resolves the root and config like `run`. Reads `tokens.shimFile` for the raw token and `mcp.port` (a `0.0.0.0` bind is reached on `127.0.0.1`).
+- Resolves the root like `run`, and re-reads the config and `tokens.shimFile` on every `tools/call` for the raw token and `mcp.port` (a `0.0.0.0` bind is reached on `127.0.0.1`).
 - Proxies newline-delimited JSON-RPC from stdin to `POST http://127.0.0.1:<port>/mcp` with the bearer token, and writes the response body to stdout as one line. A notification's 202 writes nothing.
 - The HTTP timeout is `task.askWaitMs` plus 10 s, so an `ask` tool call can complete. Other calls use 10 s.
 - Writes only protocol messages to stdout. Errors go to stderr as one `FAIL <code>: <message>` line. A missing config or shim token exits 3; a refused connection exits 1 with gatehouse address; a 401 exits 1 with `FAIL unauthorized`.
-- The shim token is a normal client token for `tokens.shimClient` (default `local`). The `local` client must exist in webmoat's `clients` map for tasks to pass; the operator adds it. A rotated token applies when the client restarts the shim; the file is read at start.
+- The shim token is a normal client token for `tokens.shimClient` (default `local`). The `local` client must exist in webmoat's `clients` map for tasks to pass; the operator adds it. The config and shim token file are re-read on every `tools/call`, so a rotated token applies without restarting the shim.
 - The shim never logs the token, reads no task content and writes no file.
 
 ## 12. Logging and failure modes
@@ -514,14 +514,16 @@ The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane
 - A reinstall with changed bytes keeps one previous copy, a dry run changes nothing, configs survive reinstall and remove, and install and remove exit 0, 2 or 4 as section 3 states.
 - Plain install registers the `gatehouse-startup` and `gatehouse-ensure` entries running `ensure` only, and a managed install removes them and writes the marker.
 - The stdio shim proxies initialize and a tool call, writes no protocol noise to stdout, exits 3 on a missing token and 1 on a refused connection.
+- A token store write by the CLI reloads a running gatehouse best-effort, prints `reload: skipped` when none runs and `FAIL reload` on failure, and `--out` writes are 0600 with path and prefix only.
+- The stdio shim re-reads config and shim token on every `tools/call`, so a rotated shim token applies without restarting the shim, and missing config or token exits 3.
 - Logs carry no query, URL, answer, token, hash or page text.
 
 ## 15. Open items
 
-- Names and install layout are decided in step 1 of PHASE-0-DISCUSSION.md and integrated here: gatehouse, /mcp, ask, result, installer subcommands on each binary, and no separate deploy binary in version 0.1.0. Step 3 common process shape is decided in step 3 of the same document and integrated here.
+- Names and install layout are decided in step 1 of PHASE-0-DISCUSSION.md and integrated here: gatehouse, /mcp, ask, result, installer subcommands on each binary, and no separate deploy binary in version 0.1.0. Step 3 common process shape is decided in step 3 of the same document and integrated here. Step 4 gatehouse contract is decided in step 4 of the same document and integrated here.
 - How webmoat starts in bridged mode: open pending decision (bridge spec 06 names no start requester). This gatehouse is not a start requester under the current bridge definitions and reads no bridge endpoint.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are initial; measure before fixing them.
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
-- MCP protocol negotiation follows the rmcp SDK versions gatehouse-mcp supports, proven by interop tests in step 4, and remote TLS. Gatehouse answers plain HTTP behind a private link or a terminator.
+- MCP protocol negotiation follows the rmcp SDK versions gatehouse-mcp supports, proven by interop tests in phase 2, and remote TLS. Gatehouse answers plain HTTP behind a private link or a terminator.
 - A daily quota. Task queue quotas stay in webmoat; no daily counter is defined here.
-- The `local` client's host list in webmoat's config and the shim token provisioning at install.
+- The `local` client's host list in webmoat's config, settled with the webmoat contract in step 5. Shim token provisioning is decided in step 4: mint or rotate the shim client with `--out` to the shim file, and the shim re-reads it on every `tools/call`.
