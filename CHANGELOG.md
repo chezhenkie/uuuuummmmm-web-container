@@ -21,3 +21,4 @@
 * Restated the start model on its TTL basis: the bridge starts the relay first as its sleeper front, every other service is stopped by default until a wake or a demand starts it, and expiry values with wake triggers are the open decisions.
 * Stated the on-demand rule without exemptions: container, webmoat and web-agent alike start only on demand in bridged mode and are shut down by the bridge when their time expires, superseding the daemon's current null expiry.
 * Recorded cold start as the initial web ask through the relay lane (`bridge:web`): agent tool posts it, the bridge polls the relay inbox, decides, starts the whole stack and answers on the lane, then shuts the whole stack down at TTL expiry.
+* Recorded cold-start progress answers: hold on while starting locally, and hold on, it will take a while for a stack on a sleeping peer after Wake-on-LAN and a peer-bridge start.
