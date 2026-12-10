@@ -34,6 +34,7 @@ Agents do not call webmoat. The agent reaches `web-agent`; `web-agent` calls the
 webmoat remains an idle child that the bridge stops after its idle window, and `web-agent` stays resident: it is not a start requester and has no TTL, because it retries the frontend server. Keeping webmoat resident would make it a second browser-facing listener, and the bridge specification narrows the listener rule to browser-facing to allow `web-agent`'s MCP listener; the forwarding hop is the smaller cost.
 
 Start order: `web-agent`, the frontend server, webmoat, then the container. Stop runs in reverse: the container is released first, then webmoat stops with the other idle children, and `web-agent` stays resident; the frontend server's expiry remains open in the bridge contract.
+In bridged mode the bridge decides allow or forbid before webmoat starts and records the owner, decision, time and expiry; it keeps no URL, query or result content and reads no webmoat control token. The gate shape is open bridge-side (a static allow list or a per-request grant, and how the bridge sees client identity), so this plan names the decision point only and defines no gate client.
 Standalone has no bridge and no frontend server: `web-agent` calls webmoat directly over loopback, and the OS service manager or the five-minute ensure watchdog starts webmoat, never both.
 
 ## Why the agent stays outside

@@ -323,6 +323,7 @@ The bridge client:
 - Version mismatch, malformed JSON or an unknown error is a typed failure; it is logged with the service id and never retried blindly.
 - The process instance is 16 random hex characters made at start. Every demand and release carries it; a restart makes a new one, and the bridge marks the old record unowned once the old pid and start are dead.
 - The last-resort repair is a direct stop of the definition's container name through the declared `repair` command when the bridge is unreachable while a container is known to be running. It happens once, is logged, and the next demand is preceded by a release attempt.
+- A repeated demand while a batch is active returns the current phase and never reruns the declared start command, because that command replaces a leftover container and would kill a live batch. The Docker or Podman host prerequisite (the Podman machine or Docker Desktop setup) is bridge configuration run before the first container dependent in bridged mode; in standalone mode the same step belongs to this process's own start path.
 
 ### Standalone lifecycle
 
@@ -675,6 +676,10 @@ The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage
 
 The bridge calls no webmoat control route and reads no endpoint token. It starts `run`, stops through `webmoat stop`, reads the lock for readiness and runs `status` off the loop for display; the control endpoint serves the CLI only. There is no wake list, poll or ack on the control endpoint: demand and release are pushed by webmoat on the bridge line protocol, so a relay-style wake endpoint would duplicate that line. A fresh root reaches ready with no model key; the key attaches on `reload` and tasks fail `no_model_key` until then.
 
+The bridge decides allow or forbid before webmoat starts and records the owner, decision, time and expiry; it keeps no URL, query or result content and reads no control token for the gate. Webmoat still screens and owns the batch. The gate shape is open bridge-side (a static allow list or a per-request grant, and how the bridge sees client identity), so no gate client is built here until it settles; the batch and host-list rules in this document do not change either way.
+
+Traffic-integrity hashing, when its wire pin settles, lives inside this binary as a linked library, never as a separate hasher process. Each proxy surface hashes the exact bytes of the segment it sends and verifies the segment it receives in the same streaming pass as the read, copy and write, before parsing or forwarding; a mismatch fails closed with `hash-mismatch` carrying length and a short hash prefix from each side and no payload bytes. A carried content hash additionally lets the final consumer verify a payload that arrives unchanged. No hash field ships here until the pin settles (algorithm, candidate BLAKE3; field names and tag; keying per hop; stream chunk and trailer shape). Additive landing is the design intent on the relay endpoint, but the absent-field enforcement policy is not written yet and neither direction is tested until the pin is implemented, so no compatibility is assumed here in either direction. A hash that arrives from inside the container is untrusted data and is never trusted; any spool manifest is produced and verified inside this binary outside the container. The batch tag is a per-batch selector and proxy password, not a hash key. The egress listener has no verifying peer on the public internet, so hashing tunnel bytes there is telemetry only and never a forwarding gate.
+
 ## 14. Verification checklist
 
 - `check` rejects an unknown field, a missing version, a bad CIDR, a host entry with a path, a key file with `0644` and a definition whose start argv lacks the spool path or the advertised proxy.
@@ -708,4 +713,5 @@ The bridge calls no webmoat control route and reads no endpoint token. It starts
 - More model providers. The model endpoint is one OpenAI-compatible API; another provider needs a small adapter and its own key reference.
 - Parallel pages. The batch is serial; parallelism waits for memory measurements and a per-batch concurrency cap.
 - Digest reproducibility. Untested until the image exists.
+- The traffic-integrity wire pin and the webcontainer gate shape, both open bridge-side. No hash field and no gate client ships until they settle; the standalone first build does not wait on either. Hash hooks are designed into the spool read and write loops and the buffered task and record handlers, with no wire fields.
 - The end-to-end path from `web-agent` through the task envelope to a `record-v1` result: untested until the first live task.

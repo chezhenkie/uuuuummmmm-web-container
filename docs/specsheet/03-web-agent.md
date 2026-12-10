@@ -488,6 +488,8 @@ The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage
 
 No wake poll or ack endpoint is added to the daemon control endpoint. The daemon never calls the bridge; the frontend server pushes the start request on the bridge line protocol when a submit arrives, so a relay-style pulled wake would duplicate that line. A fresh root reaches ready with an empty token store; the first `token mint` creates the store and best-effort reloads the running daemon.
 
+The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane envelope enters this daemon, webmoat, the spool or the container, and agents still reach this daemon over MCP exactly as section 7 specifies. Resource leases sit outside this daemon: the bridge leases two capacity-1 toolchain slots (one on the OpenCode host, one on a peer) and the installed Firefox and ungoogled Chromium on dedicated profiles, each lease carrying an owner, endpoint and expiry, and the next agent gets `busy`. This daemon gets no runtime socket under any lease, and no lease client is defined here. The bridge-to-foton operational snapshot (systems, GPU, provider, token and queue data) is undefined in payload, port, cadence and authentication; no snapshot client is defined in this daemon or in webmoat, and the bridge endpoint file is the local control discovery file and carries no snapshot.
+
 ## 14. Verification checklist
 
 - `token mint` writes one entry, prints the raw token once or the file path, and `tokens.json` contains no raw token.
