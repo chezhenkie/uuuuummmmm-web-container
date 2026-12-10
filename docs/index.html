@@ -311,7 +311,7 @@
     <div class="head">
       <h2>processes: resident and single-shot</h2>
     </div>
-    <p class="note">Two resident daemons own long-lived state; the shim and Firecrawl container live only as long as their client or batch. The bridge is an external process, present only in bridged mode.</p>
+    <p class="note">Two resident daemons own long-lived state; the shim and Firecrawl container live only as long as their client or batch. The bridge is an external process, present only in bridged mode. Bridge-side duties in front of this stack sit outside the drawing: the webcontainer gate decision, the two leased toolchain slots and host browsers (<code>web-agent</code> holds no runtime socket), and the relay lane to the agent, which never enters webmoat, the spool or the container.</p>
     <svg viewBox="0 0 1040 660" role="img" aria-label="Map of the web stack: resident web-agent and webmoat daemons, the per-batch Firecrawl container, the external bridge and frontend server, and the single-shot tools">
       <defs>
         <marker id="procHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -473,7 +473,7 @@
     <div class="head">
       <h2>supervision: bridged mode</h2>
     </div>
-    <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay.</p>
+    <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay. Before webmoat starts the bridge decides allow or forbid for the webcontainer; the gate shape is open bridge-side and no gate client exists here. The Docker or Podman host prerequisite runs as bridge configuration before the first container dependent, and a repeated demand while a batch is active returns the current phase without rerunning the start.</p>
     <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts the frontend server, web-agent, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -535,7 +535,7 @@
     <div class="head">
       <h2>supervision: standalone mode</h2>
     </div>
-    <p class="note">No bridge and no frontend server. One starter runs the daemons; webmoat owns the Firecrawl container.</p>
+    <p class="note">No bridge and no frontend server. One starter runs the daemons; webmoat owns the Firecrawl container. The Docker or Podman host prerequisite belongs to webmoat's own start path here.</p>
     <svg viewBox="0 0 1040 440" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure watchdog starts web-agent and webmoat, and webmoat owns the Firecrawl container">
       <defs>
         <marker id="supSoloHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -658,12 +658,12 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
           <td style="padding:8px 10px 8px 0">resident, external, optional</td>
-          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task.</td>
+          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task. Decides allow or forbid for the webcontainer before webmoat starts, shape open. Leases two capacity-1 toolchain slots and the host Firefox and ungoogled Chromium; <code>web-agent</code> gets no runtime socket. Relay 0.7.9 lane and <code>frontAsleep</code> are live relay-side and never enter this stack.</td>
         </tr>
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>frontend server</code></td>
           <td style="padding:8px 10px 8px 0">external, TTL open</td>
-          <td style="padding:8px 0">Browser entry and browser-facing edge; sends the start request and forwards tasks to webmoat. Separate project.</td>
+          <td style="padding:8px 0">Browser entry and browser-facing edge; sends the start request and forwards tasks to webmoat. Separate project. The bridge-to-foton operational snapshot payload, port, cadence and authentication are undefined.</td>
         </tr>
       </tbody>
     </table>
@@ -681,7 +681,7 @@
     <div class="head">
       <h2>crates: shared, webmoat and web-agent</h2>
     </div>
-    <p class="note"><code>web-deploy</code> is proposed; it links only <code>core</code> and <code>definition</code>, so the installer cannot reach a task, key or spool. The crate split is open.</p>
+    <p class="note"><code>web-deploy</code> is proposed; it links only <code>core</code> and <code>definition</code>, so the installer cannot reach a task, key or spool. The crate split is open. Traffic-integrity hash hooks are designed into the bridge, spool, egress and task intake surfaces in the same pass as the copy, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts.</p>
     <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared core, control, wire and definition crates, the webmoat feature crates, and the web-agent feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
