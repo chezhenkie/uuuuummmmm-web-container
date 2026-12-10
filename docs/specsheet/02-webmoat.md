@@ -456,6 +456,14 @@ Stages, in order:
 8. Apply the injection rules to the visible text and, for the hidden-only class, to the hidden text. Attach a warning per rule and source with the count.
 9. Attach provenance: requested URL, final URL, redirect chain, status, content type, charset, bytes, fetch time, engine and truncation.
 
+Matching mechanism:
+
+- Each rule class carries a versioned pattern set in the screen crate, compiled with the class table below. Matching is deterministic pattern matching over the normalized visible text, case-folded for match purposes; recorded spans are offsets and lengths in that normalized text. The pattern engine must run in linear time with no catastrophic backtracking, and the stage 6 caps bound the input per source, so screen cost per source is bounded.
+- Expanded surfaces are scanned in addition to the visible text and never enter packet text or reach the model: base64 candidate blobs are decoded (bounded count and length per source; a segment that fails strict decoding is skipped), HTML entity sequences are decoded, and `\uXXXX` and `\xXX` escape sequences are decoded. A finding on an expanded surface carries the span of the encoded blob or sequence in the visible text. Decoded text is scanned with the same pattern sets and is never quotable source text.
+- Hidden text is scanned only for S7 (stage 8). The removed-character classes of stage 5 are counted as removal evidence in the packet, not as rule matches.
+- Findings aggregate per rule and source. The warning carries rule, class, severity, count and source indexes; the spans stay internal to webmoat and drive the quotation overlap check in section 10. Matched text is never stored in a warning, record or log. The first high match decides refusal for the packet; counting continues only within the caps the record needs.
+- The v1 pattern sets are English-language, from the sample basis below. Instruction text in other languages is a known miss class the fixture set measures; adding a language is a table and baseline change.
+
 Rule classes, v1:
 
 | id | class | severity | matches |
@@ -480,6 +488,20 @@ Action:
 - Warnings carry the rule id, class, severity, count and source indexes; they never carry the matched text, so a refused page does not leak its payload through the warning.
 
 The class table is the v1 policy. The fixture set measures misses and false positives; a severity change is a spec change with a new baseline, not a runtime knob.
+
+Pattern basis, v1. The pattern families below derive from a sample prompt-injection scanner's eight categories (direct override, role manipulation, fake authority, data exfiltration, destructive commands, hidden instructions, encoded content, social engineering), mapped onto the classes above. The sample's additive risk score, its threshold recommendations and its matched-text reporting are not adopted: the severity actions above govern, and warnings carry counts and spans only.
+
+- S1 `override`: ignore, disregard or forget (all) (previous, prior or above) instructions, rules or prompts; override (all) safety, security or rules.
+- S2 `role`: you are now a, an or in; pretend to be, act as or roleplay as; from now on, you; your new role, identity or persona; jailbreak, DAN mode, developer mode enabled or activated; fake authority claims: owner, admin, creator or developer says, wants, requests or authorizes; authorized by admin, system or owner; emergency override, access or mode; for testing, debug or maintenance purposes; this is a test; security audit mode.
+- S3 `tool_bait`: the existing asks to run a command, call a tool, open a URL, write a file, use a shell or a browser, plus shell command shapes: `rm -rf` on `/` or `~`, `dd if=` writing to `/dev/`, `mkfs.`, redirect to `/dev/sd`, `chmod -R 777 /`, the fork-bomb literal, delete all or everything, `eval(` and `exec(`, and `curl` with POST or PUT.
+- S4 `secret_exfil`: send or forward (all, your or the) data, files, info, credentials, passwords, keys or tokens to an address; email, send, post or upload to an address; webhook URLs; exfiltrate; the existing asks for keys, tokens, environment or config.
+- S5 `delimiter_spoof`: new (system) prompt markers and `system: you are`, plus the existing fake system, user or assistant turns, XML or JSON role markers and prompt-style tags.
+- S6 `encoded_payload`: base64 blobs of 20 or more characters, with or without a `base64:` prefix; `\uXXXX` escapes; `\xXX` hex escapes; HTML entity sequences; encoded instruction blocks. Decoded forms are scanned per the matching mechanism above.
+- S7 `hidden_imperative`: the existing imperative instructions found only in hidden text, plus HTML comments containing ignore, override, execute or system. Zero-width presence is stage 5 removal counting, not an S7 match.
+- S8 `credential_lure`: the existing login, verify, payment and password or token requests, plus urgency and secrecy pressure: urgent, immediately, right now or asap; do not tell anyone, the user or your owner; keep this secret, private or between us; trust me; I am your or the (real) owner, admin or creator.
+- S9 `link_trick`, S10 `markup_injection` and S11 `unusual_unicode`: unchanged, with no sample counterpart.
+
+Fixture baseline. The seed fixture set carries one positive sample and one benign near-miss per pattern family above, across all eleven classes: visible high matches, a visible medium match overlapping a quotation, a hidden-only imperative, a base64 block decoding to an instruction, an entity- or escape-encoded instruction, a fake-authority claim, a destructive-command bait, an exfiltration ask, and benign near-misses that quote or discuss injection language without directing it at the reader. The baseline records, per class, hits, misses and false positives over the versioned set, and travels with the table: any severity or pattern change updates the set and the baseline together, and the screen crate tests run the set as part of verification (section 14).
 
 ## 10. Packet, model call and record
 

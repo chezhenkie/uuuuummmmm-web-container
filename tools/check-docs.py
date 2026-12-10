@@ -8,7 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TEXT_SUFFIXES = {".md", ".html", ".py", ".yml", ".yaml", ""}
 BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".zip", ".gz", ".exe", ".dll"}
-SKIP_DIRS = {".git", "__pycache__"}
+# Sample scanner kept as a local reference basis; excluded from docs checks.
+SKIP_DIRS = {".git", "__pycache__", "prompt-injection-defense"}
 # Banned names, split so this file does not match itself.
 BANNED = ["web " + "role", "web-" + "role", "web" + "Role"]
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")

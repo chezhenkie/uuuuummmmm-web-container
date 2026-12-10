@@ -11,3 +11,4 @@
 * Repository layout: license, changelog, ignore and attribute rules, a docs check script, and a CI workflow that runs it.
 * Synced to relay 0.7.9 and the bridge lane: the webcontainer allow-or-forbid decision before webmoat starts, the repeated-demand rule, toolchain and host-browser resource leases, and the traffic-integrity constraints for webmoat, with no gate client and no hash field built.
 * Absorbed the two agent sync notes (relay 0.7.9 lane detail, bridge data matrix, per-surface traffic-integrity rules and build order) into the agent notes, and deleted the note files.
+* Fleshed out the screening mechanism in spec 02 section 9 (matching, decode expansion, spans and counts, fixture baseline) from the sample prompt-injection scanner's pattern families, mapped onto S1 to S11 with severities and actions unchanged.
