@@ -1,4 +1,4 @@
-# Firecrawl container specification
+# 04-firecrawl-container.md - Firecrawl container specification
 
 The container is the untrusted zone. It runs Firecrawl, which includes Playwright, with ungoogled Chromium and Firefox. One container serves one batch. Docker or Podman runs it from the commands in the container definition.
 
@@ -49,7 +49,7 @@ The Playwright service is Firecrawl's `apps/playwright-service-ts`, patched only
    - `engine: "chromium"` calls `POST http://127.0.0.1:3002/v2/scrape`;
    - `engine: "firefox"` calls `POST http://127.0.0.1:3001/scrape`;
    - the body is `{"url": <url>, "formats": ["html"], "onlyMainContent": false, "waitFor": 1000, "timeout": <remaining ms, at most 30000>}`.
-4. Map the response to the result envelope in `docs/webmoat-spec.md` section 7: `body` is the returned HTML, `charset` is `utf-8`, `finalUrl` and `statusCode` come from Firecrawl metadata, `bytes` is the HTML byte count, `fetchedAt` is now. Firecrawl reports the final URL, not the redirect chain; `redirects` holds that one URL.
+4. Map the response to the result envelope in `docs/specsheet/02-webmoat.md` section 7: `body` is the returned HTML, `charset` is `utf-8`, `finalUrl` and `statusCode` come from Firecrawl metadata, `bytes` is the HTML byte count, `fetchedAt` is now. Firecrawl reports the final URL, not the redirect chain; `redirects` holds that one URL.
 5. Extract hidden text from the HTML with cheerio and write it to `hidden`.
 6. Check the body against the task's `budget.bodyBytes`; an oversized body is `error` code `oversize`. Check the result against the 16 MiB spool cap.
 7. Write `out/<task-id>.json.part` and rename it atomically. Update `/run/webmoat/heartbeat` every 2 s.

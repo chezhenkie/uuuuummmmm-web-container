@@ -1,6 +1,6 @@
-# webmoat specification
+# 02-webmoat.md - webmoat specification
 
-Status: design specification. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `unified-internet-container.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
+Status: design specification. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `01-system-plan.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
 
 ## 1. Place in the stack
 
@@ -702,7 +702,7 @@ The bridge calls no webmoat control route and reads no endpoint token. It starts
 
 ## 15. Open items
 
-- The container image, capture settings and healthcheck are in `docs/firecrawl-container.md`. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the build smoke test writes one PNG per engine.
+- The container image, capture settings and healthcheck are in `docs/specsheet/04-firecrawl-container.md`. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the build smoke test writes one PNG per engine.
 - The screen rule table and the fixture baseline. The v1 severities are a policy proposal; at least twenty samples across S1 to S11 will tune them.
 - Quota values: `pendingMax` 16, `queue.maxPending` 64, `batch.maxTasks` 8, `batch.maxMs` 600000. Measure before fixing them.
 - More model providers. The model endpoint is one OpenAI-compatible API; another provider needs a small adapter and its own key reference.

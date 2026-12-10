@@ -2,7 +2,7 @@
 
 Status: findings for the architecture discussion. No decision is taken here and no specification is changed by this audit. Names are plain in this repository: the frontend's server process is the frontend server.
 
-Scope: the specifications in this repository (`docs/webmoat-spec.md`, `docs/web-agent-spec.md`, `docs/unified-internet-container.md`, `docs/firecrawl-container.md`), the published map (`docs/index.html`), and the bridge contract this stack answers to (definitions, lifecycle, and the web stack chapter). Nothing here runs yet, so every finding is about the design on paper, not about observed behaviour.
+Scope: the specifications in this repository (`docs/specsheet/02-webmoat.md`, `docs/specsheet/03-web-agent.md`, `docs/specsheet/01-system-plan.md`, `docs/specsheet/04-firecrawl-container.md`), the published map (`docs/index.html`), and the bridge contract this stack answers to (definitions, lifecycle, and the web stack chapter). Nothing here runs yet, so every finding is about the design on paper, not about observed behaviour.
 
 ## Binary and process count
 

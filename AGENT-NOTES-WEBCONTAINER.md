@@ -31,7 +31,7 @@ Agent to `web-agent` over MCP, then to the frontend server for the start request
 
 - The frontend server owns the local task-forwarding endpoint: transport, endpoint file, body caps, cancellation and task id. This interface belongs to `fotonfrontend-proj`.
 - `web-agent` passes the client id; the frontend server passes it unchanged; the bridge never sees it. The frontend server forwards the task and the record without filtering or rewriting.
-- The envelope, fixed in `docs/webmoat-spec.md` section 5: v, task id, client, query, URLs, engine, budget, deadline, schema and createdAt. The agent sets the query, the URLs and the engine; `web-agent` sets the ids and clamps the budget and deadline. URLs are required; a query without URLs is invalid.
+- The envelope, fixed in `docs/specsheet/02-webmoat.md` section 5: v, task id, client, query, URLs, engine, budget, deadline, schema and createdAt. The agent sets the query, the URLs and the engine; `web-agent` sets the ids and clamps the budget and deadline. URLs are required; a query without URLs is invalid.
 - `ask` waits `task.askWaitMs`, 60 s by default, and returns the record or the task id and state. `result` reads by task id. The stdio shim uses the same schema. `web-agent cancel <task-id>` forwards a cancel: a queued task is removed, a running task is marked and cancelled when it finishes or reaches its deadline.
 
 ## Queue and quotas
@@ -51,7 +51,7 @@ Agent to `web-agent` over MCP, then to the frontend server for the start request
 
 ## Container lifecycle
 
-- One container per batch. In bridged mode the bridge runs the declared start command when a batch starts; in standalone mode webmoat runs the same command. The image is specified in `docs/firecrawl-container.md`.
+- One container per batch. In bridged mode the bridge runs the declared start command when a batch starts; in standalone mode webmoat runs the same command. The image is specified in `docs/specsheet/04-firecrawl-container.md`.
 - The container definition carries the Docker or Podman argv, image digest, name, spool mounts (`in/` read-only, `out/` writable), network, proxy environment and limits; no secret and no host list. The bridge runs the declared commands and implements no runtime API.
 - Spool caps: 32 KiB per request, 1 KiB for the batch file, 16 MiB per result (body plus envelope); the body default is 4 MiB.
 - Readiness is the declared health probe equal to `healthy`; a missing container is absent. Timing: interval 5 s, timeout 2 s, start period 10 s, retries 3, readyTimeout 15000. The image's HEALTHCHECK reads a tmpfs heartbeat and `/spool/in`; it does not render.

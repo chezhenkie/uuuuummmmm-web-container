@@ -1,4 +1,4 @@
-# webmoat stack: system plan
+# 01-system-plan.md - system plan
 
 One Firecrawl container, run by Docker or Podman, holds everything which touches the public internet: Firecrawl, Playwright, ungoogled Chromium and a Firefox build. Firecrawl is the crawler and includes Playwright; Playwright drives the two browsers. The container holds no agent, model key, credential, screen code, task record or trusted logic.
 webmoat, a single Rust binary outside the container, owns the credentials, the screen, the model calls and the only route out. An agent-facing daemon, `web-agent`, owns the MCP entry, admission and task records.
@@ -77,7 +77,7 @@ webmoat and `web-agent` are specified in their own documents. This one describes
 
 Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. Its API and worker run on Node.js; its Playwright service, Redis, RabbitMQ and PostgreSQL run inside. A fixed entrypoint script reads task files in order, submits each task to Firecrawl, writes the result and waits for the end marker, then exits. It makes no decisions and holds no state.
 
-The image is specified in `docs/firecrawl-container.md`.
+The image is specified in `docs/specsheet/04-firecrawl-container.md`.
 
 The test suite runs a fixture backend that returns recorded pages; it never enters the shipped image.
 
@@ -251,5 +251,5 @@ A process the bridge did not start is reported unowned and is not adopted. Bridg
 
 ## Open items
 
-The open items are names and install layout, the architecture and crate split, the frontend server forwarder, digest reproducibility, the screen fixture baseline, and quota values. `docs/firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the build smoke test writes PNGs.
-The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `webmoat-spec.md` and `web-agent-spec.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md`; bridge spec 10 is the relay control line only and adds no route to this stack.
+The open items are names and install layout, the architecture and crate split, the frontend server forwarder, digest reproducibility, the screen fixture baseline, and quota values. `docs/specsheet/04-firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the build smoke test writes PNGs.
+The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `02-webmoat.md` and `03-web-agent.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md`; bridge spec 10 is the relay control line only and adds no route to this stack.

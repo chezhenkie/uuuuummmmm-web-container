@@ -1,4 +1,4 @@
-# Playwright with ungoogled Chromium and Firefox
+# 05-browser-runtime.md - Playwright with ungoogled Chromium and Firefox
 
 Playwright (https://github.com/microsoft/playwright) controls a browser over the Chrome DevTools Protocol (https://chromedevtools.github.io/devtools-protocol/). Any Chromium based build that implements the protocol can serve as the target, including ungoogled Chromium, which is Chromium built without Google services and proprietary components. With such a browser present, Playwright needs no browser download of its own.
 Firecrawl uses this browser stack inside a Docker or Podman container. Firecrawl, Playwright, ungoogled Chromium and Firefox run only inside that container; no host process runs them.

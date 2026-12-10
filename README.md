@@ -8,12 +8,13 @@ Screened web access for agents. An agent sends `web-agent` a question and up to 
 
 ## Documents
 
-- [webmoat specification](docs/webmoat-spec.md)
-- [web-agent specification](docs/web-agent-spec.md)
-- [Firecrawl container specification](docs/firecrawl-container.md)
+- [specsheet overview](docs/specsheet/00-overview.md)
+- [webmoat specification](docs/specsheet/02-webmoat.md)
+- [web-agent specification](docs/specsheet/03-web-agent.md)
+- [Firecrawl container specification](docs/specsheet/04-firecrawl-container.md)
 - [decision record](AGENT-NOTES-WEBCONTAINER.md)
-- [system plan](docs/unified-internet-container.md)
-- [browser runtime note](docs/playwright-ungoogled-chromium.md)
+- [system plan](docs/specsheet/01-system-plan.md)
+- [browser runtime note](docs/specsheet/05-browser-runtime.md)
 - [architecture audit](audit/architecture-audit.md)
 
 ## Checks

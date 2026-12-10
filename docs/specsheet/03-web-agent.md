@@ -1,6 +1,6 @@
-# web-agent specification
+# 03-web-agent.md - web-agent specification
 
-Status: design specification. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `unified-internet-container.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `webmoat-spec.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no daemon control route and reads no daemon control token.
+Status: design specification. Design only; nothing here runs. This document is the normative home for the agent-facing daemon. `01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no daemon control route and reads no daemon control token.
 `web-agent` is the current name; the naming step may rename it across the bridge, the installer and these documents.
 
 ## 1. Place in the stack
@@ -301,7 +301,7 @@ Tools:
 - A tool error is `{"content":[{"type":"text","text":"<json>"}],"isError":true}` with `{"error":{"code","message","details"}}`. Codes: `invalid`, `busy`, `host_denied`, `not_found`, `lost`, `unavailable`, `internal`. `details` may carry `retryAfterMs`, `deniedHosts`, `taskId` or `reason`; it never carries page content.
 - A malformed JSON-RPC request, a missing `name` or a non-object `arguments` is a JSON-RPC `-32602` error. A well-formed `tools/call` whose arguments fail the tool's schema is a tool result with `isError: true` and code `invalid`.
 - The `ask` input has no client, task id, budget or deadline. The daemon supplies the client from the token, mints the task id, and sets the budget and deadline from its config. An unknown argument is `invalid`.
-- The record text is the v1 record from `webmoat-spec.md`, unchanged: `v`, `taskId`, `client`, `outcome`, `reason`, `answer`, `quotes`, `sources`, `warnings`, `partial`, `createdAt`, `elapsedMs`.
+- The record text is the v1 record from `02-webmoat.md`, unchanged: `v`, `taskId`, `client`, `outcome`, `reason`, `answer`, `quotes`, `sources`, `warnings`, `partial`, `createdAt`, `elapsedMs`.
 - The stdio shim uses the same JSON-RPC and tool schemas.
 
 ## 7. Task flow
