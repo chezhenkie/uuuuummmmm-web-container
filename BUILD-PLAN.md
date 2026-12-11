@@ -31,6 +31,8 @@ Create the Cargo workspace at the repository root with workspace files only at t
 
 Evidence: both binaries start, report ready, stop cleanly and refuse a second instance; the spec 02 and spec 03 process-form checklist items pass.
 
+Phase 1 is built: the workspace skeleton and both process forms are in the tree, cargo test is green including per-binary process-form integration tests, and the scratch-root evidence run (managed install, lock ready, second run exit 4, status exit 0, clean stop, ensure managed and started, reinstall keeping config) passes for both binaries. Phase 2 builds the task features next.
+
 ## Phase 2: standalone stack
 
 `gatehouse` first, then webmoat; the container lifecycle in this phase runs from the declared definition by webmoat itself.

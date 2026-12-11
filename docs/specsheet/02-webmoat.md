@@ -1,6 +1,6 @@
 # 02-webmoat.md - webmoat specification
 
-Status: design specification. Design only; nothing here runs. This document is the normative home for webmoat's behaviour. `01-system-plan.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
+Status: design specification. Phase 1 process form is built (root, lock, endpoint, strict config, status, stop, ensure, installer); task intake, queue, spool lifecycle, egress protocol, screen, and model call land in Phase 2. This document is the normative home for webmoat's behaviour. `01-system-plan.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions. The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
 
 ## 1. Place in the stack
 

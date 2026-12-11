@@ -1,6 +1,6 @@
 # 03-gatehouse.md - gatehouse specification
 
-Status: design specification. Design only; nothing here runs. This document is the normative home for gatehouse. `01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
+Status: design specification. Phase 1 process form is built (root, lock, endpoint, strict config, status, stop, ensure, installer, token store load, MCP wire skeleton); token CLI, MCP ask and result over rmcp, the forward client, and the task flow land in Phase 2. This document is the normative home for gatehouse. `01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
 `gatehouse` is the decided name. The bridge spec 02 definition carries the same name.
 
 ## 1. Place in the stack

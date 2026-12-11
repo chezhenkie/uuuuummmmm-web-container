@@ -1,0 +1,10 @@
+[package]
+name = "webstack-definition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bridge definition builders and container definition checks"
+
+[dependencies]
+serde_json = { workspace = true }
+webstack-core = { path = "../webstack-core" }

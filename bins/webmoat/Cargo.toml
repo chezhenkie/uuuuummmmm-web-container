@@ -1,0 +1,23 @@
+[package]
+name = "webmoat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "webmoat: screened web access outside the container, spool and egress owner"
+
+[[bin]]
+name = "webmoat"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { workspace = true }
+reqwest = { workspace = true }
+webstack-core = { path = "../../crates/webstack-core" }
+webstack-wire = { path = "../../crates/webstack-wire" }
+webstack-definition = { path = "../../crates/webstack-definition" }
+webstack-control = { path = "../../crates/webstack-control" }
+webmoat-spool = { path = "../../crates/webmoat-spool" }
+webmoat-egress = { path = "../../crates/webmoat-egress" }

@@ -1,0 +1,25 @@
+[package]
+name = "gatehouse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "gatehouse: MCP entry, client tokens, admission and task records"
+
+[[bin]]
+name = "gatehouse"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { workspace = true }
+reqwest = { workspace = true }
+webstack-core = { path = "../../crates/webstack-core" }
+webstack-wire = { path = "../../crates/webstack-wire" }
+webstack-definition = { path = "../../crates/webstack-definition" }
+webstack-control = { path = "../../crates/webstack-control" }
+gatehouse-tokens = { path = "../../crates/gatehouse-tokens" }
+gatehouse-tasks = { path = "../../crates/gatehouse-tasks" }
+gatehouse-forward = { path = "../../crates/gatehouse-forward" }
+gatehouse-mcp = { path = "../../crates/gatehouse-mcp" }

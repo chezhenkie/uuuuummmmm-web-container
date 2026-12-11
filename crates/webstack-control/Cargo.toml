@@ -1,0 +1,15 @@
+[package]
+name = "webstack-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Common process form: root, lock, endpoint, control client, ensure, installer"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { workspace = true }
+reqwest = { workspace = true }
+webstack-core = { path = "../webstack-core" }
+webstack-wire = { path = "../webstack-wire" }

@@ -1,0 +1,550 @@
+//! webmoat binary: run, status, stop, ensure, reload, cancel, check,
+//! install, remove, version. webmoat holds the model keys, screens
+//! returned bytes, makes model calls, owns the spool, and runs the
+//! container only route out (features land in Phase 2). The bridge is
+//! its only correspondent in bridged mode; this binary never reads a
+//! sibling project file and carries no sibling interface.
+
+mod config;
+mod server;
+
+use config::{cross_check, load_config, resolve_key, validate, WebmoatConfig};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use webstack_control::{fetch_snapshot, read_endpoint, InstallerSpec};
+use webstack_core::{
+    count_residue, current_exe, display, exe_matches_instance, last_log_line, pid_alive,
+    resolve_root,
+};
+
+const BIN: &str = "webmoat";
+const LOCK_NAME: &str = "webmoat.lock";
+const MARKER: &str = "webmoat-managed.json";
+const HOME_VAR: &str = "WEBMOAT_HOME";
+const USAGE: &str = "usage: webmoat run|status|stop|ensure|reload|cancel|check|install|remove|version [--config <path>] [--bridge-endpoint <path>] [--no-autostart] [--dry-run]";
+
+#[derive(Default)]
+struct Parsed {
+    config: Option<PathBuf>,
+    bridge_endpoint: Option<PathBuf>,
+    no_autostart: bool,
+    dry_run: bool,
+    positionals: Vec<String>,
+}
+
+fn parse_flags(args: &[String], allow_bridge: bool) -> Result<Parsed, ()> {
+    let mut out = Parsed::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" => {
+                i += 1;
+                let v = args.get(i).ok_or(())?;
+                out.config = Some(PathBuf::from(v));
+            }
+            "--bridge-endpoint" if allow_bridge => {
+                i += 1;
+                let v = args.get(i).ok_or(())?;
+                out.bridge_endpoint = Some(PathBuf::from(v));
+            }
+            "--no-autostart" => out.no_autostart = true,
+            "--dry-run" => out.dry_run = true,
+            other if other.starts_with("--") => return Err(()),
+            other => out.positionals.push(other.to_string()),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn usage_err() -> i32 {
+    eprintln!("{USAGE}");
+    2
+}
+
+fn main() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let code = runtime.block_on(async_main());
+    std::process::exit(code);
+}
+
+async fn async_main() -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(verb) = args.first() else {
+        return usage_err();
+    };
+    let rest = &args[1..];
+    // Phase 2 verbs answer usage for now; the blocklist CLI is operator
+    // policy in Phase 2 per spec 02 section 8.
+    if verb == "blocklist" {
+        return usage_err();
+    }
+    let allow_bridge = verb == "run";
+    let parsed = match parse_flags(rest, allow_bridge) {
+        Ok(p) => p,
+        Err(()) => return usage_err(),
+    };
+    if verb == "version" {
+        if parsed.config.is_some() || !parsed.positionals.is_empty() || parsed.no_autostart || parsed.dry_run {
+            return usage_err();
+        }
+        println!("webmoat 0.1.0");
+        return 0;
+    }
+    let root = resolve_root(HOME_VAR, BIN, parsed.config.as_deref());
+    let config_path = parsed
+        .config
+        .clone()
+        .unwrap_or_else(|| root.join("config.json"));
+    match verb.as_str() {
+        "run" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            server::run_main(root, config_path, parsed.bridge_endpoint).await
+        }
+        "status" => {
+            if parsed.no_autostart || parsed.dry_run || parsed.bridge_endpoint.is_some() || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            print_status(&root, &config_path).await
+        }
+        "stop" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            webstack_control::stop_instance(&root, LOCK_NAME, BIN).await
+        }
+        "ensure" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            webstack_control::ensure_instance(&root, BIN, LOCK_NAME, MARKER).await
+        }
+        "reload" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            webstack_control::reload_instance(&root, LOCK_NAME, BIN).await
+        }
+        "cancel" => {
+            if parsed.no_autostart || parsed.dry_run || parsed.positionals.len() != 1 {
+                return usage_err();
+            }
+            cancel_task(&root, &parsed.positionals[0]).await
+        }
+        "check" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            do_check(&root, &config_path)
+        }
+        "install" => {
+            if !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            let spec = installer_spec();
+            webstack_control::run_install(&spec, &root, &config_path, parsed.no_autostart, parsed.dry_run).await
+        }
+        "remove" => {
+            if parsed.no_autostart || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            let spec = installer_spec();
+            webstack_control::run_remove(&spec, &root, parsed.dry_run).await
+        }
+        _ => usage_err(),
+    }
+}
+
+async fn cancel_task(root: &Path, task_id: &str) -> i32 {
+    let Some(endpoint) = read_endpoint(root) else {
+        return 3;
+    };
+    if !pid_alive(endpoint.pid) {
+        return 3;
+    }
+    let url = format!(
+        "http://127.0.0.1:{}/v1/tasks/{task_id}/cancel",
+        endpoint.port
+    );
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return 4,
+    };
+    match client.post(&url).json(&json!({})).send().await {
+        Ok(resp) => match resp.status().as_u16() {
+            200 => 0,
+            409 => 1,
+            _ => 4,
+        },
+        Err(_) => 4,
+    }
+}
+
+fn load_validated(config_path: &Path) -> Result<WebmoatConfig, webstack_core::FieldError> {
+    load_config(config_path).and_then(|c| validate(&c).map(|()| c))
+}
+
+fn do_check(root: &Path, config_path: &Path) -> i32 {
+    let cfg = match load_validated(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("FAIL {e}");
+            return 2;
+        }
+    };
+    if let Err(e) = cross_check(&cfg, root) {
+        eprintln!("FAIL {e}");
+        return 2;
+    }
+    let spool = cfg.spool_abs(root);
+    if !webmoat_spool::layout_writable(&spool) {
+        eprintln!("FAIL spool.path: spool {} is missing or unwritable", display(&spool));
+        return 2;
+    }
+    let config_dir = config_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let key = match resolve_key(&cfg, &config_dir) {
+        Ok(k) => if k.is_some() { "present" } else { "missing" },
+        Err(e) => {
+            eprintln!("FAIL {e}");
+            return 2;
+        }
+    };
+    if root_outside_localappdata(root) {
+        eprintln!("WARN root {} is outside LOCALAPPDATA", display(root));
+    }
+    println!("root {}", display(root));
+    println!("config {} ok", display(config_path));
+    println!("spool {}", display(&spool));
+    println!("definition {}", display(&cfg.definition_abs(root)));
+    println!("clients {}", cfg.clients.len());
+    println!("egress {} advertise {}", cfg.egress.bind, cfg.egress.advertise);
+    println!("model {} key={key}", cfg.model.name);
+    0
+}
+
+fn root_outside_localappdata(root: &Path) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return false;
+    };
+    let root_s = root.display().to_string().to_lowercase();
+    !root_s.starts_with(&local.to_lowercase())
+}
+
+async fn print_status(root: &Path, config_path: &Path) -> i32 {
+    let mut resolved = true;
+    let mut rows: Vec<String> = Vec::new();
+    rows.push(format!("binary {} 0.1.0", display(&current_exe())));
+    rows.push(format!("root {}", display(root)));
+
+    let cfg_result = load_validated(config_path).and_then(|c| {
+        cross_check(&c, root).map(|()| c)
+    });
+    let cfg: Option<WebmoatConfig> = match &cfg_result {
+        Ok(c) => {
+            rows.push(format!("config {} ok", display(config_path)));
+            Some(c.clone())
+        }
+        Err(e) => {
+            rows.push(format!("config {} invalid {}", display(config_path), e.field));
+            resolved = false;
+            // Keep a parsed config for row values when only the
+            // definition cross-check failed.
+            load_validated(config_path).ok()
+        }
+    };
+    if cfg_result.is_err() && !config_path.exists() {
+        // load_validated already reported the field; keep the row shape
+        // counted incomplete through resolved=false above.
+        rows.pop();
+        rows.push(format!("config {} missing", display(config_path)));
+    }
+
+    // Lock row.
+    let lock_path = root.join(LOCK_NAME);
+    let mut lock_live_now = false;
+    match webstack_control::read_lock(&lock_path) {
+        Ok(lock) => {
+            if pid_alive(lock.pid) && exe_matches_instance(Path::new(&lock.exe), root, BIN) {
+                lock_live_now = true;
+                rows.push(format!(
+                    "lock {} pid={} alive phase={}",
+                    display(&lock_path),
+                    lock.pid,
+                    lock.phase
+                ));
+            } else {
+                rows.push(format!("lock {} stale pid={}", display(&lock_path), lock.pid));
+                resolved = false;
+            }
+        }
+        Err(_) => {
+            if lock_path.exists() {
+                rows.push(format!("lock {} stale", display(&lock_path)));
+                resolved = false;
+            } else {
+                rows.push(format!("lock {} absent", display(&lock_path)));
+            }
+        }
+    }
+
+    // Endpoint and snapshot.
+    let endpoint_path = webstack_control::endpoint_path(root);
+    let mut snapshot: Option<serde_json::Value> = None;
+    match read_endpoint(root) {
+        Some(endpoint) => {
+            snapshot = fetch_snapshot(&endpoint, 500).await;
+            if snapshot.is_some() {
+                rows.push(format!(
+                    "endpoint {} port={} listening",
+                    display(&endpoint_path),
+                    endpoint.port
+                ));
+            } else {
+                rows.push(format!(
+                    "endpoint {} port={} unreachable",
+                    display(&endpoint_path),
+                    endpoint.port
+                ));
+                if lock_live_now {
+                    resolved = false;
+                }
+            }
+        }
+        None => {
+            rows.push(format!("endpoint {} missing", display(&endpoint_path)));
+            if lock_live_now {
+                resolved = false;
+            }
+        }
+    }
+
+    // Listener row.
+    match &cfg {
+        Some(c) => {
+            if snapshot.is_some() {
+                rows.push(format!("listener {} bound", c.egress.bind));
+            } else {
+                rows.push(format!("listener {} unbound", c.egress.bind));
+            }
+        }
+        None => {
+            rows.push("listener unknown".to_string());
+            resolved = false;
+        }
+    }
+
+    // Spool row.
+    match &cfg {
+        Some(c) => {
+            let spool = c.spool_abs(root);
+            let writable = webmoat_spool::in_dir(&spool).is_dir()
+                && webmoat_spool::out_dir(&spool).is_dir();
+            rows.push(format!(
+                "spool {} in={} out={} {}",
+                display(&spool),
+                webmoat_spool::count_entries(&webmoat_spool::in_dir(&spool)),
+                webmoat_spool::count_entries(&webmoat_spool::out_dir(&spool)),
+                if writable { "writable" } else { "unwritable" }
+            ));
+            if !writable {
+                resolved = false;
+            }
+        }
+        None => rows.push("spool unknown".to_string()),
+    }
+
+    // Queue row.
+    let (pending, clients) = match &snapshot {
+        Some(s) => (
+            s.pointer("/queue/pending").and_then(serde_json::Value::as_u64).unwrap_or(0),
+            s.pointer("/queue/clients").and_then(serde_json::Value::as_u64).unwrap_or(0),
+        ),
+        None => (0, cfg.as_ref().map(|c| c.clients.len() as u64).unwrap_or(0)),
+    };
+    rows.push(format!("queue pending={pending} clients={clients} batch=none"));
+
+    rows.push("container absent".to_string());
+
+    // Bridge row.
+    let bridge = snapshot
+        .as_ref()
+        .and_then(|s| s.get("bridgeEndpoint"))
+        .and_then(serde_json::Value::as_str);
+    match bridge {
+        Some(p) => rows.push(format!("bridge {p} present")),
+        None => rows.push("bridge none".to_string()),
+    }
+
+    // Model row.
+    match &cfg {
+        Some(c) => {
+            let config_dir = config_path
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("."));
+            match resolve_key(c, &config_dir) {
+                Ok(Some(_)) => rows.push(format!("model {} key=present", c.model.name)),
+                Ok(None) => rows.push(format!("model {} key=missing", c.model.name)),
+                Err(_) => {
+                    rows.push(format!("model {} key=invalid", c.model.name));
+                    resolved = false;
+                }
+            }
+        }
+        None => {
+            rows.push("model unknown key=unknown".to_string());
+            resolved = false;
+        }
+    }
+
+    if webstack_definition::runtime_present() {
+        rows.push("runtime present".to_string());
+    } else {
+        rows.push("runtime missing".to_string());
+        resolved = false;
+    }
+
+    let residue = count_residue(root);
+    if residue == 0 {
+        rows.push("root clean".to_string());
+    } else {
+        rows.push(format!("root residue={residue}"));
+    }
+
+    let log_path = cfg
+        .as_ref()
+        .map(|c| c.log_abs(root))
+        .unwrap_or_else(|| root.join("webmoat.log"));
+    match last_log_line(&log_path) {
+        Some(line) => rows.push(format!("log {line}")),
+        None => {
+            rows.push("log missing".to_string());
+            if lock_live_now {
+                resolved = false;
+            }
+        }
+    }
+
+    rows.push(if resolved { "result: ok" } else { "result: incomplete" }.to_string());
+    for row in rows {
+        println!("{row}");
+    }
+    0
+}
+
+fn installer_spec() -> InstallerSpec {
+    InstallerSpec {
+        binary: BIN.to_string(),
+        lock_name: LOCK_NAME.to_string(),
+        marker_name: MARKER.to_string(),
+        subdirs: vec![
+            "spool/in".to_string(),
+            "spool/out".to_string(),
+            "keys".to_string(),
+            "bridge".to_string(),
+            "logs".to_string(),
+        ],
+        config_template: Box::new(|_root| template_config()),
+        definitions: Box::new(|root| {
+            let (spool_abs, advertise) = existing_spool_and_advertise(root);
+            let (runtime, _found) = webstack_definition::detect_runtime();
+            vec![
+                (
+                    PathBuf::from("bridge/webmoat.json"),
+                    serde_json::to_string_pretty(&webstack_definition::webmoat_definition(root))
+                        .unwrap_or_default(),
+                ),
+                (
+                    PathBuf::from("bridge/webmoat-container.json"),
+                    serde_json::to_string_pretty(&webstack_definition::container_definition(
+                        &spool_abs,
+                        &advertise,
+                        &runtime,
+                    ))
+                    .unwrap_or_default(),
+                ),
+            ]
+        }),
+        validate: Box::new(|root, config_path| {
+            let cfg = load_validated(config_path)?;
+            cross_check(&cfg, root)?;
+            Ok(())
+        }),
+        notes: vec![
+            "note set egress.advertise and egress.allowedSources for the container network before the first batch".to_string(),
+        ],
+    }
+}
+
+fn template_config() -> String {
+    let value = json!({
+        "v": 1,
+        "spool": {"path": "spool", "perFileBytes": 16777216},
+        "egress": {
+            "bind": "0.0.0.0:8899",
+            "advertise": "http://127.0.0.1:8899",
+            "allowedSources": ["127.0.0.1/32"],
+            "maxTunnels": 64,
+            "connectTimeoutMs": 10000,
+            "idleTimeoutMs": 60000,
+        },
+        "queue": {"maxPending": 64},
+        "clients": {},
+        "batch": {"maxTasks": 8, "maxMs": 600000},
+        "task": {
+            "defaultDeadlineMs": 60000,
+            "minDeadlineMs": 5000,
+            "maxDeadlineMs": 300000,
+            "maxUrls": 5,
+            "maxQueryChars": 2000,
+            "defaultBodyBytes": 4194304,
+            "minBodyBytes": 1048576,
+            "maxBodyBytes": 8388608,
+        },
+        "model": {
+            "endpoint": "https://api.example.com/v1/chat/completions",
+            "name": "model-name",
+            "key": {"file": "keys/model.key"},
+            "timeoutMs": 30000,
+            "maxOutputTokens": 700,
+            "maxInputChars": 24000,
+        },
+        "container": {"definition": "bridge/webmoat-container.json"},
+        "logging": {"file": "webmoat.log", "maxBytes": 5242880},
+    });
+    format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
+}
+
+/// Read spool path and advertise from an existing config for definition
+/// rewriting; fall back to the template values on a fresh root.
+fn existing_spool_and_advertise(root: &Path) -> (PathBuf, String) {
+    let config_path = root.join("config.json");
+    if let Ok(text) = std::fs::read_to_string(&config_path) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            let spool_rel = value
+                .pointer("/spool/path")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("spool");
+            let advertise = value
+                .pointer("/egress/advertise")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("http://127.0.0.1:8899");
+            return (root.join(spool_rel), advertise.to_string());
+        }
+    }
+    (root.join("spool"), "http://127.0.0.1:8899".to_string())
+}

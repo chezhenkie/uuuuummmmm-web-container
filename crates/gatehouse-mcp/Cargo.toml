@@ -1,0 +1,13 @@
+[package]
+name = "gatehouse-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "gatehouse MCP surface at /mcp: ask and result tools (phase 2 rmcp)"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { workspace = true }
+gatehouse-tokens = { path = "../gatehouse-tokens" }

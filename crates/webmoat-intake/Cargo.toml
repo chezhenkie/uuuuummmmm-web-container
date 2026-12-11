@@ -1,0 +1,8 @@
+[package]
+name = "webmoat-intake"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "webmoat task intake: envelope validation, URL normalization, admission (phase 2)"
+
+[dependencies]

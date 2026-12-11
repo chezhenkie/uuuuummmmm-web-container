@@ -1,0 +1,10 @@
+[package]
+name = "webstack-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared process primitives for the webmoat and gatehouse binaries"
+
+[dependencies]
+serde_json = { workspace = true }
+getrandom = { workspace = true }

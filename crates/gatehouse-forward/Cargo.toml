@@ -1,0 +1,10 @@
+[package]
+name = "gatehouse-forward"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "gatehouse forward client to webmoat over loopback (phase 2 task flow)"
+
+[dependencies]
+tokio = { workspace = true }
+serde_json = { workspace = true }

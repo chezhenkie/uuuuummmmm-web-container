@@ -1,0 +1,9 @@
+[package]
+name = "webmoat-egress"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "webmoat egress listener: the container only route out (phase 2 protocol)"
+
+[dependencies]
+tokio = { workspace = true }

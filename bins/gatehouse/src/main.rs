@@ -1,0 +1,667 @@
+//! gatehouse binary: run, status, stop, ensure, reload, cancel, check,
+//! install, remove, mcp (the stdio shim in this binary, not a third
+//! binary), token verbs (Phase 2), and version. gatehouse is a managed
+//! service process and the MCP server: it authenticates clients,
+//! admits and tracks tasks, and forwards directly to webmoat over
+//! loopback in both modes. It never calls the bridge and reads no
+//! bridge endpoint.
+
+mod config;
+mod server;
+
+use config::{host_port, load_config, validate, GatehouseConfig};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::io::BufRead;
+use webstack_control::{fetch_snapshot, read_endpoint, InstallerSpec};
+use webstack_core::{
+    count_residue, current_exe, display, exe_matches_instance, last_log_line, managed_marker_present,
+    pid_alive, resolve_root,
+};
+
+const BIN: &str = "gatehouse";
+const LOCK_NAME: &str = "gatehouse.lock";
+const MARKER: &str = "gatehouse-managed.json";
+const HOME_VAR: &str = "GATEHOUSE_HOME";
+const USAGE: &str = "usage: gatehouse run|status|stop|ensure|reload|cancel|check|install|remove|mcp|token|version [--config <path>] [--no-autostart] [--dry-run]";
+
+#[derive(Default)]
+struct Parsed {
+    config: Option<PathBuf>,
+    no_autostart: bool,
+    dry_run: bool,
+    positionals: Vec<String>,
+}
+
+fn parse_flags(args: &[String]) -> Result<Parsed, ()> {
+    let mut out = Parsed::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" => {
+                i += 1;
+                out.config = Some(PathBuf::from(args.get(i).ok_or(())?));
+            }
+            "--no-autostart" => out.no_autostart = true,
+            "--dry-run" => out.dry_run = true,
+            other if other.starts_with("--") => return Err(()),
+            other => out.positionals.push(other.to_string()),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn usage_err() -> i32 {
+    eprintln!("{USAGE}");
+    2
+}
+
+fn main() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let code = runtime.block_on(async_main());
+    std::process::exit(code);
+}
+
+async fn async_main() -> i32 {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(verb) = args.first() else {
+        return usage_err();
+    };
+    let rest = &args[1..];
+    // Token CLI (mint, rotate, revoke, list, status) lands in Phase 2;
+    // Phase 1 loads and validates the store only.
+    if verb == "token" {
+        return usage_err();
+    }
+    let parsed = match parse_flags(rest) {
+        Ok(p) => p,
+        Err(()) => return usage_err(),
+    };
+    if verb == "version" {
+        if parsed.config.is_some() || !parsed.positionals.is_empty() || parsed.no_autostart || parsed.dry_run {
+            return usage_err();
+        }
+        println!("gatehouse 0.1.0");
+        return 0;
+    }
+    let root = resolve_root(HOME_VAR, BIN, parsed.config.as_deref());
+    let config_path = parsed
+        .config
+        .clone()
+        .unwrap_or_else(|| root.join("config.json"));
+    match verb.as_str() {
+        "run" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            server::run_main(root, config_path).await
+        }
+        "status" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            print_status(&root, &config_path).await
+        }
+        "stop" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            webstack_control::stop_instance(&root, LOCK_NAME, BIN).await
+        }
+        "ensure" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            webstack_control::ensure_instance(&root, BIN, LOCK_NAME, MARKER).await
+        }
+        "reload" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            webstack_control::reload_instance(&root, LOCK_NAME, BIN).await
+        }
+        "cancel" => {
+            if parsed.no_autostart || parsed.dry_run || parsed.positionals.len() != 1 {
+                return usage_err();
+            }
+            cancel_task(&root, &parsed.positionals[0]).await
+        }
+        "check" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            do_check(&root, &config_path)
+        }
+        "install" => {
+            if !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            let spec = installer_spec();
+            webstack_control::run_install(&spec, &root, &config_path, parsed.no_autostart, parsed.dry_run).await
+        }
+        "remove" => {
+            if parsed.no_autostart || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            let spec = installer_spec();
+            webstack_control::run_remove(&spec, &root, parsed.dry_run).await
+        }
+        "mcp" => {
+            if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
+                return usage_err();
+            }
+            shim_main(&root, &config_path).await
+        }
+        _ => usage_err(),
+    }
+}
+
+fn load_validated(config_path: &Path) -> Result<GatehouseConfig, webstack_core::FieldError> {
+    load_config(config_path).and_then(|c| validate(&c).map(|()| c))
+}
+
+/// Shim token state against the store, without printing either value:
+/// present when the file token verifies, stale when it does not,
+/// missing when the file is absent.
+fn shim_state(root: &Path, cfg: &GatehouseConfig, store: &gatehouse_tokens::TokenStore) -> &'static str {
+    let path = cfg.shim_abs(root);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let raw = text.trim_end_matches(['\r', '\n']);
+            if gatehouse_tokens::verify_token(store, raw).is_some() {
+                "present"
+            } else {
+                "stale"
+            }
+        }
+        Err(_) => "missing",
+    }
+}
+
+fn do_check(root: &Path, config_path: &Path) -> i32 {
+    let cfg = match load_validated(config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("FAIL {e}");
+            return 2;
+        }
+    };
+    let store = match gatehouse_tokens::TokenStore::load(&cfg.tokens_abs(root)) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("FAIL tokens.file: {e}");
+            return 2;
+        }
+    };
+    if let Err(e) = gatehouse_tasks::RecordsFile::load(&cfg.records_abs(root)) {
+        eprintln!("FAIL records.file: {e}");
+        return 2;
+    }
+    if root_outside_localappdata(root) {
+        eprintln!("WARN root {} is outside LOCALAPPDATA", display(root));
+    }
+    let mode = if managed_marker_present(root, MARKER) { "managed" } else { "standalone" };
+    println!("root {}", display(root));
+    println!("mode {mode}");
+    println!("config {} ok", display(config_path));
+    println!("mcp {}", cfg.mcp_addr());
+    println!("forward {}", display(&cfg.webmoat_endpoint_abs(root)));
+    println!("clients {}", store.clients());
+    println!("shim {}", shim_state(root, &cfg, &store));
+    0
+}
+
+fn root_outside_localappdata(root: &Path) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let Ok(local) = std::env::var("LOCALAPPDATA") else {
+        return false;
+    };
+    !root.display().to_string().to_lowercase().starts_with(&local.to_lowercase())
+}
+
+async fn print_status(root: &Path, config_path: &Path) -> i32 {
+    let mut resolved = true;
+    let mut rows: Vec<String> = Vec::new();
+    rows.push(format!("binary {} 0.1.0", display(&current_exe())));
+    rows.push(format!("root {}", display(root)));
+
+    let cfg: Option<GatehouseConfig> = match load_validated(config_path) {
+        Ok(c) => {
+            rows.push(format!("config {} ok", display(config_path)));
+            Some(c)
+        }
+        Err(e) => {
+            if config_path.exists() {
+                rows.push(format!("config {} invalid {}", display(config_path), e.field));
+            } else {
+                rows.push(format!("config {} missing", display(config_path)));
+            }
+            resolved = false;
+            None
+        }
+    };
+
+    let lock_path = root.join(LOCK_NAME);
+    let mut lock_live_now = false;
+    match webstack_control::read_lock(&lock_path) {
+        Ok(lock) => {
+            if pid_alive(lock.pid) && exe_matches_instance(Path::new(&lock.exe), root, BIN) {
+                lock_live_now = true;
+                rows.push(format!(
+                    "lock {} pid={} alive phase={}",
+                    display(&lock_path),
+                    lock.pid,
+                    lock.phase
+                ));
+            } else {
+                rows.push(format!("lock {} stale pid={}", display(&lock_path), lock.pid));
+                resolved = false;
+            }
+        }
+        Err(_) => {
+            if lock_path.exists() {
+                rows.push(format!("lock {} stale", display(&lock_path)));
+                resolved = false;
+            } else {
+                rows.push(format!("lock {} absent", display(&lock_path)));
+            }
+        }
+    }
+
+    let endpoint_path = webstack_control::endpoint_path(root);
+    let mut snapshot: Option<serde_json::Value> = None;
+    match read_endpoint(root) {
+        Some(endpoint) => {
+            snapshot = fetch_snapshot(&endpoint, 500).await;
+            if snapshot.is_some() {
+                rows.push(format!(
+                    "endpoint {} port={} listening",
+                    display(&endpoint_path),
+                    endpoint.port
+                ));
+            } else {
+                rows.push(format!(
+                    "endpoint {} port={} unreachable",
+                    display(&endpoint_path),
+                    endpoint.port
+                ));
+                if lock_live_now {
+                    resolved = false;
+                }
+            }
+        }
+        None => {
+            rows.push(format!("endpoint {} missing", display(&endpoint_path)));
+            if lock_live_now {
+                resolved = false;
+            }
+        }
+    }
+
+    // MCP row.
+    match &cfg {
+        Some(c) => {
+            let bound = snapshot.is_some();
+            rows.push(format!(
+                "mcp {} {}",
+                c.mcp_addr(),
+                if bound { "bound" } else { "unbound" }
+            ));
+        }
+        None => {
+            rows.push("mcp unknown".to_string());
+            resolved = false;
+        }
+    }
+
+    // Forward row: display only, 500 ms TCP connect.
+    match &cfg {
+        Some(c) => {
+            let target = c.webmoat_endpoint_abs(root);
+            if !target.exists() {
+                rows.push(format!("forward webmoat {} missing", display(&target)));
+            } else if gatehouse_forward::reachable(&target, 500).await {
+                rows.push(format!("forward webmoat {} reachable", display(&target)));
+            } else {
+                rows.push(format!("forward webmoat {} unreachable", display(&target)));
+            }
+        }
+        None => rows.push("forward unknown".to_string()),
+    }
+
+    // Tasks row from the records file (snapshot counts agree when live).
+    let records = cfg.as_ref().and_then(|c| {
+        gatehouse_tasks::RecordsFile::load(&c.records_abs(root)).ok()
+    });
+    match &records {
+        Some(r) => rows.push(format!(
+            "tasks pending={} done={} lost={}",
+            r.pending(),
+            r.done(),
+            r.lost()
+        )),
+        None => rows.push("tasks pending=0 done=0 lost=0".to_string()),
+    }
+
+    // Clients and tokens rows.
+    let store_result = cfg.as_ref().map(|c| {
+        let path = c.tokens_abs(root);
+        (path.clone(), gatehouse_tokens::TokenStore::load(&path))
+    });
+    match &store_result {
+        Some((_path, Ok(store))) => {
+            rows.push(format!("clients {}", store.clients()));
+        }
+        Some((path, Err(_))) => {
+            if path.exists() {
+                rows.push("clients 0".to_string());
+                resolved = false;
+            } else {
+                rows.push("clients 0".to_string());
+            }
+        }
+        None => rows.push("clients 0".to_string()),
+    }
+    match (&cfg, &records) {
+        (Some(c), _) => {
+            let store_state = match &store_result {
+                Some((_path, Ok(_))) => "ok",
+                Some((path, Err(_))) => {
+                    if path.exists() { "unreadable" } else { "absent" }
+                }
+                _ => "absent",
+            };
+            let shim = match &store_result {
+                Some((_, Ok(store))) => shim_state(root, c, store),
+                _ => {
+                    if c.shim_abs(root).exists() { "stale" } else { "missing" }
+                }
+            };
+            if store_state == "unreadable" {
+                resolved = false;
+            }
+            rows.push(format!("tokens store={store_state} shim={shim}"));
+        }
+        _ => rows.push("tokens store=unreadable shim=missing".to_string()),
+    }
+
+    // Last task row.
+    match records.as_ref().and_then(|r| r.last()) {
+        Some(last) => rows.push(format!(
+            "last task {} {} {} {}",
+            last.task_id,
+            last.state,
+            last.outcome.as_deref().unwrap_or("-"),
+            last.updated_at
+        )),
+        None => rows.push("last task none".to_string()),
+    }
+
+    let residue = count_residue(root);
+    if residue == 0 {
+        rows.push("root clean".to_string());
+    } else {
+        rows.push(format!("root residue={residue}"));
+    }
+
+    let log_path = cfg
+        .as_ref()
+        .map(|c| c.log_abs(root))
+        .unwrap_or_else(|| root.join("gatehouse.log"));
+    match last_log_line(&log_path) {
+        Some(line) => rows.push(format!("log {line}")),
+        None => {
+            rows.push("log missing".to_string());
+            if lock_live_now {
+                resolved = false;
+            }
+        }
+    }
+
+    rows.push(if resolved { "result: ok" } else { "result: incomplete" }.to_string());
+    for row in rows {
+        println!("{row}");
+    }
+    0
+}
+
+async fn cancel_task(root: &Path, task_id: &str) -> i32 {
+    if webstack_control::verify_instance(root, LOCK_NAME, BIN).is_err() {
+        return 3;
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return 4,
+    };
+    for _attempt in 0..2 {
+        let Some(endpoint) = read_endpoint(root) else {
+            return 3;
+        };
+        let url = format!("http://127.0.0.1:{}/v1/cancel", endpoint.port);
+        let sent = client
+            .post(&url)
+            .bearer_auth(&endpoint.token)
+            .json(&json!({"taskId": task_id}))
+            .send()
+            .await;
+        match sent {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                if status == 401 {
+                    continue;
+                }
+                return match status {
+                    200 => 0,
+                    409 => 1,
+                    _ => 4,
+                };
+            }
+            Err(_) => return 4,
+        }
+    }
+    4
+}
+
+/// The stdio shim: newline-delimited JSON-RPC on stdin proxied to
+/// POST /mcp on loopback. Config and the shim token file are re-read
+/// on every tools/call, so a rotated shim token applies without
+/// restarting the shim. Stdout carries protocol messages only.
+async fn shim_main(root: &Path, config_path: &Path) -> i32 {
+    let (mut cfg, mut token) = match load_shim(root, config_path) {
+        Ok(v) => v,
+        Err(msg) => {
+            eprintln!("FAIL {msg}");
+            return 3;
+        }
+    };
+    let client = match reqwest::Client::builder().build() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("FAIL unavailable: {e}");
+            return 1;
+        }
+    };
+    let stdin = std::io::stdin();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let line = line.trim().to_string();
+        if line.is_empty() {
+            continue;
+        }
+        let value: serde_json::Value = match serde_json::from_str(&line) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("FAIL invalid: {e}");
+                return 1;
+            }
+        };
+        let method = value.get("method").and_then(serde_json::Value::as_str).unwrap_or("");
+        let is_tools_call = method == "tools/call";
+        if is_tools_call {
+            match load_shim(root, config_path) {
+                Ok((fresh_cfg, fresh_token)) => {
+                    cfg = fresh_cfg;
+                    token = fresh_token;
+                }
+                Err(msg) => {
+                    eprintln!("FAIL {msg}");
+                    return 3;
+                }
+            }
+        }
+        let is_ask = is_tools_call
+            && value
+                .pointer("/params/name")
+                .and_then(serde_json::Value::as_str)
+                == Some("ask");
+        let timeout = if is_ask {
+            std::time::Duration::from_millis(cfg.task.ask_wait_ms + 10_000)
+        } else {
+            std::time::Duration::from_secs(10)
+        };
+        let host = if cfg.mcp.bind == "0.0.0.0" || cfg.mcp.bind == "::" {
+            "127.0.0.1".to_string()
+        } else {
+            cfg.mcp.bind.clone()
+        };
+        let url = format!("http://{}:{}/mcp", host_port_host(&host), cfg.mcp.port);
+        let sent = client
+            .post(&url)
+            .bearer_auth(&token)
+            .timeout(timeout)
+            .json(&value)
+            .send()
+            .await;
+        match sent {
+            Ok(resp) => {
+                let status = resp.status().as_u16();
+                if status == 401 {
+                    eprintln!("FAIL unauthorized");
+                    return 1;
+                }
+                if status == 202 {
+                    continue;
+                }
+                match resp.text().await {
+                    Ok(text) => {
+                        println!("{text}");
+                    }
+                    Err(e) => {
+                        eprintln!("FAIL unavailable: {e}");
+                        return 1;
+                    }
+                }
+            }
+            Err(_) => {
+                eprintln!("FAIL unavailable: {url}");
+                return 1;
+            }
+        }
+    }
+    0
+}
+
+fn host_port_host(host: &str) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    }
+}
+
+fn load_shim(
+    root: &Path,
+    config_path: &Path,
+) -> Result<(GatehouseConfig, String), String> {
+    let cfg = load_validated(config_path).map_err(|e| e.to_string())?;
+    let shim_path = cfg.shim_abs(root);
+    let text = std::fs::read_to_string(&shim_path).map_err(|e| {
+        format!("shim token missing: {}: {e}", display(&shim_path))
+    })?;
+    let raw = text.trim_end_matches(['\r', '\n']).to_string();
+    if raw.is_empty() {
+        return Err(format!("shim token missing: {}", display(&shim_path)));
+    }
+    Ok((cfg, raw))
+}
+
+fn installer_spec() -> InstallerSpec {
+    InstallerSpec {
+        binary: BIN.to_string(),
+        lock_name: LOCK_NAME.to_string(),
+        marker_name: MARKER.to_string(),
+        subdirs: vec!["tokens".to_string(), "bridge".to_string(), "logs".to_string()],
+        config_template: Box::new(|_root| {
+            // forward.webmoatEndpoint is the absolute resolved webmoat
+            // endpoint.json path under the resolved webmoat root.
+            let webmoat_root = resolve_root("WEBMOAT_HOME", "webmoat", None);
+            let endpoint = display(&webmoat_root.join("endpoint.json"));
+            template_config(&endpoint)
+        }),
+        definitions: Box::new(|root| {
+            vec![(
+                PathBuf::from("bridge/gatehouse.json"),
+                serde_json::to_string_pretty(&webstack_definition::gatehouse_definition(root))
+                    .unwrap_or_default(),
+            )]
+        }),
+        validate: Box::new(|root, config_path| {
+            let cfg = load_validated(config_path)?;
+            gatehouse_tokens::TokenStore::load(&cfg.tokens_abs(root)).map_err(|e| {
+                webstack_core::FieldError::new("tokens.file", e)
+            })?;
+            gatehouse_tasks::RecordsFile::load(&cfg.records_abs(root)).map_err(|e| {
+                webstack_core::FieldError::new("records.file", e)
+            })?;
+            Ok(())
+        }),
+        notes: vec![
+            "note set forward.webmoatEndpoint if webmoat lives outside its default root".to_string(),
+        ],
+    }
+}
+
+fn template_config(webmoat_endpoint: &str) -> String {
+    let value = json!({
+        "v": 1,
+        "mcp": {
+            "bind": "127.0.0.1",
+            "port": 8898,
+            "maxBodyBytes": 32768,
+            "maxInFlightPerClient": 4,
+            "requestsPerMinutePerClient": 60,
+            "maxConnections": 64,
+        },
+        "forward": {"webmoatEndpoint": webmoat_endpoint},
+        "task": {
+            "askWaitMs": 60000,
+            "pollMs": 500,
+            "deadlineMs": 60000,
+            "bodyBytes": 4194304,
+            "answerTokens": 512,
+            "maxUrls": 5,
+            "maxQueryChars": 2000,
+        },
+        "tokens": {"file": "tokens.json", "shimClient": "local", "shimFile": "tokens/local.token"},
+        "records": {"file": "tasks.json", "maxRecords": 1000},
+        "results": {"retentionMs": 300000, "maxRecords": 512},
+        "logging": {"file": "gatehouse.log", "maxBytes": 5242880},
+    });
+    format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
+}
+
+// host_port is re-exported through config for status rows; keep the
+// import list honest for the mcp row.
+#[allow(dead_code)]
+fn _addr(cfg: &GatehouseConfig) -> String {
+    host_port(&cfg.mcp.bind, cfg.mcp.port)
+}

@@ -1,0 +1,8 @@
+[package]
+name = "webmoat-model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "webmoat model adapter over reqwest with rustls, no provider SDK (phase 2)"
+
+[dependencies]

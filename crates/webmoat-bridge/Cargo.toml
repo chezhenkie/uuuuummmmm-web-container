@@ -1,0 +1,8 @@
+[package]
+name = "webmoat-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "webmoat bridge line client: demand, release, status poll (phase 6, fake first)"
+
+[dependencies]

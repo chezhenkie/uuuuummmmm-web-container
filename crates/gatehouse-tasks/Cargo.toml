@@ -1,0 +1,11 @@
+[package]
+name = "gatehouse-tasks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "gatehouse task metadata records and the in-memory result cache"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+webstack-core = { path = "../webstack-core" }

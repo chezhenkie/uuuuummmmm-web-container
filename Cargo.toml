@@ -2,4 +2,38 @@
 # Members grow with phase 1; the blocklist crate lands first for performance evidence.
 [workspace]
 resolver = "2"
-members = ["crates/webmoat-blocklist"]
+members = [
+    "crates/webstack-core",
+    "crates/webstack-wire",
+    "crates/webstack-definition",
+    "crates/webstack-control",
+    "crates/webmoat-screen",
+    "crates/webmoat-blocklist",
+    "crates/webmoat-intake",
+    "crates/webmoat-queue",
+    "crates/webmoat-spool",
+    "crates/webmoat-egress",
+    "crates/webmoat-runner",
+    "crates/webmoat-bridge",
+    "crates/webmoat-model",
+    "crates/gatehouse-tokens",
+    "crates/gatehouse-tasks",
+    "crates/gatehouse-forward",
+    "crates/gatehouse-mcp",
+    "bins/webmoat",
+    "bins/gatehouse",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "signal", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+getrandom = "0.3"
+sha2 = "0.10"

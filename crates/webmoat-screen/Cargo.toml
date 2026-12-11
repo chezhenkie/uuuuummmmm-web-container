@@ -1,0 +1,8 @@
+[package]
+name = "webmoat-screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic prompt-injection screen for webmoat (spec 06)"
+
+[dependencies]

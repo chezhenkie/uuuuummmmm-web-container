@@ -1,0 +1,8 @@
+[package]
+name = "webmoat-queue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "webmoat single queue and single-client batch formation (phase 2)"
+
+[dependencies]
