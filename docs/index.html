@@ -322,6 +322,10 @@
                 markerWidth="7" markerHeight="7" orient="auto">
           <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent)"/>
         </marker>
+        <marker id="procHeadRev" viewBox="0 0 10 10" refX="9" refY="5"
+                markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--muted)"/>
+        </marker>
       </defs>
 
       <rect class="card" x="20" y="60" width="140" height="56" rx="3"/>
@@ -380,23 +384,23 @@
       <text class="d" x="36" y="299">demand, release</text>
       <text class="d" x="36" y="314">optional</text>
 
-      <rect class="card" x="560" y="320" width="280" height="110" rx="6"/>
-      <rect x="560" y="320" width="280" height="110" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
-      <rect class="tag" x="572" y="304" width="200" height="26" rx="3"/>
-      <text class="side" x="584" y="322">Firecrawl container   per batch</text>
+      <rect class="card" x="540" y="320" width="340" height="110" rx="6"/>
+      <rect x="540" y="320" width="340" height="110" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
+      <rect class="tag" x="552" y="304" width="200" height="26" rx="3"/>
+      <text class="side" x="564" y="322">Firecrawl container   per batch</text>
 
-      <rect class="card" x="580" y="340" width="115" height="60" rx="3"/>
-      <text class="t" x="596" y="362">Firecrawl</text>
-      <text class="d" x="596" y="378">includes Playwright</text>
+      <rect class="card" x="560" y="340" width="145" height="60" rx="3"/>
+      <text class="t" x="576" y="362">Firecrawl</text>
+      <text class="d" x="576" y="378">includes Playwright</text>
 
-      <rect class="card" x="700" y="340" width="130" height="60" rx="3"/>
-      <text class="t" x="715" y="356">Browsers</text>
-      <text class="d" x="715" y="372">ungoogled Chromium</text>
-      <text class="d" x="715" y="386">Firefox</text>
+      <rect class="card" x="715" y="340" width="145" height="60" rx="3"/>
+      <text class="t" x="731" y="356">Browsers</text>
+      <text class="d" x="731" y="372">ungoogled Chromium</text>
+      <text class="d" x="731" y="386">Firefox</text>
 
-      <text class="d" x="580" y="414">Docker or Podman</text>
+      <text class="d" x="560" y="414">Docker or Podman</text>
 
-      <rect class="card" x="20" y="440" width="140" height="70" rx="6"/>
+      <rect class="card" x="20" y="440" width="180" height="70" rx="6"/>
       <text class="t" x="36" y="466">runs once and exits</text>
       <text class="d" x="36" y="484">run once, exit</text>
       <text class="d" x="36" y="499">no lock</text>
@@ -437,10 +441,8 @@
       <line class="arrow" x1="844" y1="88" x2="886" y2="88" marker-end="url(#procHead)"/>
       <text class="cap" x="846" y="78">HTTPS</text>
 
-      <path class="dash" d="M 164 275 H 540"/>
-      <path class="dash" d="M 540 275 V 250 H 556" marker-end="url(#procHead)"/>
-      <path class="dash" d="M 540 275 V 370 H 556" marker-end="url(#procHead)"/>
-      <text class="cap" x="300" y="295">line protocol</text>
+      <path class="dash" d="M 164 300 H 520 V 250 H 556" marker-start="url(#procHeadRev)" marker-end="url(#procHead)"/>
+      <text class="cap" x="176" y="322">line protocol: webmoat to bridge</text>
 
       <line class="arrow-a" x1="810" y1="274" x2="810" y2="316" marker-end="url(#procHeadA)"/>
       <text class="cap" x="770" y="296">spool</text>
