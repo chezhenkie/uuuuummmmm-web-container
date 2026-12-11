@@ -5,17 +5,18 @@
 //! host list, or task data. The container definition carries the full
 //! Docker or Podman argv; the bridge runs it unchanged.
 //!
-//! The image reference is a plain local tag until the Phase 3 build
-//! replaces it with the digest-pinned reference.
+//! The image reference is digest-pinned to the Phase 3 build: two
+//! builds from container/build.lock gave this one digest.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use webstack_core::binary_file_name;
 use webstack_core::FieldError;
 
-/// Local image tag written into the container definition until Phase 3
-/// supplies the digest-pinned reference.
-pub const CONTAINER_IMAGE: &str = "webmoat-firecrawl:0.1.0";
+/// Digest-pinned image reference written into the container
+/// definition. Rebuilds from container/build.lock reproduce it.
+pub const CONTAINER_IMAGE: &str =
+    "webmoat-firecrawl@sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7";
 pub const CONTAINER_NAME: &str = "webmoat-container";
 pub const CONTAINER_NETWORK: &str = "webmoat-net";
 
@@ -116,6 +117,11 @@ pub fn container_definition(
         "type=bind,src={},dst=/spool/out",
         spool_abs.join("out").display()
     );
+    // No usable nameserver in the container: the image ships an
+    // empty resolv.conf (spec 04) and the runtime must not write
+    // host nameservers into it. Podman accepts a none dns value;
+    // Docker gets the loopback address, where nothing listens.
+    let dns_value = if runtime == "docker" { "127.0.0.1" } else { "none" };
     json!({
         "v": 1,
         "id": "webmoat-container",
@@ -126,6 +132,7 @@ pub fn container_definition(
                 "args": [
                     "run", "-d", "--name", CONTAINER_NAME,
                     "--network", CONTAINER_NETWORK,
+                    "--dns", dns_value,
                     "--read-only",
                     "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges",
@@ -304,6 +311,13 @@ mod tests {
         let path = dir.join("webmoat-container.json");
         std::fs::write(&path, serde_json::to_string_pretty(&def).unwrap()).unwrap();
         validate_container_definition(&path, &spool, advertise, 4096).unwrap();
+        let start_args: Vec<String> = def["commands"]["start"]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap().to_string())
+            .collect();
+        assert!(start_args.windows(2).any(|w| w[0] == "--dns" && w[1] == "none"));
         // A different spool path must fail with the field name.
         let err = validate_container_definition(&path, &root.join("elsewhere"), advertise, 4096)
             .unwrap_err();

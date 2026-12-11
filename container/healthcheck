@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Healthcheck (spec 04): exits 0 only when the tmpfs heartbeat is at
+# most 15 s old, /spool/in exists and is readable, and TCP connects
+# succeed to every service port. It never renders a page.
+set -u
+
+heartbeat=/run/webmoat/heartbeat
+[ -f "$heartbeat" ] || exit 1
+[ -d /spool/in ] && [ -r /spool/in ] || exit 1
+
+now=$(date +%s)
+mtime=$(stat -c %Y "$heartbeat")
+age=$((now - mtime))
+[ "$age" -le 15 ] || exit 1
+
+for port in 3000 3001; do
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || exit 1
+  exec 3>&- 3<&-
+done
+
+exit 0

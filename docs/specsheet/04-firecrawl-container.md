@@ -7,15 +7,12 @@ The container is the untrusted zone. It runs Firecrawl, which includes Playwrigh
 | Part | Version and role |
 |---|---|
 | Base | Ubuntu 26.04, pinned by digest |
-| Firecrawl | v2.11.162, built from the release source |
-| Node.js | 22 LTS, pinned patch, for the Firecrawl API, worker and Playwright service |
-| pnpm | pinned, builds and runs the Firecrawl services |
+| Firecrawl | v2.11.162, Playwright service built from the release source (see Services) |
+| Node.js | 22 LTS, pinned patch, for the Playwright service and the entrypoint |
+| pnpm | pinned, builds the Playwright service |
 | Playwright | 1.58.1, the browser driver inside Firecrawl's Playwright service |
 | Ungoogled Chromium | pinned portable build, exposed as `CHROMIUM_PATH` |
 | Firefox | Playwright's Firefox build at 1.58.1 |
-| Redis | 7.4, pinned patch |
-| RabbitMQ | 4.0, pinned patch |
-| PostgreSQL | 17, pinned patch, the NuQ queue |
 | s6-overlay | 3.2.1.0, the process supervisor |
 | Entrypoint | Node.js script that reads the spool and calls Firecrawl |
 | cheerio | pinned, extracts hidden text from the returned HTML |
@@ -26,32 +23,27 @@ The exact patch versions live in `build.lock`; the build fails when a pin is mis
 
 | Service | Port | Role |
 |---|---|---|
-| postgresql | 5432 | NuQ queue and job state |
-| rabbitmq | 5672 | job messages |
-| redis | 6379 | rate limits and cache |
 | playwright-chromium | 3000 | Firecrawl's Playwright service, ungoogled Chromium |
 | playwright-firefox | 3001 | Firecrawl's Playwright service, Firefox |
-| firecrawl-api | 3002 | `/v2/scrape`, points at `playwright-chromium` |
-| firecrawl-worker | none | consumes the Firecrawl queue |
 | init-proxy | none | runs once at start and exits: reads `in/batch.json`, writes `/run/proxy.env` |
 | entrypoint | none | spool reader and result writer |
 
-s6-overlay supervises the services. Start order: `init-proxy`, PostgreSQL, RabbitMQ and Redis, both Playwright services, the Firecrawl API and worker, then the entrypoint.
+s6-overlay supervises the services. Start order: `init-proxy`, both Playwright services, then the entrypoint.
 
-The full list above ships in the first image build. Whether the synchronous entrypoint path can drop the Firecrawl API, worker, PostgreSQL, RabbitMQ and Redis is a phase 3 measurement; any trimming lands as a change to this specification with the healthcheck port list updated to match (step 8.5).
+The trimmed list above (no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis) is the Phase 3 measurement outcome, recorded at the first image build: the synchronous entrypoint path needs none of the queue stack, so the first image ships without it. Measurements from the Phase 3 build and its smoke (`e2e-smoke-tests/container-smoke.sh`): two builds from `container/build.lock` gave one digest, the image is 1678916132 bytes, the container reached `healthy` in 7 s against the 15 s ready timeout, memory after both-engine test scrapes was 578293760 bytes current with 632532992 bytes peak since start, and the container exited 0 on the end marker. Queue scaling beyond the one-container batch model would revisit this list by spec change.
 
-The Playwright service is Firecrawl's `apps/playwright-service-ts`, patched only at the launch call: `BROWSER=chromium` launches `CHROMIUM_PATH`, `BROWSER=firefox` launches Playwright's Firefox. The two instances share the same patched service code.
+The Playwright service is Firecrawl's `apps/playwright-service-ts`, patched at the launch call and in the scrape response (`container/patches/playwright-service.patch`): `BROWSER=chromium` launches `CHROMIUM_PATH` with `--disable-features=DnsOverHttps` and no host-resolver rule (that rule breaks IP-literal resolution in the pinned Chromium build; the empty `resolv.conf` and the proxy context keep local name resolution off, see Network); `BROWSER=firefox` launches Playwright's Firefox with the `security.sandbox.content.level` user preference at 0 (creating a page hangs under the definition cap-drop and no-new-privileges flags while the Firefox content sandbox is on, and the container is the process boundary); scrape responses gain `finalUrl` and the error message (the direct service returns neither, and the entrypoint mapping needs both); the service registers a SIGTERM shutdown beside its SIGINT one (close the browser, then exit), and both Playwright s6 services carry a 5000 ms `timeout-down`, so the end marker exits the container promptly with code 0. The two instances share the same patched service code.
 
 ## Entrypoint
 
 1. `init-proxy` reads `in/batch.json` and writes `/run/proxy.env` on tmpfs under `/run`, with `PROXY_SERVER` read from the container environment the definition carries (the advertised egress host and port), `PROXY_USERNAME=batch` and `PROXY_PASSWORD=<tag>`. The Playwright services read it at start. A missing `in/batch.json` after 15 s is exit 3.
-2. Wait for the Firecrawl API and both Playwright services to answer on their ports. There is no entrypoint-side bound on this wait: the definition's 15 s readiness probe governs, and the owner releases and removes the container on timeout.
+2. Wait for both Playwright services to answer on their ports. There is no entrypoint-side bound on this wait: the definition's 15 s readiness probe governs, and the owner releases and removes the container on timeout.
 3. Read the tasks in order. For each task, fetch its URLs serially, one scrape call per URL, each call in a fresh browser context:
    - check the task deadline before the first fetch and again before each URL; a passed deadline gives that URL an `expired` entry and no fetch;
-   - `engine: "chromium"` calls `POST http://127.0.0.1:3002/v2/scrape`, because the Firecrawl API points at the Chromium Playwright instance;
-   - `engine: "firefox"` calls `POST http://127.0.0.1:3001/scrape` on the Firefox Playwright service directly, because the API has no Firefox upstream;
-   - the body is `{"url": <url>, "formats": ["html"], "onlyMainContent": false, "waitFor": 1000, "timeout": <remaining ms, at most 30000>}`.
-4. Map each response to that URL's `pages` entry in the result envelope in `docs/specsheet/02-webmoat.md` section 7: `body` is the returned HTML, `charset` is `utf-8`, `finalUrl` and `statusCode` come from Firecrawl metadata, `bytes` is the HTML byte count, `fetchedAt` is now. Firecrawl reports the final URL, not the redirect chain; `redirects` holds that one URL.
+   - `engine: "chromium"` calls `POST http://127.0.0.1:3000/scrape` on the Chromium Playwright service directly;
+   - `engine: "firefox"` calls `POST http://127.0.0.1:3001/scrape` on the Firefox Playwright service directly;
+   - the body is `{"url": <url>, "wait_after_load": 1000, "timeout": <remaining ms, at most 30000>}`.
+4. Map each response to that URL's `pages` entry in the result envelope in `docs/specsheet/02-webmoat.md` section 7: `body` is the returned HTML, `charset` is `utf-8`, `finalUrl` and `statusCode` come from the Playwright service response, `bytes` is the HTML byte count, `fetchedAt` is now. The service reports the final URL, not the redirect chain; `redirects` holds that one URL.
 5. Extract hidden text from the HTML with cheerio and write it to that page's `hidden`.
 6. Check each page body against the task's `budget.bodyBytes` (per page); an oversized body is that page's `error` entry with code `oversize`. Keep a running size estimate over the `pages` entries (body bytes plus a per-page allowance) at or under `perFileBytes` from `batch.json`; a page that would cross it becomes an `oversize` entry with its body dropped, and later pages are still tried.
 7. When the task's pages finish, write `out/<task-id>.json.part` and rename it atomically to `out/<task-id>.json`. Update `/run/webmoat/heartbeat` every 2 s from an independent timer that runs through idle waits and in-flight fetches alike.
@@ -62,8 +54,8 @@ Per page, the error mapping is: Firecrawl timeout to `timeout`, a refused or blo
 ## Network
 
 - The services bind `127.0.0.1`. Nothing is published from the container.
-- The container has no resolver and no nameserver. `/etc/resolv.conf` lists none and `/etc/hosts` carries `localhost`; Chromium launches with `--host-resolver-rules="MAP * ~NOTFOUND"` and DNS over HTTPS disabled, and Firefox runs with the proxy set for every protocol and an empty no-proxy list. Every external request goes through webmoat's egress listener.
-- The Playwright services read `PROXY_SERVER`, `PROXY_USERNAME` and `PROXY_PASSWORD` from `/run/proxy.env`, written by `init-proxy` before they start. Firecrawl's API and worker do not fetch pages.
+- The container has no resolver and no usable nameserver. The image ships an empty `/etc/resolv.conf` and `/etc/hosts` with `localhost`; the definition start argv carries a dns setting with no usable server (`--dns=none` on Podman, `--dns=127.0.0.1` on Docker, where nothing listens) so the runtime does not write host nameservers in. Chromium launches with DNS over HTTPS disabled and no host-resolver rule, and its browser context carries only the Playwright service's proxy, so host names travel to the proxy unresolved; Firefox runs with the same proxy context. Every external request goes through webmoat's egress listener.
+- The Playwright services read `PROXY_SERVER`, `PROXY_USERNAME` and `PROXY_PASSWORD` from `/run/proxy.env`, written by `init-proxy` before they start. Both services run with `ALLOW_LOCAL_WEBHOOKS=TRUE`, which delegates destination vetting to webmoat's egress listener: the service's own local-address guard would resolve names inside the container, where no resolver exists.
 - Direct 80 and 443 are dropped by the container network the definition creates; the image installs no firewall rules of its own, and the phase 5 egress smoke proves the drop. No TLS interception.
 - Mounts: the spool `in/` read-only and `out/` writable, and nothing else from the host. The spec 01 runtime isolation flags (rootless, all capabilities dropped, `no-new-privileges`, read-only root filesystem with tmpfs for service data and browser profiles) are carried by the definition's start argv in both modes; user mapping is definition content proved at the phase 3 build, where webmoat must be able to read and delete results and the container must not be able to write `in/`.
 
@@ -73,7 +65,7 @@ The image runs `HEALTHCHECK` every 5 s, timeout 2 s, start period 10 s, retries 
 
 - `/run/webmoat/heartbeat` is at most 15 s old;
 - `/spool/in` exists and is readable;
-- TCP connects succeed to 5432, 5672, 6379, 3000, 3001 and 3002.
+- TCP connects succeed to 3000 and 3001.
 
 It never renders a page. The bridge's declared probe reads the health status; the container must reach `healthy` inside the container definition's 15 s `readyTimeoutMs`. Phase 3 proves `healthy` inside that timeout on the target hardware; if it is missed, the start period and the definition `readyTimeoutMs` change together as a spec change on both sides (step 8.6).
 
@@ -81,13 +73,12 @@ It never renders a page. The bridge's declared probe reads the health status; th
 
 1. Base `ubuntu:26.04` by digest; apt packages from the dated snapshot.
 2. Node.js 22, pnpm, s6-overlay and the pinned Firecrawl source.
-3. Firecrawl API and worker built with pnpm; the Playwright service patched for the two browser instances.
+3. The Playwright service built with pnpm and patched for the two browser instances (see Services).
 4. Playwright 1.58.1, ungoogled Chromium from the pinned portable archive and Playwright's Firefox build.
-5. Redis, RabbitMQ and PostgreSQL at their pinned versions.
-6. The entrypoint, `init-proxy` and healthcheck installed under `/usr/local/bin`; s6 runs `init-proxy` before the Playwright services.
-7. A smoke test starts the image, renders one local page with each engine and writes one PNG per engine (compared against a size threshold), checks the spool result (one `pages` entry per URL) and the health status, and exits non-zero on failure.
+5. The entrypoint, `init-proxy` and healthcheck installed under `/usr/local/bin`; s6 runs `init-proxy` before the Playwright services.
+6. The container smoke in `e2e-smoke-tests/` (entered through `run-linux.sh` and `run-windows.ps1` there) starts the image, renders one local page with each engine and writes one PNG per engine (compared against a size threshold), checks the spool result (one `pages` entry per URL), the health status and the empty nameserver list, and exits non-zero on failure.
 
-Every download is checksum-pinned. The build passes `--source-date-epoch` and `--rewrite-timestamp`, runs detached with logs, and runs twice; the two image digests must match.
+Every download is checksum-pinned. The build passes `--source-date-epoch` and `--rewrite-timestamp`, runs detached with logs, and runs twice; the two image digests must match. Under Podman the build also passes `--format docker` so the `HEALTHCHECK` instruction stays in the image config (the Podman OCI default format drops it, and the probe reads the resulting health status), and generated files whose bytes embed the build time or a random value (apt and fontconfig caches, the dbus machine-id, pnpm stamps, the Node compile cache) are removed or rewritten to the pinned epoch during the build.
 
 ## Verification
 

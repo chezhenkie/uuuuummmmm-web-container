@@ -1,0 +1,8 @@
+#!/bin/sh
+# Halt the whole container when the entrypoint exits, on the end
+# marker or on a fatal error, so the owner records the container
+# end and its exit code.
+if [ -x /run/s6/basedir/bin/halt ]; then
+  exec /run/s6/basedir/bin/halt
+fi
+exec s6-svscanctl -t /run/s6-rc

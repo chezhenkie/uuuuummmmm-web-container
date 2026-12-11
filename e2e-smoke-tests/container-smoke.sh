@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# Phase 3 image smoke (spec 04 verification): start the built image
+# on a scratch spool, prove healthy inside the 15 s ready timeout,
+# render the local test page in both engines through the entrypoint
+# spool flow, write one PNG per engine, check the result envelopes,
+# then end the container through the end marker and expect exit 0.
+set -eu
+cd "$(dirname "$0")/.."
+REPO=$PWD
+SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
+PODMAN=${PODMAN:-podman}
+IMAGE=${IMAGE:-webmoat-firecrawl@sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7}
+NAME=webmoat-smoke
+WORK=$(mktemp -d "$REPO/scratch/smoke.XXXXXX")
+echo "smoke workdir $WORK"
+mkdir -p "$WORK/in" "$WORK/out"
+
+cleanup() {
+  "$PODMAN" rm -f "$NAME" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+task_deadline=$(date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
+batch_deadline=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
+printf '{"v":1,"batchId":"b-smoke","tag":"smoke-tag-0123456789abcdef0123","deadlineAt":"%s","maxTasks":2,"perFileBytes":16777216}\n' "$batch_deadline" > "$WORK/in/batch.json"
+for engine in chromium firefox; do
+  printf '{"v":1,"taskId":"smoke-%s","query":"smoke","urls":["http://127.0.0.1:8099/test.html"],"engine":"%s","deadlineAt":"%s","maxBytes":4194304}\n' "$engine" "$engine" "$task_deadline" > "$WORK/in/smoke-$engine.json"
+done
+
+start_ts=$(date +%s)
+case "$PODMAN" in
+  *docker*) DNS_ARGS="--dns=127.0.0.1" ;;
+  *) DNS_ARGS="--dns=none" ;;
+esac
+"$PODMAN" run -d --name "$NAME" \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  $DNS_ARGS \
+  --mount "type=bind,src=$WORK/in,dst=/spool/in,readonly" \
+  --mount "type=bind,src=$WORK/out,dst=/spool/out" \
+  --mount "type=bind,src=$SMOKE_DIR,dst=/smoke-test,readonly" \
+  --tmpfs /run --tmpfs /tmp \
+  --env NO_PROXY=localhost,127.0.0.1 --env no_proxy=localhost,127.0.0.1 \
+  "$IMAGE"
+echo "container $NAME started"
+
+"$PODMAN" exec -d "$NAME" node /smoke-test/serve-test.mjs
+"$PODMAN" exec "$NAME" node /smoke-test/wait-test.mjs
+
+healthy=""
+for _ in $(seq 1 90); do
+  status=$("$PODMAN" inspect --format '{{.State.Health.Status}}' "$NAME" 2>/dev/null || echo missing)
+  if [ "$status" = "healthy" ]; then
+    healthy=1
+    break
+  fi
+  sleep 1
+done
+healthy_seconds=$(( $(date +%s) - start_ts ))
+if [ -z "$healthy" ]; then
+  echo "FAIL container never healthy (last status $status)"
+  "$PODMAN" logs "$NAME" 2>&1 | tail -n 60 || true
+  exit 1
+fi
+echo "PASS healthy in ${healthy_seconds}s (ready timeout 15s)"
+if [ "$healthy_seconds" -gt 15 ]; then
+  echo "FAIL healthy after ${healthy_seconds}s, over the 15 s ready timeout"
+fi
+
+for _ in $(seq 1 120); do
+  if [ -f "$WORK/out/smoke-chromium.json" ] && [ -f "$WORK/out/smoke-firefox.json" ]; then
+    break
+  fi
+  sleep 1
+done
+if [ ! -f "$WORK/out/smoke-chromium.json" ] || [ ! -f "$WORK/out/smoke-firefox.json" ]; then
+  echo "FAIL spool results missing after 120 s"
+  "$PODMAN" logs "$NAME" 2>&1 | tail -n 80 || true
+  exit 1
+fi
+echo "PASS both spool results written"
+
+"$PODMAN" exec "$NAME" node /smoke-test/check-results.mjs
+"$PODMAN" exec "$NAME" node /smoke-test/png-check.mjs
+
+echo "resolv.conf begin"
+"$PODMAN" exec "$NAME" cat /etc/resolv.conf || true
+echo "resolv.conf end"
+if "$PODMAN" exec "$NAME" sh -c 'grep -E "^nameserver[[:space:]]+[0-9]+\." /etc/resolv.conf | grep -v "127\.0\.0\.1" | grep -q .'; then
+  echo "FAIL resolv.conf lists a usable nameserver"
+  exit 1
+fi
+echo "PASS resolv.conf lists no usable nameserver"
+"$PODMAN" exec "$NAME" sh -c 'ldd /opt/ungoogled-chromium/chrome 2>/dev/null | grep "not found" || echo "PASS chromium libs resolved"' || true
+echo "stats begin"
+"$PODMAN" stats --no-stream "$NAME" || true
+echo "stats end"
+
+: > "$WORK/in/end"
+state=""
+for _ in $(seq 1 30); do
+  state=$("$PODMAN" inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$NAME" 2>/dev/null || echo missing)
+  case "$state" in
+    exited\ *) break ;;
+  esac
+  sleep 1
+done
+echo "container end state: $state"
+if [ "$state" != "exited 0" ]; then
+  echo "FAIL container did not exit 0 on the end marker"
+  "$PODMAN" logs "$NAME" 2>&1 | tail -n 80 || true
+  exit 1
+fi
+echo "PASS container exited 0 on end marker"
+echo "PASS smoke complete (workdir kept at $WORK)"
+if [ "$healthy_seconds" -gt 15 ]; then
+  exit 1
+fi

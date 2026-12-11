@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+if [ -f /run/proxy.env ]; then
+  set -a
+  . /run/proxy.env
+  set +a
+fi
+export PORT=3001
+export BROWSER=firefox
+export PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+export HOME=/tmp
+export ALLOW_LOCAL_WEBHOOKS=TRUE
+export MAX_CONCURRENT_PAGES=1
+unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy CHROMIUM_PATH
+cd /opt/playwright-service
+exec node dist/api.js

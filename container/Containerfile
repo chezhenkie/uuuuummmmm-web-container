@@ -1,0 +1,147 @@
+# webmoat Firecrawl container image (spec 04). Every download is
+# checksum-pinned in build.lock; the build fails when a pin is
+# missing or a checksum does not match. Build with build.sh, which
+# passes --source-date-epoch and --rewrite-timestamp from the lock.
+ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+
+FROM ${UBUNTU_IMAGE} AS build
+COPY build.lock /tmp/build.lock
+# Bootstrap only (this stage is discarded): the minimal base ships no
+# CA certificates and the snapshot host redirects http to https, so
+# install ca-certificates once from the default archive. Every
+# shipped package below comes from the dated snapshot at build.lock
+# versions, and the runtime stage receives the certificate bundle by
+# copy and then installs the pinned ca-certificates itself.
+RUN set -eu; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates; \
+    rm -rf /var/lib/apt/lists/*
+RUN set -eu; . /tmp/build.lock; \
+    printf 'deb https://snapshot.ubuntu.com/ubuntu/%s resolute main restricted universe multiverse\n' "$UBUNTU_SNAPSHOT" > /etc/apt/sources.list.d/ubuntu.list; \
+    rm -f /etc/apt/sources.list.d/ubuntu.sources; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades --no-install-recommends $APT_BUILD_PINS; \
+    rm -rf /var/lib/apt/lists/* /var/log/apt; \
+    rm -f /var/log/dpkg.log
+RUN set -eu; . /tmp/build.lock; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TARBALL}"; \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1; \
+    rm /tmp/node.tar.xz; \
+    test "$(node --version)" = "v${NODE_VERSION}"
+RUN set -eu; . /tmp/build.lock; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/pnpm.tgz "https://registry.npmjs.org/pnpm/-/pnpm-${PNPM_VERSION}.tgz"; \
+    echo "${PNPM_SHA256}  /tmp/pnpm.tgz" | sha256sum -c -; \
+    mkdir -p /usr/local/lib/pnpm; \
+    tar -xzf /tmp/pnpm.tgz -C /usr/local/lib/pnpm --strip-components=1; \
+    chmod +x /usr/local/lib/pnpm/bin/pnpm.cjs; \
+    ln -s ../lib/pnpm/bin/pnpm.cjs /usr/local/bin/pnpm; \
+    rm /tmp/pnpm.tgz; \
+    test "$(pnpm --version)" = "${PNPM_VERSION}"
+ENV CI=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+# The patch sets the engine launch branch and two settings the
+# build smoke proved on this image: chromium without a
+# host-resolver rule (that rule breaks IP-literal resolution in
+# this build; the empty resolv.conf and the egress proxy context
+# keep local name resolution off), and firefox with its content
+# sandbox off (page creation hangs under the definition cap-drop
+# and no-new-privileges flags while the sandbox is on).
+COPY patches/playwright-service.patch /tmp/playwright-service.patch
+RUN set -eu; . /tmp/build.lock; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/firecrawl.tar.gz "https://github.com/firecrawl/firecrawl/archive/refs/tags/${FIRECRAWL_VERSION}.tar.gz"; \
+    echo "${FIRECRAWL_SHA256}  /tmp/firecrawl.tar.gz" | sha256sum -c -; \
+    mkdir -p /tmp/firecrawl; \
+    tar -xzf /tmp/firecrawl.tar.gz -C /tmp/firecrawl --strip-components=1; \
+    rm /tmp/firecrawl.tar.gz; \
+    cd /tmp/firecrawl && patch -p1 < /tmp/playwright-service.patch; \
+    mkdir -p /build; \
+    cp -a apps/playwright-service-ts /build/service; \
+    cd /build/service; \
+    pnpm install --frozen-lockfile; \
+    pnpm run build; \
+    test -s dist/api.js; \
+    test "$(node -p "require('./node_modules/playwright/package.json').version")" = "${PLAYWRIGHT_VERSION}"; \
+    pnpm prune --prod --ignore-scripts
+# Playwright 1.58.1 registers no ubuntu26.04 firefox download host, so
+# install the ubuntu24.04 build by platform override; it runs on the
+# newer 26.04 libraries in the runtime stage.
+RUN set -eu; cd /build/service; \
+    PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright pnpm exec playwright install firefox; \
+    ls /opt/playwright
+# pnpm stamps the prune time and its validation time into two
+# metadata files in node_modules. Rewrite both to the pinned epoch
+# so the copied node_modules layer is identical across builds.
+RUN set -eu; . /tmp/build.lock; EPOCH=$SOURCE_DATE_EPOCH node -e 'const fs=require("fs"); const epoch=+process.env.EPOCH; const stamp=new Date(epoch*1000).toUTCString(); const files=[["/build/service/node_modules/.modules.yaml", /"prunedAt":\s*"[^"]*"/, `"prunedAt": "${stamp}"`], ["/build/service/node_modules/.pnpm-workspace-state-v1.json", /"lastValidatedTimestamp":\s*[0-9]+/, `"lastValidatedTimestamp": ${epoch*1000}`]]; for (const [path,re,repl] of files) { const text=fs.readFileSync(path,"utf8"); const next=text.replace(re,repl); if (next===text) { console.error("FAIL no timestamp rewritten in "+path); process.exit(1); } fs.writeFileSync(path,next); }'
+
+FROM ${UBUNTU_IMAGE} AS runtime
+COPY build.lock /tmp/build.lock
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# The install below also removes generated files whose bytes embed
+# the build time or a random value (the fontconfig and ldconfig
+# caches, the dbus machine-id and the apt logs), so two builds from
+# the same pins produce one digest.
+RUN set -eu; . /tmp/build.lock; \
+    mkdir -p /usr/lib/ssl; \
+    ln -sf /etc/ssl/certs/ca-certificates.crt /usr/lib/ssl/cert.pem; \
+    printf 'deb https://snapshot.ubuntu.com/ubuntu/%s resolute main restricted universe multiverse\n' "$UBUNTU_SNAPSHOT" > /etc/apt/sources.list.d/ubuntu.list; \
+    rm -f /etc/apt/sources.list.d/ubuntu.sources; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --allow-downgrades --no-install-recommends $APT_RUNTIME_PINS; \
+    rm -rf /var/lib/apt/lists/* /var/log/apt /var/cache/fontconfig/* /var/cache/ldconfig/aux-cache; \
+    rm -f /var/log/dpkg.log /var/log/alternatives.log /var/lib/dbus/machine-id
+RUN set -eu; . /tmp/build.lock; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/${NODE_TARBALL}"; \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1; \
+    rm /tmp/node.tar.xz; \
+    test "$(node --version)" = "v${NODE_VERSION}"
+RUN set -eu; . /tmp/build.lock; \
+    base="https://github.com/just-containers/s6-overlay/releases/download/v${S6_VERSION}"; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/s6-noarch.tar.xz "${base}/s6-overlay-noarch.tar.xz"; \
+    echo "${S6_NOARCH_SHA256}  /tmp/s6-noarch.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/s6-noarch.tar.xz -C /; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/s6-x86_64.tar.xz "${base}/s6-overlay-x86_64.tar.xz"; \
+    echo "${S6_X86_64_SHA256}  /tmp/s6-x86_64.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/s6-x86_64.tar.xz -C /; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/s6-symlinks-noarch.tar.xz "${base}/s6-overlay-symlinks-noarch.tar.xz"; \
+    echo "${S6_SYMLINKS_NOARCH_SHA256}  /tmp/s6-symlinks-noarch.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/s6-symlinks-noarch.tar.xz -C /; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/s6-symlinks-arch.tar.xz "${base}/s6-overlay-symlinks-arch.tar.xz"; \
+    echo "${S6_SYMLINKS_ARCH_SHA256}  /tmp/s6-symlinks-arch.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/s6-symlinks-arch.tar.xz -C /; \
+    rm -f /tmp/s6-*.tar.xz
+RUN set -eu; . /tmp/build.lock; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/ungoogled.tar.xz "https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/${UNGOOGLED_VERSION}/ungoogled-chromium-${UNGOOGLED_VERSION}-x86_64_linux.tar.xz"; \
+    echo "${UNGOOGLED_SHA256}  /tmp/ungoogled.tar.xz" | sha256sum -c -; \
+    mkdir -p /opt/ungoogled-chromium; \
+    tar -xJf /tmp/ungoogled.tar.xz -C /opt/ungoogled-chromium --strip-components=1; \
+    rm /tmp/ungoogled.tar.xz; \
+    test -x /opt/ungoogled-chromium/chrome
+COPY --from=build /build/service/dist /opt/playwright-service/dist
+COPY --from=build /build/service/node_modules /opt/playwright-service/node_modules
+COPY --from=build /build/service/package.json /opt/playwright-service/package.json
+COPY --from=build /opt/playwright /opt/playwright
+COPY entrypoint/package.json entrypoint/package-lock.json /opt/entrypoint/
+# Remove the npm cache and the Node compile cache in the same step:
+# the compile cache bytes differ between builds and must not ship.
+RUN cd /opt/entrypoint && NPM_CONFIG_CACHE=/tmp/npm-cache npm ci --omit=dev --ignore-scripts && rm -rf /tmp/npm-cache /tmp/node-compile-cache
+COPY entrypoint/entrypoint.mjs /opt/entrypoint/entrypoint.mjs
+COPY init-proxy.mjs /usr/local/bin/init-proxy.mjs
+COPY init-proxy-run /usr/local/bin/init-proxy-run
+COPY healthcheck /usr/local/bin/healthcheck
+COPY s6/ /etc/s6-overlay/s6-rc.d/
+RUN chmod +x /usr/local/bin/healthcheck /usr/local/bin/init-proxy-run \
+      /etc/s6-overlay/s6-rc.d/playwright-chromium/run \
+      /etc/s6-overlay/s6-rc.d/playwright-firefox/run \
+      /etc/s6-overlay/s6-rc.d/entrypoint/run \
+      /etc/s6-overlay/s6-rc.d/entrypoint/finish; \
+    mkdir -p /spool/in /spool/out; \
+    printf '' > /etc/resolv.conf; \
+    printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' > /etc/hosts; \
+    rm -f /tmp/build.lock; \
+    rm -rf /var/log/apt; \
+    rm -f /var/log/dpkg.log
+ENV HOME=/tmp CHROMIUM_PATH=/opt/ungoogled-chromium/chrome PLAYWRIGHT_BROWSERS_PATH=/opt/playwright NODE_ENV=production
+LABEL org.opencontainers.image.title="webmoat-firecrawl"
+HEALTHCHECK --interval=5s --timeout=2s --start-period=10s --retries=3 CMD ["/usr/local/bin/healthcheck"]
+ENTRYPOINT ["/init"]

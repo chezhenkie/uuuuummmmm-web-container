@@ -51,7 +51,7 @@ This is also why the container does not carry the injection scanner: a filter in
 
 Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and the build smoke test writes PNG files, so a graphical stack would add image size and idle processes without serving this workload. Nothing outside the image runs a browser or Playwright.
 
-Firecrawl is the container's crawler. The image carries Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds. Firecrawl's API and worker run on Node.js; its Playwright service, Redis, RabbitMQ and PostgreSQL run inside. Outside the container, webmoat and `gatehouse` are Rust binaries; a standalone install has no Node, Python, JavaScript runtime or package manager.
+Firecrawl is the container's crawler. The image carries Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds. Its Playwright service runs on Node.js inside the container. Outside the container, webmoat and `gatehouse` are Rust binaries; a standalone install has no Node, Python, JavaScript runtime or package manager.
 
 The base consumes no meaningful CPU at idle. Threads are consumed by the browsers: each runs a process per site and per renderer, and capture throughput stops improving at roughly four cores while memory becomes the limiting factor. Two to four vCPUs and six to eight gigabytes of memory fit this workload.
 
@@ -59,7 +59,7 @@ The base consumes no meaningful CPU at idle. Threads are consumed by the browser
 
 | Component | Role |
 |---|---|
-| Firecrawl | API and worker on Node.js, Playwright service, Redis, RabbitMQ and PostgreSQL; includes Playwright |
+| Firecrawl | Playwright service on Node.js; includes Playwright |
 | Ungoogled Chromium | default engine; pinned portable build at a fixed path |
 | Firefox | second engine; Playwright's patched build at the pinned Playwright revision |
 | Playwright | drives both engines for Firecrawl's browser service; the build smoke test writes one PNG per engine |
@@ -90,7 +90,7 @@ Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener
 The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client, keyed by the authenticated client id: the container's holds the scraping targets and nothing else, while another client has its own list. `gatehouse` passes the client id unchanged and never sends or applies a host list. Package registries belong to the build, which runs under its own network policy and is not part of the runtime list; the running container needs no apt, npm or release host.
 A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
 
-Name resolution: the container has no local resolver and no nameserver. Its `/etc/resolv.conf` lists none, Chromium runs with `--host-resolver-rules="MAP * ~NOTFOUND"` and DNS over HTTPS disabled, and Firefox runs with the proxy set for every protocol and an empty no-proxy list. Names therefore travel in the request to the listener, which resolves them on the host. A program that insists on resolving locally fails, and nothing falls back to a second path.
+Name resolution: the container has no local resolver and no usable nameserver. Its `/etc/resolv.conf` lists none (the definition dns setting keeps host nameservers out), Chromium runs with DNS over HTTPS disabled and no host-resolver rule (the pinned build fails IP-literal resolution under that rule), and both engines run only with the Playwright service proxy context. Names therefore travel in the request to the listener, which resolves them on the host. A program that insists on resolving locally fails, and nothing falls back to a second path.
 
 For this container the listener applies destination policy and nothing more. It does not read page bodies; the screen that reads them runs in webmoat on the returned bytes, where it can attach warnings to a packet.
 
@@ -164,12 +164,12 @@ Base: minimal `ubuntu:26.04`, pinned by digest. The Firecrawl, browser and Playw
 Build stages:
 
 1. System packages for the browsers, from a dated Ubuntu snapshot.
-2. Firecrawl, which includes Playwright, and its Node.js, Redis, RabbitMQ and PostgreSQL dependencies at fixed versions.
+2. The Firecrawl Playwright service and its Node.js dependencies at fixed versions.
 3. Ungoogled Chromium from a pinned portable archive at a fixed path, and Playwright's Firefox build at the revision matching the pinned Playwright package.
 4. A build-time smoke test: render a local data URL in both engines, write a PNG from each, compare each size against a threshold, and fail the build below it.
 
 Versions are pinned, the Firefox build is the revision Playwright expects, and the finished image is referenced by digest.
-Two builds from the same pins give one digest only when the inputs and the image metadata are fixed: the apt sources point at a dated Ubuntu snapshot rather than the moving archive, every download (Firecrawl, Node.js, Redis, RabbitMQ, PostgreSQL, Playwright, the Chromium build and the Firefox build) is pinned by checksum, and the build passes `--source-date-epoch` and `--rewrite-timestamp` so the image configuration carries the snapshot date instead of the build time.
+Two builds from the same pins give one digest only when the inputs and the image metadata are fixed: the apt sources point at a dated Ubuntu snapshot rather than the moving archive, every download (Firecrawl, Node.js, Playwright, the Chromium build and the Firefox build) is pinned by checksum, and the build passes `--source-date-epoch` and `--rewrite-timestamp` so the image configuration carries the snapshot date instead of the build time.
 The build runs under its own network policy, separate from the runtime allowlist: it may reach the snapshot archive, the Node.js distribution host, the npm registry, the Redis, RabbitMQ and PostgreSQL packages, and the Chromium and Firefox release hosts, and none of those is in the container's runtime list. The build runs detached with logs, since it exceeds a minute.
 
 ## Task flow
