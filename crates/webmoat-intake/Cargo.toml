@@ -6,3 +6,6 @@ license.workspace = true
 description = "webmoat task intake: envelope validation, URL normalization, admission (phase 2)"
 
 [dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }

@@ -6,3 +6,13 @@ license.workspace = true
 description = "webmoat batch runner and container lifecycle (phase 2)"
 
 [dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true }
+webstack-core = { path = "../webstack-core" }
+webmoat-intake = { path = "../webmoat-intake" }
+webmoat-queue = { path = "../webmoat-queue" }
+webmoat-spool = { path = "../webmoat-spool" }
+webmoat-screen = { path = "../webmoat-screen" }
+webmoat-model = { path = "../webmoat-model" }
+webmoat-egress = { path = "../webmoat-egress" }
+webmoat-blocklist = { path = "../webmoat-blocklist" }

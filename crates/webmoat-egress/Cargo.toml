@@ -7,3 +7,6 @@ description = "webmoat egress listener: the container only route out (phase 2 pr
 
 [dependencies]
 tokio = { workspace = true }
+webstack-core = { path = "../webstack-core" }
+webmoat-blocklist = { path = "../webmoat-blocklist" }
+webmoat-intake = { path = "../webmoat-intake" }

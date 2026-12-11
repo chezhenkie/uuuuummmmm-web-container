@@ -6,3 +6,7 @@ license.workspace = true
 description = "webmoat single queue and single-client batch formation (phase 2)"
 
 [dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true }
+webstack-core = { path = "../webstack-core" }
+webmoat-intake = { path = "../webmoat-intake" }

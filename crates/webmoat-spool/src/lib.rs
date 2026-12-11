@@ -3,9 +3,14 @@
 //! the end of every batch; a `.part` file is never read. Batch file
 //! writes and the container lifecycle land in Phase 2.
 
-use std::io;
+use serde_json::{json, Value};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use webmoat_intake::TaskSpec;
 use webstack_core::create_dir_private;
+
+pub const REQUEST_MAX_BYTES: usize = 32 * 1024;
+pub const BATCH_MAX_BYTES: usize = 1024;
 
 pub fn in_dir(spool: &Path) -> PathBuf {
     spool.join("in")
@@ -58,6 +63,124 @@ pub fn sweep(spool: &Path) -> usize {
         }
     }
     removed
+}
+
+/// Write through a `.part` sibling then rename, so a reader never
+/// sees a partial file. Hash hooks for traffic integrity belong in
+/// this write loop when the wire pin settles; no field ships yet.
+fn write_part_rename(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let part = path.with_extension("json.part");
+    let part = if path.extension().is_some() {
+        part
+    } else {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".part");
+        PathBuf::from(name)
+    };
+    let write = (|| {
+        let mut file = std::fs::File::create(&part)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        std::fs::rename(&part, path)
+    })();
+    if write.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    write
+}
+
+/// `in/batch.json` under its 1 KiB cap. The tag is a per-batch
+/// selector for the egress listener, never logged by callers.
+pub fn write_batch(
+    spool: &Path,
+    batch_id: &str,
+    tag: &str,
+    deadline_at: &str,
+    max_tasks: usize,
+    per_file_bytes: u64,
+) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&json!({
+        "v": 1,
+        "batchId": batch_id,
+        "tag": tag,
+        "deadlineAt": deadline_at,
+        "maxTasks": max_tasks,
+        "perFileBytes": per_file_bytes,
+    }))
+    .map_err(io::Error::other)?;
+    if bytes.len() > BATCH_MAX_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "batch file over the 1 KiB cap",
+        ));
+    }
+    write_part_rename(&in_dir(spool).join("batch.json"), &bytes)
+}
+
+/// One `in/<task-id>.json` request file under the 32 KiB cap. No
+/// client id, host list, key, or token budget travels inside.
+pub fn write_task(
+    spool: &Path,
+    spec: &TaskSpec,
+    deadline_at: &str,
+) -> io::Result<()> {
+    let bytes = serde_json::to_vec(&json!({
+        "v": 1,
+        "taskId": spec.task_id,
+        "query": spec.query,
+        "urls": spec.urls,
+        "engine": spec.engine,
+        "deadlineAt": deadline_at,
+        "maxBytes": spec.budget.body_bytes,
+    }))
+    .map_err(io::Error::other)?;
+    if bytes.len() > REQUEST_MAX_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "request file over the 32 KiB cap",
+        ));
+    }
+    write_part_rename(&in_dir(spool).join(format!("{}.json", spec.task_id)), &bytes)
+}
+
+/// The `in/end` marker that ends a batch drain.
+pub fn write_end(spool: &Path) -> io::Result<()> {
+    std::fs::write(in_dir(spool).join("end"), b"")
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResultReadError {
+    Missing,
+    /// The result file exceeds `spool.perFileBytes` (16 MiB default).
+    Oversize,
+    Malformed(String),
+}
+
+/// Read one `out/<task-id>.json` result under its byte cap. A `.part`
+/// file is never read. Hash verification belongs in this read loop
+/// when the wire pin settles; nothing is trusted from the container.
+pub fn read_result(spool: &Path, task_id: &str, cap_bytes: u64) -> Result<Value, ResultReadError> {
+    let path = out_dir(spool).join(format!("{task_id}.json"));
+    let meta = match std::fs::metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(ResultReadError::Missing),
+        Err(e) => return Err(ResultReadError::Malformed(format!("stat result: {e}"))),
+    };
+    if meta.len() > cap_bytes {
+        return Err(ResultReadError::Oversize);
+    }
+    let file = std::fs::File::open(&path)
+        .map_err(|e| ResultReadError::Malformed(format!("open result: {e}")))?;
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    // Read at most cap+1 so a racing append cannot balloon memory.
+    file.take(cap_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| ResultReadError::Malformed(format!("read result: {e}")))?;
+    if bytes.len() as u64 > cap_bytes {
+        return Err(ResultReadError::Oversize);
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|e| ResultReadError::Malformed(format!("result is not JSON: {e}")))
 }
 
 pub fn count_entries(dir: &Path) -> usize {

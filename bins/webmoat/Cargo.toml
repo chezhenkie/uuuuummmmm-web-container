@@ -19,5 +19,11 @@ webstack-core = { path = "../../crates/webstack-core" }
 webstack-wire = { path = "../../crates/webstack-wire" }
 webstack-definition = { path = "../../crates/webstack-definition" }
 webstack-control = { path = "../../crates/webstack-control" }
+sha2 = { workspace = true }
 webmoat-spool = { path = "../../crates/webmoat-spool" }
 webmoat-egress = { path = "../../crates/webmoat-egress" }
+webmoat-intake = { path = "../../crates/webmoat-intake" }
+webmoat-queue = { path = "../../crates/webmoat-queue" }
+webmoat-runner = { path = "../../crates/webmoat-runner" }
+webmoat-model = { path = "../../crates/webmoat-model" }
+webmoat-blocklist = { path = "../../crates/webmoat-blocklist" }

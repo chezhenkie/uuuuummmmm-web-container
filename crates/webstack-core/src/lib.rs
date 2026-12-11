@@ -3,6 +3,7 @@
 //! resolution, secret references, and pid and exe identity checks.
 //! No executables live here; both binaries link this crate at build time.
 
+pub mod coding;
 pub mod fsx;
 pub mod log;
 pub mod platform;

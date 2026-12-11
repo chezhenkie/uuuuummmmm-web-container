@@ -6,3 +6,11 @@ license.workspace = true
 description = "Deterministic prompt-injection screen for webmoat (spec 06)"
 
 [dependencies]
+regex = { workspace = true }
+scraper = { workspace = true }
+html5ever = { workspace = true }
+unicode-normalization = { workspace = true }
+serde = { workspace = true }
+url = { workspace = true }
+webmoat-intake = { path = "../webmoat-intake" }
+webstack-core = { path = "../webstack-core" }

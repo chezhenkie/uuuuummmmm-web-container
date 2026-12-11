@@ -5,6 +5,7 @@
 //! its only correspondent in bridged mode; this binary never reads a
 //! sibling project file and carries no sibling interface.
 
+mod blocklist;
 mod config;
 mod server;
 
@@ -77,10 +78,8 @@ async fn async_main() -> i32 {
         return usage_err();
     };
     let rest = &args[1..];
-    // Phase 2 verbs answer usage for now; the blocklist CLI is operator
-    // policy in Phase 2 per spec 02 section 8.
     if verb == "blocklist" {
-        return usage_err();
+        return blocklist::run(rest).await;
     }
     let allow_bridge = verb == "run";
     let parsed = match parse_flags(rest, allow_bridge) {
@@ -375,9 +374,25 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
         ),
         None => (0, cfg.as_ref().map(|c| c.clients.len() as u64).unwrap_or(0)),
     };
-    rows.push(format!("queue pending={pending} clients={clients} batch=none"));
+    let batch_label = snapshot
+        .as_ref()
+        .and_then(|s| s.pointer("/batch/id"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("none");
+    rows.push(format!("queue pending={pending} clients={clients} batch={batch_label}"));
 
-    rows.push("container absent".to_string());
+    // Container row from the snapshot when a batch is live.
+    let container_row = snapshot.as_ref().and_then(|s| {
+        let present = s.pointer("/container/present")?.as_bool()?;
+        if present {
+            let health = s.pointer("/container/health")?.as_str().unwrap_or("unknown");
+            let state = s.pointer("/container/state")?.as_str().unwrap_or("unknown");
+            Some(format!("container present health={health} state={state}"))
+        } else {
+            Some("container absent".to_string())
+        }
+    });
+    rows.push(container_row.unwrap_or_else(|| "container absent".to_string()));
 
     // Bridge row.
     let bridge = snapshot
@@ -455,6 +470,7 @@ fn installer_spec() -> InstallerSpec {
             "spool/in".to_string(),
             "spool/out".to_string(),
             "keys".to_string(),
+            "blocklists".to_string(),
             "bridge".to_string(),
             "logs".to_string(),
         ],

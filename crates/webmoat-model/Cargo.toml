@@ -6,3 +6,6 @@ license.workspace = true
 description = "webmoat model adapter over reqwest with rustls, no provider SDK (phase 2)"
 
 [dependencies]
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }

@@ -1,9 +1,14 @@
-//! webmoat run process form: config before the lock, lock before the
-//! endpoint, egress listener bound, control and task listener bound,
-//! spool writable, then lock phase ready. A missing model key never
-//! blocks ready. Stop (route, SIGTERM, Ctrl+C) runs one sequence:
-//! intake closes, endpoint removed, phase draining, spool swept,
-//! lock removed, exit 0.
+//! webmoat run process and task surfaces (spec 02 sections 4 to 6):
+//! config before the lock, lock before the endpoint, egress listener
+//! bound with the Phase 2 protocol, control and task listener bound,
+//! spool writable, runner spawned, then lock phase ready. A missing
+//! model key never blocks ready. Task routes are loopback same-user
+//! in v1; the queue, batch runner, screen and model live in their
+//! crates behind this handler layer. Stop (route, SIGTERM, Ctrl+C)
+//! runs one sequence: intake closes, queued tasks complete
+//! cancelled/stopped, the runner writes the end marker and ends the
+//! container inside the stop grace, endpoint removed, phase
+//! draining, spool swept, lock removed, exit 0.
 
 use crate::config::{cross_check, load_config, resolve_key, validate, WebmoatConfig};
 use axum::extract::{Path, State};
@@ -11,9 +16,15 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Value};
-use std::path::{PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{watch, RwLock};
+use webmoat_blocklist::Blocklist;
+use webmoat_intake::{AdmissionError, IntakeConfig};
+use webmoat_model::ModelSettings;
+use webmoat_queue::{CancelView, EnqueueError, Queue};
+use webmoat_runner::{BatchSnapshot, ClientSettings, RunnerDeps, RunnerSettings};
 use webstack_control::{remove_endpoint, token_ok, unauthorized, write_endpoint, LockError, LockGuard};
 use webstack_core::{now_iso, now_ms, random_hex, Logger};
 use webstack_wire::{EndpointBody, ErrorEnvelope};
@@ -23,13 +34,36 @@ pub const LOCK_NAME: &str = "webmoat.lock";
 struct AppState {
     root: PathBuf,
     config_path: PathBuf,
-    cfg: RwLock<WebmoatConfig>,
-    key_present: RwLock<bool>,
+    cfg: std::sync::RwLock<WebmoatConfig>,
+    model_key: std::sync::RwLock<Option<String>>,
+    blocklist: std::sync::RwLock<Arc<Blocklist>>,
+    batch: std::sync::RwLock<Option<BatchSnapshot>>,
+    last_error: std::sync::RwLock<Option<String>>,
     token: String,
     started_ms: i64,
     phase: RwLock<String>,
     bridge_endpoint: Option<PathBuf>,
     shutdown: watch::Sender<bool>,
+    queue: Arc<Queue>,
+    logger: Arc<Logger>,
+}
+
+fn intake_config(cfg: &WebmoatConfig) -> IntakeConfig {
+    IntakeConfig {
+        max_urls: cfg.task.max_urls as usize,
+        max_query_chars: cfg.task.max_query_chars as usize,
+        default_deadline_ms: cfg.task.default_deadline_ms,
+        min_deadline_ms: cfg.task.min_deadline_ms,
+        max_deadline_ms: cfg.task.max_deadline_ms,
+        default_body_bytes: cfg.task.default_body_bytes,
+        min_body_bytes: cfg.task.min_body_bytes,
+        max_body_bytes: cfg.task.max_body_bytes,
+        clients: cfg
+            .clients
+            .iter()
+            .map(|(id, c)| (id.clone(), c.hosts.clone()))
+            .collect::<BTreeMap<_, _>>(),
+    }
 }
 
 pub async fn run_main(
@@ -50,8 +84,8 @@ pub async fn run_main(
         Ok(l) => Arc::new(l),
         Err(_) => return 3,
     };
-    let key_present = match resolve_key(&cfg, &config_dir) {
-        Ok(v) => v.is_some(),
+    let model_key = match resolve_key(&cfg, &config_dir) {
+        Ok(v) => v,
         Err(e) => {
             logger.error("config secret reference invalid", &[("field", e.field.as_str().to_string())]);
             return 2;
@@ -71,6 +105,17 @@ pub async fn run_main(
         return 3;
     }
     webmoat_spool::sweep(&spool);
+    // The standalone container runtime reads the declared definition
+    // once; reload of the container block is restart_required, so the
+    // parsed commands stay valid for the process life.
+    let runtime = match webmoat_runner::StandaloneRuntime::new(&cfg.definition_abs(&root)) {
+        Ok(r) => Arc::new(r),
+        Err(e) => {
+            logger.error("container definition parse failed", &[("reason", e)]);
+            return 3;
+        }
+    };
+    let blocklist = Arc::new(crate::blocklist::load_blocklist(&root));
 
     let mut lock = match LockGuard::acquire(&root, LOCK_NAME, "webmoat") {
         Ok(g) => g,
@@ -96,12 +141,20 @@ pub async fn run_main(
             return 3;
         }
     };
-    let egress_shutdown = shutdown_tx.clone();
-    let egress_task = tokio::spawn(async move {
-        let mut rx = egress_shutdown.subscribe();
-        webmoat_egress::run_deny_loop(egress, rx.clone()).await;
-        let _ = &mut rx;
-    });
+    let egress_policy = webmoat_egress::shared_policy();
+    let egress_settings = webmoat_egress::EgressSettings {
+        allowed_sources: cfg.egress.allowed_sources.clone(),
+        max_tunnels: cfg.egress.max_tunnels as usize,
+        connect_timeout_ms: cfg.egress.connect_timeout_ms,
+        idle_timeout_ms: cfg.egress.idle_timeout_ms,
+    };
+    let egress_task = tokio::spawn(webmoat_egress::run_egress(
+        egress,
+        egress_settings,
+        egress_policy.clone(),
+        logger.clone(),
+        shutdown_tx.subscribe(),
+    ));
 
     let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
         Ok(l) => l,
@@ -136,24 +189,86 @@ pub async fn run_main(
         return 3;
     }
 
+    let queue = Arc::new(Queue::new());
     let state = Arc::new(AppState {
         root: root.clone(),
         config_path: config_path.clone(),
-        cfg: RwLock::new(cfg.clone()),
-        key_present: RwLock::new(key_present),
+        cfg: std::sync::RwLock::new(cfg.clone()),
+        model_key: std::sync::RwLock::new(model_key),
+        blocklist: std::sync::RwLock::new(blocklist),
+        batch: std::sync::RwLock::new(None),
+        last_error: std::sync::RwLock::new(None),
         token,
         started_ms: now_ms(),
         phase: RwLock::new("starting".to_string()),
         bridge_endpoint,
         shutdown: shutdown_tx.clone(),
+        queue: queue.clone(),
+        logger: logger.clone(),
     });
+
+    // Runner: settings snapshot per batch, so reload host lists,
+    // quotas and model values apply at the next batch boundary.
+    let provider_state = state.clone();
+    let settings_provider: Arc<dyn Fn() -> RunnerSettings + Send + Sync> = Arc::new(move || {
+        let cfg = provider_state.cfg.read().unwrap().clone();
+        RunnerSettings {
+            spool_path: cfg.spool_abs(&provider_state.root),
+            per_file_bytes: cfg.spool.per_file_bytes,
+            batch_max_tasks: cfg.batch.max_tasks as usize,
+            batch_max_ms: cfg.batch.max_ms,
+            clients: cfg
+                .clients
+                .iter()
+                .map(|(id, c)| {
+                    (
+                        id.clone(),
+                        ClientSettings {
+                            hosts: c.hosts.clone(),
+                            pending_max: c.pending_max,
+                        },
+                    )
+                })
+                .collect(),
+            model: ModelSettings {
+                endpoint: cfg.model.endpoint.clone(),
+                name: cfg.model.name.clone(),
+                timeout_ms: cfg.model.timeout_ms,
+                max_output_tokens: cfg.model.max_output_tokens,
+            },
+            model_key: provider_state.model_key.read().unwrap().clone(),
+            max_input_chars: cfg.model.max_input_chars as usize,
+            blocklist: provider_state.blocklist.read().unwrap().clone(),
+        }
+    });
+    let batch_state = state.clone();
+    let on_batch: Arc<dyn Fn(Option<BatchSnapshot>) + Send + Sync> = Arc::new(move |snapshot| {
+        *batch_state.batch.write().unwrap() = snapshot;
+    });
+    let error_state = state.clone();
+    let on_error: Arc<dyn Fn(String) + Send + Sync> = Arc::new(move |message| {
+        let logger = error_state.logger.clone();
+        logger.error("runner", &[("reason", message.clone())]);
+        *error_state.last_error.write().unwrap() = Some(message);
+    });
+    let mut runner_task = tokio::spawn(webmoat_runner::run_loop(RunnerDeps {
+        queue: queue.clone(),
+        settings: settings_provider,
+        egress_policy: egress_policy.clone(),
+        logger: logger.clone(),
+        container: runtime,
+        on_batch,
+        on_error,
+        shutdown: shutdown_tx.subscribe(),
+    }));
+
     let app = Router::new()
         .route("/v1/status", get(handle_status))
         .route("/v1/stop", post(handle_stop))
         .route("/v1/reload", post(handle_reload))
-        .route("/v1/tasks", post(handle_tasks_unavailable))
-        .route("/v1/tasks/{id}", get(handle_task_unavailable))
-        .route("/v1/tasks/{id}/cancel", post(handle_task_unavailable))
+        .route("/v1/tasks", post(handle_submit))
+        .route("/v1/tasks/{id}", get(handle_get))
+        .route("/v1/tasks/{id}/cancel", post(handle_cancel))
         .layer(axum::extract::DefaultBodyLimit::max(32 * 1024))
         .with_state(state.clone());
 
@@ -184,6 +299,11 @@ pub async fn run_main(
         .await;
 
     shutdown_tx.send(true).ok();
+    state.queue.close_intake();
+    // The runner writes the end marker and ends the container inside
+    // the stop grace; the wait is bounded and then the task is dropped.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(6), &mut runner_task).await;
+    runner_task.abort();
     egress_task.abort();
     *state.phase.write().await = "draining".to_string();
     lock.set_phase("draining");
@@ -227,6 +347,15 @@ fn json_err(status: StatusCode, code: &str, message: &str, details: Option<Value
     )
 }
 
+fn stopping_err() -> (StatusCode, axum::Json<Value>) {
+    json_err(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "internal",
+        "webmoat is stopping",
+        Some(json!({"reason": "stopping"})),
+    )
+}
+
 async fn handle_status(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -234,18 +363,38 @@ async fn handle_status(
     if !token_ok(&headers, &state.token) {
         return Err(unauthorized_typed());
     }
-    let cfg = state.cfg.read().await;
     let phase = state.phase.read().await.clone();
+    let (pending, clients) = state.queue.pending_summary();
+    let batch = state.batch.read().unwrap().clone();
+    let (batch_json, container_json) = match &batch {
+        Some(snapshot) => (
+            json!({
+                "id": snapshot.id,
+                "client": snapshot.client,
+                "state": snapshot.state,
+                "tasks": snapshot.tasks,
+            }),
+            json!({
+                "present": snapshot.container_present,
+                "health": snapshot.container_health,
+                "state": snapshot.container_state,
+            }),
+        ),
+        None => (
+            Value::Null,
+            json!({"present": false, "health": "unknown", "state": "unknown"}),
+        ),
+    };
     Ok(json_ok(json!({
         "v": 1,
         "pid": std::process::id(),
         "phase": phase,
         "uptimeMs": now_ms() - state.started_ms,
-        "queue": {"pending": 0, "clients": cfg.clients.len()},
-        "batch": null,
-        "container": {"present": false, "health": "unknown", "state": "unknown"},
-        "model": {"key": if *state.key_present.read().await { "present" } else { "missing" }},
-        "lastError": null,
+        "queue": {"pending": pending, "clients": clients},
+        "batch": batch_json,
+        "container": container_json,
+        "model": {"key": if state.model_key.read().unwrap().is_some() { "present" } else { "missing" }},
+        "lastError": state.last_error.read().unwrap().clone(),
         "bridgeEndpoint": state.bridge_endpoint.as_ref().map(|p| p.display().to_string()),
     })))
 }
@@ -257,6 +406,7 @@ async fn handle_stop(
     if !token_ok(&headers, &state.token) {
         return Err(unauthorized_typed());
     }
+    state.queue.close_intake();
     state.shutdown.send(true).ok();
     Ok(json_ok(json!({"stopping": true})))
 }
@@ -297,7 +447,7 @@ async fn handle_reload(
         })
     };
     {
-        let current = state.cfg.read().await;
+        let current = state.cfg.read().unwrap();
         if structural(&current) != structural(&new_cfg) {
             return Ok(json_err(
                 StatusCode::BAD_REQUEST,
@@ -323,31 +473,139 @@ async fn handle_reload(
             ))
         }
     };
-    *state.key_present.write().await = key.is_some();
-    *state.cfg.write().await = new_cfg;
+    *state.model_key.write().unwrap() = key;
+    *state.blocklist.write().unwrap() = Arc::new(crate::blocklist::load_blocklist(&state.root));
+    *state.cfg.write().unwrap() = new_cfg;
     Ok(json_ok(json!({"applied": true})))
 }
 
-async fn handle_tasks_unavailable(
-    _headers: HeaderMap,
+async fn handle_submit(
+    State(state): State<Arc<AppState>>,
+    body: axum::body::Bytes,
 ) -> (StatusCode, axum::Json<Value>) {
-    json_err(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "unavailable",
-        "task intake is not available yet",
-        Some(json!({"retryAfterMs": 5000})),
-    )
+    if state.queue.is_closed() || *state.shutdown.borrow() {
+        return stopping_err();
+    }
+    let value: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(_) => {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "invalid",
+                "request body is not JSON",
+                Some(json!({"field": "envelope"})),
+            )
+        }
+    };
+    let cfg = state.cfg.read().unwrap().clone();
+    let spec = match webmoat_intake::validate_envelope(&value, &intake_config(&cfg)) {
+        Ok(s) => s,
+        Err(AdmissionError::Invalid { field, message }) => {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "invalid",
+                &message,
+                Some(json!({"field": field})),
+            )
+        }
+        Err(AdmissionError::UnknownClient { .. }) => {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                "unknown_client",
+                "client is not configured",
+                None,
+            )
+        }
+        Err(AdmissionError::HostDenied { denied_hosts }) => {
+            return json_err(
+                StatusCode::FORBIDDEN,
+                "host_denied",
+                "url host is not on the client list",
+                Some(json!({"deniedHosts": denied_hosts})),
+            )
+        }
+    };
+    let pending_max = cfg
+        .clients
+        .get(&spec.client)
+        .map(|c| c.pending_max)
+        .unwrap_or(16);
+    let received_at = now_ms();
+    match state
+        .queue
+        .enqueue(spec.clone(), received_at, pending_max, cfg.queue.max_pending)
+    {
+        Ok(webmoat_queue::EnqueueOutcome::Accepted { state: task_state, queued_at })
+        | Ok(webmoat_queue::EnqueueOutcome::Replay { state: task_state, queued_at }) => (
+            StatusCode::ACCEPTED,
+            axum::Json(serde_json::to_value(webstack_wire::ok(json!({
+                "taskId": spec.task_id,
+                "state": task_state,
+                "queuedAt": queued_at,
+            })))
+            .unwrap()),
+        ),
+        Err(EnqueueError::Conflict) => json_err(
+            StatusCode::CONFLICT,
+            "conflict",
+            "task id was already used with a different body",
+            None,
+        ),
+        Err(EnqueueError::ClientPending) => json_err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "client pending limit reached",
+            Some(json!({"reason": "client_pending", "retryAfterMs": 5000})),
+        ),
+        Err(EnqueueError::QueueFull) => json_err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "busy",
+            "queue is full",
+            Some(json!({"reason": "queue_full", "retryAfterMs": 5000})),
+        ),
+        Err(EnqueueError::Closed) => stopping_err(),
+    }
 }
 
-async fn handle_task_unavailable(
-    Path(_id): Path<String>,
+async fn handle_get(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
 ) -> (StatusCode, axum::Json<Value>) {
-    json_err(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "unavailable",
-        "task intake is not available yet",
-        Some(json!({"retryAfterMs": 5000})),
-    )
+    match state.queue.get(&id) {
+        Some(view) => json_ok(json!({
+            "taskId": id,
+            "state": view.state,
+            "record": view.record,
+        })),
+        None => json_err(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "task not found",
+            None,
+        ),
+    }
+}
+
+async fn handle_cancel(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> (StatusCode, axum::Json<Value>) {
+    match state.queue.cancel(&id) {
+        CancelView::QueuedDone => json_ok(json!({"taskId": id, "state": "done"})),
+        CancelView::RunningPending => json_ok(json!({"taskId": id, "state": "running"})),
+        CancelView::DoneConflict => json_err(
+            StatusCode::CONFLICT,
+            "conflict",
+            "task is already done",
+            None,
+        ),
+        CancelView::NotFound => json_err(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "task not found",
+            None,
+        ),
+    }
 }
 
 fn unauthorized_typed() -> (StatusCode, axum::Json<ErrorEnvelope>) {

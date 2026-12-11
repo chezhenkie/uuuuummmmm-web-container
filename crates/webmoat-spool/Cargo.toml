@@ -6,4 +6,6 @@ license.workspace = true
 description = "webmoat spool layout, atomic request writes, and sweeps"
 
 [dependencies]
+serde_json = { workspace = true }
 webstack-core = { path = "../webstack-core" }
+webmoat-intake = { path = "../webmoat-intake" }

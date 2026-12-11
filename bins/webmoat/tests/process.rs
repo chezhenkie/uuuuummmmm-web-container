@@ -148,3 +148,165 @@ fn process_form_install_run_status_stop() {
     assert!(!root.join("endpoint.json").exists());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn raw_request(port: u16, method: &str, path: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("read timeout");
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("write request");
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    buf
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("bind probe")
+        .local_addr()
+        .expect("probe addr")
+        .port()
+}
+
+fn envelope(task_id: &str, client: &str, urls: &[&str]) -> String {
+    let urls_json = urls
+        .iter()
+        .map(|u| format!("\"{u}\""))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"v\":1,\"taskId\":\"{task_id}\",\"client\":\"{client}\",\"query\":\"when?\",\"urls\":[{urls_json}],\"engine\":\"chromium\",\"budget\":{{\"bodyBytes\":4194304,\"answerTokens\":512}},\"deadlineMs\":60000,\"schema\":\"record-v1\",\"createdAt\":\"2026-01-01T00:00:00.000Z\"}}"
+    )
+}
+
+#[test]
+fn task_admission_and_container_start_failure() {
+    let root = temp_root();
+    let config = root.join("config.json");
+    let built = PathBuf::from(bin());
+    let install = run_output(
+        &built,
+        &[
+            "install",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-autostart",
+        ],
+    );
+    assert!(install.status.success(), "install failed: {install:?}");
+    // Add one client and move the egress bind off the shared default
+    // port so this test can run beside the process-form test.
+    let mut text = std::fs::read_to_string(&config).expect("config");
+    assert!(text.contains("\"clients\": {}"), "template clients row missing");
+    text = text.replace(
+        "\"clients\": {}",
+        "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
+    );
+    text = text.replace(
+        "\"bind\": \"0.0.0.0:8899\"",
+        &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
+    );
+    std::fs::write(&config, text).expect("write config");
+
+    let installed = root.join(exe_name());
+    let mut child = Command::new(&installed)
+        .args(["run", "--config", config.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn run");
+    let ready = wait_ready(&root.join("webmoat.lock"));
+    if !ready {
+        let _ = child.kill();
+        panic!("webmoat did not reach ready");
+    }
+    let port = endpoint_port(&root);
+
+    // Unknown client: 403 unknown_client.
+    let resp = raw_request(
+        port,
+        "POST",
+        "/v1/tasks",
+        &envelope("task-adm01", "nobody", &["https://example.com/"]),
+    );
+    assert!(resp.contains("403"), "unknown client status: {resp}");
+    assert!(resp.contains("unknown_client"), "resp: {resp}");
+
+    // Denied host: 403 host_denied naming the host.
+    let resp = raw_request(
+        port,
+        "POST",
+        "/v1/tasks",
+        &envelope("task-adm02", "proj-a", &["https://other.test/page"]),
+    );
+    assert!(resp.contains("403"), "denied host status: {resp}");
+    assert!(resp.contains("host_denied"), "resp: {resp}");
+    assert!(resp.contains("other.test"), "resp: {resp}");
+
+    // Bad schema: 400 invalid.
+    let resp = raw_request(
+        port,
+        "POST",
+        "/v1/tasks",
+        &envelope("task-adm03", "proj-a", &["https://example.com/"]).replace("record-v1", "record-v9"),
+    );
+    assert!(resp.contains("400"), "bad schema status: {resp}");
+
+    // Get and cancel of an unknown task: 404.
+    let resp = raw_request(port, "GET", "/v1/tasks/task-none1", "");
+    assert!(resp.contains("404"), "get unknown: {resp}");
+    let resp = raw_request(port, "POST", "/v1/tasks/task-none1/cancel", "{}");
+    assert!(resp.contains("404"), "cancel unknown: {resp}");
+
+    // Valid task: 202 queued, then the standalone container start
+    // fails (no image is built yet) and the task completes failed
+    // with container_start.
+    let body = envelope("task-adm04", "proj-a", &["https://example.com/page"]);
+    let resp = raw_request(port, "POST", "/v1/tasks", &body);
+    assert!(resp.contains("202"), "accepted status: {resp}");
+    assert!(resp.contains("\"task-adm04\""), "resp: {resp}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let final_resp = loop {
+        let resp = raw_request(port, "GET", "/v1/tasks/task-adm04", "");
+        if resp.contains("\"done\"") {
+            break resp;
+        }
+        assert!(Instant::now() < deadline, "task never completed: {resp}");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert!(final_resp.contains("container_start"), "resp: {final_resp}");
+
+    // Idempotent replay of the same canonical body after completion.
+    let resp = raw_request(port, "POST", "/v1/tasks", &body);
+    assert!(resp.contains("202"), "replay status: {resp}");
+
+    // Cancelling a done task conflicts.
+    let resp = raw_request(port, "POST", "/v1/tasks/task-adm04/cancel", "{}");
+    assert!(resp.contains("409"), "cancel done: {resp}");
+
+    let stop = run_output(
+        &installed,
+        &["stop", "--config", config.to_str().unwrap()],
+    );
+    assert!(stop.status.success(), "stop failed: {stop:?}");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                panic!("webmoat did not exit after stop");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
