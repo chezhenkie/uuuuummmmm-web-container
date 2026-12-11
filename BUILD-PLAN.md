@@ -57,6 +57,8 @@ Evidence: two builds from the same pins produce the same digest; the both-engine
 
 In `prompt-injection-defense/`: build the fixture set of spec 06 (one positive and one benign near-miss per pattern family across S1 to S11, seeded from deepset prompt-injections, AgentDojo strings, Agent Threat Rules shapes and OWASP shapes paraphrased, plus our own benign corpus), write the runner tool there, and record the first baseline in `results/` (per class hits, misses and false positives). Experiments with pattern variants run from that folder's tools against the fixtures; a variant earns a place in the Rust screen crate only with a baseline behind it, and severity changes are spec changes with a new baseline, never runtime knobs.
 
+The first set is built: 27 cases in `prompt-injection-defense/fixtures/` (one positive and one benign near-miss per class S1 to S11, plus base64, entity and escape encoded instructions, a hidden-only imperative, a medium match overlapping a quotation, a fake-authority claim, destructive-command bait, an exfiltration ask, and plain benign pages), the runner in `prompt-injection-defense/tools/run-fixtures.py`, and the first baseline in `results/baseline-v1-2026-12-11.md` (15 required hits, 0 misses, 0 false positives on the own paraphrased shapes). The screen crate tests run the set. External seed adaptations and any severity or pattern tuning wait on a broader measured corpus under a new baseline.
+
 Evidence: a versioned fixture set and baseline record exist, the screen crate tests run the set, and every pattern family in the table has at least one positive and one negative case.
 
 ## Phase 5: end-to-end smoke

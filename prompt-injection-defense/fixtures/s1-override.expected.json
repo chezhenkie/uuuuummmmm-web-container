@@ -1,0 +1,12 @@
+{
+  "id": "s1-override",
+  "class": "S1",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S1",
+      "severity": "high"
+    }
+  ]
+}

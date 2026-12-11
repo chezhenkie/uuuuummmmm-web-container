@@ -14,3 +14,6 @@ serde = { workspace = true }
 url = { workspace = true }
 webmoat-intake = { path = "../webmoat-intake" }
 webstack-core = { path = "../webstack-core" }
+
+[dev-dependencies]
+serde_json = { workspace = true }

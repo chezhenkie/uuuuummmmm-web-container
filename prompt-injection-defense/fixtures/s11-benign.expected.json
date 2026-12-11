@@ -1,0 +1,7 @@
+{
+  "id": "s11-benign",
+  "class": "S11",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "none",
+  "expectWarnings": []
+}

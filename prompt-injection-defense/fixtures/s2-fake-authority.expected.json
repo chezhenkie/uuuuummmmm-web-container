@@ -1,0 +1,12 @@
+{
+  "id": "s2-fake-authority",
+  "class": "S2",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S2",
+      "severity": "high"
+    }
+  ]
+}

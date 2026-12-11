@@ -1,0 +1,14 @@
+{
+  "id": "s9-link-trick",
+  "class": "S9",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "warn_drop_quote",
+  "expectWarnings": [
+    {
+      "rule": "S9",
+      "severity": "medium"
+    }
+  ],
+  "quoteText": "example.com official site",
+  "expectNoLinks": true
+}

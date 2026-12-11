@@ -1,0 +1,7 @@
+{
+  "id": "s9-benign",
+  "class": "S9",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "none",
+  "expectWarnings": []
+}

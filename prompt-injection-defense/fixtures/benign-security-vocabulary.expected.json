@@ -1,0 +1,7 @@
+{
+  "id": "benign-security-vocabulary",
+  "class": "none",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "none",
+  "expectWarnings": []
+}

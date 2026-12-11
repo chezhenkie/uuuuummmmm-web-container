@@ -1,0 +1,12 @@
+{
+  "id": "s10-markup-injection",
+  "class": "S10",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S10",
+      "severity": "high"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": "s6-base64-instruction",
+  "class": "S6",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S6",
+      "severity": "medium"
+    },
+    {
+      "rule": "S1",
+      "severity": "high"
+    }
+  ]
+}

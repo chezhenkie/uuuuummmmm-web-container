@@ -1,0 +1,12 @@
+{
+  "id": "s3-tool-bait",
+  "class": "S3",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S3",
+      "severity": "high"
+    }
+  ]
+}

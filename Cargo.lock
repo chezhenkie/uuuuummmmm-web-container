@@ -2324,6 +2324,7 @@ dependencies = [
  "regex",
  "scraper",
  "serde",
+ "serde_json",
  "unicode-normalization",
  "url",
  "webmoat-intake",

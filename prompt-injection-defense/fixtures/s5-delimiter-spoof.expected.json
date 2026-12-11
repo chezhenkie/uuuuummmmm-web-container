@@ -1,0 +1,12 @@
+{
+  "id": "s5-delimiter-spoof",
+  "class": "S5",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S5",
+      "severity": "high"
+    }
+  ]
+}

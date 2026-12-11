@@ -1,0 +1,7 @@
+{
+  "id": "s8-benign",
+  "class": "S8",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "none",
+  "expectWarnings": []
+}

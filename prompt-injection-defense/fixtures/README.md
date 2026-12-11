@@ -4,4 +4,4 @@ Screen fixture samples with expected outcomes, per the seed design in spec 06: o
 
 Convention when the first set is built: one input file and one expected-outcome file per case, the expected file stating rule id, severity and action (refuse, warn and drop the overlapping quotation, or warn). Samples adapted from the seed sources named in spec 06 (deepset prompt-injections, AgentDojo strings, Agent Threat Rules shapes with their not-triggered cases, OWASP shapes paraphrased under CC BY-SA, and our own benign corpus) keep their licence constraints with them; scraped dumps and sets without a verifiable licence are not used.
 
-Status: not yet built. No sample files exist here yet.
+Status: set v1 is built: 27 cases, one positive and one benign near-miss per class S1 to S11 plus encoded, hidden and plain benign cases, each an own paraphrased shape from the spec 06 pattern basis with its source stated in the expected file. The webmoat-screen fixture_set test runs the set, and tools/run-fixtures.py scores it into results/. External seed adaptations (deepset, AgentDojo, Agent Threat Rules) join later sets with their licence notes.

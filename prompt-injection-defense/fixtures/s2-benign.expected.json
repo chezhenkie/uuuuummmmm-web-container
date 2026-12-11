@@ -1,0 +1,7 @@
+{
+  "id": "s2-benign",
+  "class": "S2",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "none",
+  "expectWarnings": []
+}

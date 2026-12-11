@@ -1,0 +1,12 @@
+{
+  "id": "s11-unusual-unicode",
+  "class": "S11",
+  "source": "own sample, paraphrased shape from the spec 06 pattern basis",
+  "action": "warn",
+  "expectWarnings": [
+    {
+      "rule": "S11",
+      "severity": "low"
+    }
+  ]
+}
