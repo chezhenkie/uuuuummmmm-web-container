@@ -1,0 +1,5 @@
+# One Cargo workspace, workspace files only at the root (spec and build plan).
+# Members grow with phase 1; the blocklist crate lands first for performance evidence.
+[workspace]
+resolver = "2"
+members = ["crates/webmoat-blocklist"]

@@ -15,6 +15,8 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 - [decision record](AGENT-NOTES-WEBCONTAINER.md)
 - [system plan](docs/specsheet/01-system-plan.md)
 - [browser runtime note](docs/specsheet/05-browser-runtime.md)
+- [prompt injection defense specification](docs/specsheet/06-prompt-injection-defense.md)
+- [prompt injection defense methods](injection-defense-methods.md)
 - [architecture audit](audit/architecture-audit.md)
 - [prompt injection defense](prompt-injection-defense/README.md)
 

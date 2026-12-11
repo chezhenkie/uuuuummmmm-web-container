@@ -5,7 +5,7 @@
 - Title: webmoat stack - screened web access for agents, through a disposable container.
 - Purpose: the reference for the system: webmoat that screens fetched pages and makes the model calls, gatehouse that admits agents and hands out records, and the container that touches the public internet. The files together have no code yet; the specifications and the map describe the system.
 - Stakeholders: the operator of the host, the agents that send questions, and the sibling project this stack answers to: the bridge that supervises it in bridged mode.
-- Status: design only, nothing runs. The task envelope and `record-v1`, outcome codes, token rules, lock and status shapes, stop paths, and container lifecycle are settled in the parts below. Phase 0 is closed: the deferred items with owners are recorded in `PHASE-0-DISCUSSION.md` step 8 (gate form and hash wire pin open bridge-side blocking only the phase 6 gate client and the hash fields; screen severities until the phase 4 baseline; quota values in phase 2; service trimming and image proofs in phase 3; loopback same-user task route authentication in v1). Building starts at phase 1 in `BUILD-PLAN.md`.
+- Status: design only, nothing runs. The task envelope and `record-v1`, outcome codes, token rules, lock and status shapes, stop paths, and container lifecycle are settled in the parts below. The screening rules live in `06` as their own part; `02` section 9 keeps the seam. Phase 0 is closed: the deferred items with owners are recorded in `PHASE-0-DISCUSSION.md` step 8 (gate form and hash wire pin open bridge-side blocking only the phase 6 gate client and the hash fields; screen severities until the phase 4 baseline; quota values in phase 2; service trimming and image proofs in phase 3; loopback same-user task route authentication in v1). Building starts at phase 1 in `BUILD-PLAN.md`.
 - Related documents: `README.md` (entry point), `CHANGELOG.md` (change list), `AGENT-NOTES-WEBCONTAINER.md` (decision record), `audit/architecture-audit.md` (audit findings history), `docs/index.html` (published map), `LICENSE` (MIT).
 
 ## Short description
@@ -25,6 +25,7 @@ The parts are numbered in reading order and cover one subject each. Section refe
 | [03-gatehouse.md](03-gatehouse.md) | gatehouse: root, lock and control endpoint, hashed client tokens and the token CLI, the MCP surface with `ask` and `result`, forwarding, task records and the result cache, quotas, status, and the stdio shim |
 | [04-firecrawl-container.md](04-firecrawl-container.md) | the container image: pinned base, Firecrawl, Node.js, Playwright, browsers, queue services, entrypoint, healthcheck, build and verification |
 | [05-browser-runtime.md](05-browser-runtime.md) | the browser runtime note: launch configuration, engine switch, sandbox flags, verification and troubleshooting |
+| [06-prompt-injection-defense.md](06-prompt-injection-defense.md) | prompt injection defense: screening stages, matching mechanism, rule classes S1 to S11, severities and actions, pattern basis, unicode tiers and fixture baseline |
 
 ## Design rules
 
@@ -40,4 +41,4 @@ The parts are numbered in reading order and cover one subject each. Section refe
 
 ## Authority and reading order
 
-Read this part first, then `01` to `05` in order. `01` is the authority for the zones and egress ownership. `02` is the normative home for webmoat behaviour, `03` for gatehouse. `04` pins the container image and `05` the browser launch inside it. Service-level decisions that cut across the parts live in `AGENT-NOTES-WEBCONTAINER.md`; the bridge contract itself lives in the bridge project's specsheet, parts 02, 04 and 06 for this stack.
+Read this part first, then `01` to `06` in order. `01` is the authority for the zones and egress ownership. `02` is the normative home for webmoat behaviour, `03` for gatehouse, `06` for the prompt-injection screen. `04` pins the container image and `05` the browser launch inside it. Service-level decisions that cut across the parts live in `AGENT-NOTES-WEBCONTAINER.md`; the bridge contract itself lives in the bridge project's specsheet, parts 02, 04 and 06 for this stack.

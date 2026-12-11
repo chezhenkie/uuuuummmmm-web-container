@@ -4,6 +4,10 @@
 
 ### Changes
 
+* Split the prompt-injection screen rules out of spec 02 section 9 into `docs/specsheet/06-prompt-injection-defense.md` as the normative home, with new research evidence under `prompt-injection-defense/research/`; severities and actions unchanged.
+* Recorded the punycode decision from the research reports: a coded lookalike hiding behind domain-like click words warns and drops the link, and blocks the task when combined with a lure or an exfiltration channel; ordinary coded foreign domains stay quiet.
+* Added `injection-defense-methods.md` as the user-facing methods document: the phenomenon, the danger to full-access agents, the container and webmoat isolation, and each trick with its short defense.
+* Defined the planned operator blocklist for the egress listener in spec 02 section 8 (matcher, parsers, precedence, state files, CLI verbs, premade providers, fetch guardrails and the owed one-core performance evidence), with a minimal parked matcher crate at `crates/webmoat-blocklist/` ahead of its phase 2 integration; no agent touch of blocklist policy.
 * Specifications for webmoat, gatehouse, a managed service process and the MCP server, the Firecrawl container image, the folded system plan, and the browser runtime note.
 * Published map built from `docs/index.html`, with the README crop in `docs/assets/`.
 * Architecture audit in `audit/architecture-audit.md`, with open decisions for the architecture discussion.

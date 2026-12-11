@@ -12,7 +12,7 @@ No runners exist yet: this repository is specification-only, with no binaries an
 | `spool-roundtrip` | A task file written to `spool/in/` is read by the container entrypoint and a result file appears in `spool/out/` by `.part` rename, within the spool caps, with malformed and oversized results rejected. |
 | `egress-only` | Direct port 80 and 443 from the container are dropped, the container has no resolver, and page fetches succeed only through webmoat's egress listener. |
 | `standalone-roundtrip` | `gatehouse` admits a task over MCP, forwards it over loopback to webmoat, and returns the screened `record-v1` to the client, with a running task polled until its record is cached. |
-| `screen-fixtures` | The fixture set of spec 02 section 9 runs against the screen: per class, hits, misses and false positives against the versioned baseline. The fixtures, experiment tools and results live in `prompt-injection-defense/` at the repository root; this check invokes that runner. |
+| `screen-fixtures` | The fixture set of spec 06 runs against the screen: per class, hits, misses and false positives against the versioned baseline. The fixtures, experiment tools and results live in `prompt-injection-defense/` at the repository root; this check invokes that runner. |
 
 ## Notes
 
