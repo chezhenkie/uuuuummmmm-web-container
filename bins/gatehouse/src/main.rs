@@ -72,10 +72,8 @@ async fn async_main() -> i32 {
         return usage_err();
     };
     let rest = &args[1..];
-    // Token CLI (mint, rotate, revoke, list, status) lands in Phase 2;
-    // Phase 1 loads and validates the store only.
     if verb == "token" {
-        return usage_err();
+        return token_main(rest).await;
     }
     let parsed = match parse_flags(rest) {
         Ok(p) => p,
@@ -459,9 +457,24 @@ async fn cancel_task(root: &Path, task_id: &str) -> i32 {
                 if status == 401 {
                     continue;
                 }
+                let value = resp.json::<serde_json::Value>().await.unwrap_or(serde_json::Value::Null);
                 return match status {
-                    200 => 0,
-                    409 => 1,
+                    200 => {
+                        let word = value
+                            .pointer("/data/result")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("cancelled");
+                        println!("{word}");
+                        0
+                    }
+                    409 => {
+                        println!("done");
+                        1
+                    }
+                    404 => {
+                        println!("not found");
+                        4
+                    }
                     _ => 4,
                 };
             }
@@ -537,6 +550,7 @@ async fn shim_main(root: &Path, config_path: &Path) -> i32 {
         let sent = client
             .post(&url)
             .bearer_auth(&token)
+            .header("Accept", "application/json, text/event-stream")
             .timeout(timeout)
             .json(&value)
             .send()
@@ -592,6 +606,263 @@ fn load_shim(
         return Err(format!("shim token missing: {}", display(&shim_path)));
     }
     Ok((cfg, raw))
+}
+
+#[derive(Default)]
+struct TokenArgs {
+    config: Option<PathBuf>,
+    client: Option<String>,
+    label: Option<String>,
+    out: Option<PathBuf>,
+    dry_run: bool,
+    json: bool,
+}
+
+fn parse_token_args(args: &[String]) -> Result<TokenArgs, ()> {
+    let mut out = TokenArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--config" => {
+                i += 1;
+                out.config = Some(PathBuf::from(args.get(i).ok_or(())?));
+            }
+            "--client" => {
+                i += 1;
+                out.client = Some(args.get(i).ok_or(())?.clone());
+            }
+            "--label" => {
+                i += 1;
+                out.label = Some(args.get(i).ok_or(())?.clone());
+            }
+            "--out" => {
+                i += 1;
+                out.out = Some(PathBuf::from(args.get(i).ok_or(())?));
+            }
+            "--dry-run" => out.dry_run = true,
+            "--json" => out.json = true,
+            other if other.starts_with("--") => return Err(()),
+            _ => return Err(()),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// Best-effort reload after a store write (spec 03 section 5): no
+/// running instance prints `reload: skipped`, a refused reload
+/// prints `FAIL reload`, and the write stands either way.
+async fn best_effort_reload(root: &Path) {
+    match webstack_control::reload_instance(root, LOCK_NAME, BIN).await {
+        0 => {}
+        3 => println!("reload: skipped"),
+        _ => println!("FAIL reload"),
+    }
+}
+
+fn write_token_file(path: &Path, raw: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
+    }
+    webstack_core::write_atomic(path, format!("{raw}\n").as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn token_mode(path: &Path) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            return format!("{:o}", meta.permissions().mode() & 0o777);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    "owner-only".to_string()
+}
+
+/// Token CLI (spec 03 section 5): mint, rotate, revoke, list,
+/// status. Exits 0 ok, 2 usage or config, 3 not found or incomplete,
+/// 4 refused, conflict, or write failure. Printed output carries
+/// client, label, and prefix only; the raw token prints once on
+/// mint and rotate without --out.
+async fn token_main(args: &[String]) -> i32 {
+    let Some(sub) = args.first() else {
+        return usage_err();
+    };
+    if !matches!(sub.as_str(), "mint" | "rotate" | "revoke" | "list" | "status") {
+        return usage_err();
+    }
+    let parsed = match parse_token_args(&args[1..]) {
+        Ok(p) => p,
+        Err(()) => return usage_err(),
+    };
+    if (sub == "list" || sub == "status")
+        && (parsed.client.is_some() || parsed.label.is_some() || parsed.out.is_some() || parsed.dry_run)
+    {
+        return usage_err();
+    }
+    if sub == "status" && parsed.json {
+        return usage_err();
+    }
+    let root = resolve_root(HOME_VAR, BIN, parsed.config.as_deref());
+    let config_path = parsed
+        .config
+        .clone()
+        .unwrap_or_else(|| root.join("config.json"));
+    let cfg = match load_validated(&config_path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("FAIL {e}");
+            return 2;
+        }
+    };
+    let store_path = cfg.tokens_abs(&root);
+    let mut store = match gatehouse_tokens::TokenStore::load(&store_path) {
+        Ok(s) => s,
+        Err(e) => {
+            if sub == "status" {
+                println!("store {} mode={}", display(&store_path), token_mode(&store_path));
+                println!("entries unreadable");
+                let shim = if cfg.shim_abs(&root).exists() { "stale" } else { "missing" };
+                println!("shim {shim}");
+                println!("result: incomplete");
+                eprintln!("FAIL tokens.file: {e}");
+                return 3;
+            }
+            eprintln!("FAIL tokens.file: {e}");
+            return 2;
+        }
+    };
+    let now = webstack_core::now_iso();
+    match sub.as_str() {
+        "list" => {
+            if parsed.json {
+                let items: Vec<_> = store
+                    .tokens
+                    .iter()
+                    .map(|e| {
+                        json!({
+                            "client": e.client, "label": e.label, "prefix": e.prefix,
+                            "createdAt": e.created_at, "lastUsedAt": e.last_used_at,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string(&items).unwrap_or_default());
+            } else {
+                for e in &store.tokens {
+                    println!(
+                        "{} {} {} {} {}",
+                        e.client,
+                        e.label,
+                        e.prefix,
+                        e.created_at,
+                        e.last_used_at.as_deref().unwrap_or("-")
+                    );
+                }
+            }
+            0
+        }
+        "status" => {
+            let shim = shim_state(&root, &cfg, &store);
+            println!("store {} mode={}", display(&store_path), token_mode(&store_path));
+            println!("entries {}", store.clients());
+            println!("shim {shim}");
+            println!("result: ok");
+            0
+        }
+        "mint" | "rotate" | "revoke" => {
+            let Some(client) = parsed.client.as_deref() else {
+                return usage_err();
+            };
+            if !gatehouse_tokens::valid_client_id(client) {
+                eprintln!("FAIL {client} is not a valid client id");
+                return 2;
+            }
+            token_write(sub, &mut store, &store_path, &root, &cfg, &parsed, &now).await
+        }
+        _ => usage_err(),
+    }
+}
+
+async fn token_write(
+    sub: &str,
+    store: &mut gatehouse_tokens::TokenStore,
+    store_path: &Path,
+    root: &Path,
+    cfg: &GatehouseConfig,
+    parsed: &TokenArgs,
+    now: &str,
+) -> i32 {
+    let client = parsed.client.as_deref().unwrap_or("");
+    use gatehouse_tokens::TokenOpError::*;
+    if parsed.dry_run {
+        let plan_ok = match sub {
+            "mint" => store.entry_for_client(client).is_none(),
+            "rotate" | "revoke" => store.entry_for_client(client).is_some(),
+            _ => false,
+        };
+        if !plan_ok {
+            eprintln!("FAIL {client}: {} refused", sub);
+            return if sub == "mint" { 4 } else { 3 };
+        }
+        println!("dry-run {sub} client={client}");
+        return 0;
+    }
+    let minted = match sub {
+        "mint" => store.mint_new(client, parsed.label.as_deref().unwrap_or(""), now),
+        "rotate" => store.rotate_new(client, now),
+        "revoke" => match store.revoke(client) {
+            Ok(()) => {
+                if let Err(e) = store.save(store_path) {
+                    eprintln!("FAIL {e}");
+                    return 4;
+                }
+                if client == cfg.tokens.shim_client {
+                    let _ = std::fs::remove_file(cfg.shim_abs(root));
+                }
+                println!("revoked {client}");
+                best_effort_reload(root).await;
+                return 0;
+            }
+            Err(e) => Err(e),
+        },
+        _ => unreachable!(),
+    };
+    let (raw, entry) = match minted {
+        Ok(v) => v,
+        Err(Conflict(m)) => {
+            eprintln!("FAIL {m}");
+            return 4;
+        }
+        Err(NotFound(m)) => {
+            eprintln!("FAIL {m}");
+            return 3;
+        }
+        Err(Invalid(m)) => {
+            eprintln!("FAIL {m}");
+            return 2;
+        }
+    };
+    if let Err(e) = store.save(store_path) {
+        eprintln!("FAIL {e}");
+        return 4;
+    }
+    match &parsed.out {
+        Some(path) => {
+            if let Err(e) = write_token_file(path, &raw) {
+                eprintln!("FAIL {e}");
+                return 4;
+            }
+            println!("token file {} prefix {}", display(path), entry.prefix);
+        }
+        None => println!("{raw}"),
+    }
+    best_effort_reload(root).await;
+    0
 }
 
 fn installer_spec() -> InstallerSpec {

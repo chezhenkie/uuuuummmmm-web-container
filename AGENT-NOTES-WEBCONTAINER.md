@@ -2,7 +2,7 @@
 
 This repository specifies the webmoat stack: a disposable Docker or Podman container running Firecrawl, webmoat outside it, and gatehouse, a managed service process and the MCP server. Firecrawl is the crawler in the container; it includes Playwright and runs ungoogled Chromium and Firefox.
 The image carries Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds. Outside the container, webmoat and `gatehouse` are Rust binaries; a standalone install has no Node, Python, JavaScript runtime or package manager.
-webmoat holds the model keys, screens the returned bytes, makes the model calls, owns the spool and runs the only egress path out of the container. `gatehouse` owns admission, client tokens and task records. The tree carries specifications, a published map, and the Phase 1 workspace skeleton with both binaries in process form; `BUILD-PLAN.md` in the root sequences the build and Phase 2 builds the task features next.
+webmoat holds the model keys, screens the returned bytes, makes the model calls, owns the spool and runs the only egress path out of the container. `gatehouse` owns admission, client tokens and task records. The tree carries specifications, a published map, the Phase 1 workspace skeleton with both binaries in process form, and the gatehouse half of Phase 2 built (token CLI, MCP ask and result over rmcp, forward client, task records and cache, cancel, shim re-reads); `BUILD-PLAN.md` in the root sequences the build and the webmoat half of Phase 2 is next.
 
 ## Build plan and entry points
 

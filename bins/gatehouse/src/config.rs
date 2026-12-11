@@ -2,7 +2,7 @@
 //! version 1 required, forward.webmoatEndpoint required in both modes.
 //! Paths are root-relative unless absolute.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use webstack_core::FieldError;
 
@@ -24,7 +24,7 @@ pub struct GatehouseConfig {
     pub logging: LoggingCfg,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct McpCfg {
     pub bind: String,

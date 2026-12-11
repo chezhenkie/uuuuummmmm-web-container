@@ -1,48 +1,781 @@
-//! The MCP surface at POST /mcp. Phase 1 carries the wire skeleton:
-//! bearer token check before JSON-RPC parsing, initialize, ping,
-//! notifications, and tools/list with the ask and result schemas.
-//! tools/call answers a tool error unavailable in Phase 1.
-//!
-//! Phase 2 replaces the handler with the rmcp SDK server transport in
-//! stateless JSON response mode; tool names and schemas do not change,
-//! and bearer check, body cap, and rate limits stay in middleware
-//! before the SDK handler.
+//! The MCP surface at POST /mcp (spec 03 sections 6 to 9): rmcp
+//! Streamable HTTP in stateless JSON response mode, with bearer
+//! token check, body cap, and per-client rate limits in middleware
+//! before the SDK handler. The handler serves the `ask` and `result`
+//! tools over the task flow: admission, forward to webmoat, polling,
+//! the read-once result cache, and operator cancel. Gatehouse
+//! validates envelope shape and caps only and never calls the
+//! bridge.
 
 use axum::body::Body;
-use axum::extract::State;
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{Request, State};
+use axum::http::{header, StatusCode};
+use axum::middleware::{from_fn_with_state, Next};
 use axum::response::Response;
-use axum::routing::post;
 use axum::Router;
 use serde_json::{json, Value};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use std::time::{Duration, Instant};
+use tokio::sync::{Mutex, RwLock, Semaphore};
+use webstack_core::{now_iso, now_ms, random_hex, Logger};
+
+use gatehouse_tasks::{PutOutcome, RecordsFile, ResultCache, TakeOutcome, TaskRecord};
+
+// ---------------------------------------------------------------------
+// Task flow
+
+/// Task-flow settings the flow reads live, so a reload applies the
+/// `task` and `results` limits without a restart.
+#[derive(Debug, Clone)]
+pub struct FlowConfig {
+    pub ask_wait_ms: u64,
+    pub poll_ms: u64,
+    pub deadline_ms: u64,
+    pub body_bytes: u64,
+    pub answer_tokens: u64,
+    pub max_urls: u64,
+    pub max_query_chars: u64,
+    pub max_records: usize,
+    pub retention_ms: i64,
+    pub results_max: usize,
+    pub records_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolReply {
+    Success(Value),
+    Error {
+        code: String,
+        message: String,
+        details: Option<Value>,
+    },
+}
+
+impl ToolReply {
+    fn error(code: &str, message: &str, details: Option<Value>) -> Self {
+        ToolReply::Error {
+            code: code.to_string(),
+            message: message.to_string(),
+            details,
+        }
+    }
+
+    fn invalid(message: &str) -> Self {
+        Self::error("invalid", message, None)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CancelFlowOutcome {
+    Cancelled,
+    CancelPending,
+    DoneConflict,
+    NotFound,
+    Unavailable,
+}
+
+enum PollState {
+    Done(Value),
+    Running(String),
+    NotFound,
+    Retry(String),
+}
+
+pub struct TaskFlow {
+    cfg: RwLock<FlowConfig>,
+    records: Arc<RwLock<RecordsFile>>,
+    cache: Arc<RwLock<ResultCache>>,
+    forward: gatehouse_forward::ForwardClient,
+    logger: Option<Arc<Logger>>,
+    stopping: AtomicBool,
+    polling: Mutex<HashSet<String>>,
+}
+
+impl TaskFlow {
+    pub fn new(
+        cfg: FlowConfig,
+        records: Arc<RwLock<RecordsFile>>,
+        forward: gatehouse_forward::ForwardClient,
+        logger: Option<Arc<Logger>>,
+    ) -> Self {
+        Self {
+            cfg: RwLock::new(cfg),
+            records,
+            cache: Arc::new(RwLock::new(ResultCache::new())),
+            forward,
+            logger,
+            stopping: AtomicBool::new(false),
+            polling: Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub async fn update_config(&self, cfg: FlowConfig) {
+        *self.cfg.write().await = cfg;
+    }
+
+    pub async fn config(&self) -> FlowConfig {
+        self.cfg.read().await.clone()
+    }
+
+    pub fn set_stopping(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// Persist the in-memory records as they stand (stop flush).
+    pub async fn flush_records(&self) {
+        let cfg = self.config().await;
+        let records = self.records.read().await;
+        if let Err(e) = records.save(&cfg.records_path) {
+            self.log_warn("records save failed", &e.to_string());
+        }
+    }
+
+    fn log_warn(&self, msg: &str, reason: &str) {
+        if let Some(logger) = &self.logger {
+            logger.warn(msg, &[("reason", reason.to_string())]);
+        }
+    }
+
+    fn log_task(&self, task_id: &str, client: &str, state: &str, outcome: &str) {
+        if let Some(logger) = &self.logger {
+            logger.info(
+                "task",
+                &[
+                    ("task", task_id.to_string()),
+                    ("client", client.to_string()),
+                    ("state", state.to_string()),
+                    ("outcome", outcome.to_string()),
+                ],
+            );
+        }
+    }
+
+    async fn save_record(&self, record: TaskRecord) {
+        let cfg = self.config().await;
+        let mut records = self.records.write().await;
+        records.put(record, cfg.max_records);
+        if let Err(e) = records.save(&cfg.records_path) {
+            self.log_warn("records save failed", &e.to_string());
+        }
+    }
+
+    /// Apply one metadata change and persist it. Returns false when
+    /// the task is unknown.
+    async fn update_record(
+        &self,
+        task_id: &str,
+        change: impl FnOnce(&mut TaskRecord),
+    ) -> bool {
+        let cfg = self.config().await;
+        let mut records = self.records.write().await;
+        let Some(record) = records.record_mut(task_id) else {
+            return false;
+        };
+        change(record);
+        record.updated_at = now_iso();
+        if let Err(e) = records.save(&cfg.records_path) {
+            self.log_warn("records save failed", &e.to_string());
+        }
+        true
+    }
+
+    async fn mark_lost(&self, task_id: &str, reason: &str) {
+        let reason = reason.to_string();
+        self.update_record(task_id, |r| {
+            r.state = "lost".to_string();
+            r.outcome = None;
+            r.reason = Some(reason);
+        })
+        .await;
+    }
+
+    /// Mark cache-dropped tasks lost: expired entries with reason
+    /// retention, capacity evictions with reason evicted. Only a done
+    /// record nobody has read can be dropped from the cache.
+    async fn mark_cache_drops(&self, outcome: &PutOutcome) {
+        for id in &outcome.expired {
+            self.mark_lost_if_unread_done(id, "retention").await;
+        }
+        for id in &outcome.evicted {
+            self.mark_lost_if_unread_done(id, "evicted").await;
+        }
+    }
+
+    async fn mark_lost_if_unread_done(&self, task_id: &str, reason: &str) {
+        let records = self.records.read().await;
+        let applicable = records
+            .record(task_id)
+            .map(|r| r.state == "done" && !r.read)
+            .unwrap_or(false);
+        drop(records);
+        if applicable {
+            self.mark_lost(task_id, reason).await;
+        }
+    }
+
+    async fn cache_put(&self, task_id: &str, record: Value) -> PutOutcome {
+        let cfg = self.config().await;
+        let outcome = {
+            let mut cache = self.cache.write().await;
+            cache.put(task_id, record, now_ms(), cfg.results_max, cfg.retention_ms)
+        };
+        self.mark_cache_drops(&outcome).await;
+        outcome
+    }
+
+    /// ask and result and cancel share the one forward GET reading.
+    async fn poll_once(&self, task_id: &str, client: &str) -> PollState {
+        match self.forward.get(task_id, client).await {
+            gatehouse_forward::GetOutcome::Done(record) => PollState::Done(record),
+            gatehouse_forward::GetOutcome::Running { state } => PollState::Running(state),
+            gatehouse_forward::GetOutcome::NotFound => PollState::NotFound,
+            gatehouse_forward::GetOutcome::Transport(e) => PollState::Retry(e),
+        }
+    }
+
+    /// Cache one fetched record and mark its metadata done. With
+    /// `consume`, the record is read back out of the cache at once
+    /// (the ask and result paths hand it to the caller); without,
+    /// it stays cached unread for a later result call.
+    async fn finish_record(
+        &self,
+        task_id: &str,
+        client: &str,
+        record: Value,
+        consume: bool,
+    ) -> Value {
+        let outcome = record
+            .get("outcome")
+            .and_then(Value::as_str)
+            .unwrap_or("failed")
+            .to_string();
+        let reason = record
+            .get("reason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        self.cache_put(task_id, record.clone()).await;
+        if consume {
+            let cfg = self.config().await;
+            let mut cache = self.cache.write().await;
+            let _ = cache.take(task_id, now_ms(), cfg.retention_ms);
+        }
+        let read = consume;
+        self.update_record(task_id, |r| {
+            r.state = "done".to_string();
+            r.outcome = Some(outcome.clone());
+            r.reason = reason;
+            r.read = read;
+        })
+        .await;
+        self.log_task(task_id, client, "done", &outcome);
+        record
+    }
+
+    fn spawn_background(self: &Arc<Self>, task_id: String, client: String, bound_ms: i64) {
+        let flow = self.clone();
+        tokio::spawn(async move {
+            {
+                let mut polling = flow.polling.lock().await;
+                if !polling.insert(task_id.clone()) {
+                    return;
+                }
+            }
+            flow.poll_background(&task_id, &client, bound_ms).await;
+            flow.polling.lock().await.remove(&task_id);
+        });
+    }
+
+    async fn poll_background(&self, task_id: &str, client: &str, bound_ms: i64) {
+        loop {
+            if self.stopping() {
+                return;
+            }
+            match self.poll_once(task_id, client).await {
+                PollState::Done(record) => {
+                    self.finish_record(task_id, client, record, false).await;
+                    return;
+                }
+                PollState::NotFound => {
+                    self.mark_lost(task_id, "retention").await;
+                    return;
+                }
+                PollState::Running(_) => {}
+                PollState::Retry(e) => self.log_warn("forward get failed", &e),
+            }
+            if now_ms() >= bound_ms {
+                self.mark_lost(task_id, "retention").await;
+                return;
+            }
+            let wait = self.config().await.poll_ms;
+            tokio::time::sleep(Duration::from_millis(wait.max(1))).await;
+        }
+    }
+
+    pub async fn ask(self: &Arc<Self>, client: &str, args: &Value) -> ToolReply {
+        let cfg = self.config().await;
+        let (query, urls, engine) = match validate_ask_args(args, &cfg) {
+            Ok(v) => v,
+            Err(message) => return ToolReply::invalid(&message),
+        };
+        // Mint a task id checked against the metadata for a collision.
+        let task_id = {
+            let records = self.records.read().await;
+            let mut minted = None;
+            for _ in 0..8 {
+                match random_hex(8) {
+                    Ok(candidate) if records.record(&candidate).is_none() => {
+                        minted = Some(candidate);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            minted
+        };
+        let Some(task_id) = task_id else {
+            return ToolReply::error("internal", "task id generation failed", None);
+        };
+        let created_ms = now_ms();
+        let envelope = json!({
+            "v": 1,
+            "taskId": task_id,
+            "client": client,
+            "query": query,
+            "urls": urls,
+            "engine": engine,
+            "budget": {"bodyBytes": cfg.body_bytes, "answerTokens": cfg.answer_tokens},
+            "deadlineMs": cfg.deadline_ms,
+            "schema": "record-v1",
+            "createdAt": webstack_core::format_iso(created_ms),
+        });
+        let now = now_iso();
+        self.save_record(TaskRecord {
+            task_id: task_id.clone(),
+            client: client.to_string(),
+            state: "queued".to_string(),
+            outcome: None,
+            reason: None,
+            created_at: now.clone(),
+            updated_at: now,
+            cancel_requested: false,
+            read: false,
+        })
+        .await;
+
+        use gatehouse_forward::SubmitOutcome;
+        match self.forward.submit(&envelope).await {
+            SubmitOutcome::Accepted { .. } => {
+                self.update_record(&task_id, |r| r.state = "running".to_string())
+                    .await;
+            }
+            SubmitOutcome::Transport(e) => {
+                self.log_warn("forward submit failed", &e);
+                self.mark_lost(&task_id, "forward").await;
+                return ToolReply::error(
+                    "unavailable",
+                    "webmoat unavailable",
+                    Some(json!({"reason": "forward"})),
+                );
+            }
+            SubmitOutcome::Refused { status, code, message, details } => {
+                let message = if message.is_empty() { code.clone() } else { message };
+                return match (status, code.as_str()) {
+                    (403, "host_denied") => {
+                        self.update_record(&task_id, |r| {
+                            r.state = "done".to_string();
+                            r.outcome = Some("host_denied".to_string());
+                            r.read = true;
+                        })
+                        .await;
+                        ToolReply::error("host_denied", &message, details)
+                    }
+                    (403, "unknown_client") => {
+                        self.mark_lost(&task_id, "auth").await;
+                        ToolReply::error(
+                            "internal",
+                            "unknown client",
+                            Some(json!({"reason": "config"})),
+                        )
+                    }
+                    (429, _) => {
+                        self.update_record(&task_id, |r| {
+                            r.state = "done".to_string();
+                            r.outcome = Some("busy".to_string());
+                            r.read = true;
+                        })
+                        .await;
+                        ToolReply::error("busy", &message, details)
+                    }
+                    (401, _) => {
+                        self.mark_lost(&task_id, "auth").await;
+                        ToolReply::error("internal", "forward unauthorized", None)
+                    }
+                    (400, _) => {
+                        self.mark_lost(&task_id, "forward").await;
+                        ToolReply::error("internal", &message, details)
+                    }
+                    _ => {
+                        self.mark_lost(&task_id, "forward").await;
+                        ToolReply::error(
+                            "unavailable",
+                            "webmoat unavailable",
+                            Some(json!({"reason": "forward"})),
+                        )
+                    }
+                };
+            }
+        }
+
+        let wait_deadline = now_ms() + cfg.ask_wait_ms as i64;
+        let bound_ms = created_ms + cfg.deadline_ms as i64 + 5_000;
+        loop {
+            if self.stopping() {
+                return ToolReply::error(
+                    "unavailable",
+                    "stopping",
+                    Some(json!({"reason": "stopping"})),
+                );
+            }
+            match self.poll_once(&task_id, client).await {
+                PollState::Done(record) => {
+                    let record = self.finish_record(&task_id, client, record, true).await;
+                    return ToolReply::Success(record);
+                }
+                PollState::NotFound => {
+                    self.mark_lost(&task_id, "retention").await;
+                    return ToolReply::error(
+                        "lost",
+                        "task record lost",
+                        Some(json!({"reason": "retention"})),
+                    );
+                }
+                PollState::Running(_) | PollState::Retry(_) => {}
+            }
+            if now_ms() >= wait_deadline {
+                self.spawn_background(task_id.clone(), client.to_string(), bound_ms);
+                return ToolReply::Success(json!({"taskId": task_id, "state": "running"}));
+            }
+            tokio::time::sleep(Duration::from_millis(cfg.poll_ms.max(1))).await;
+        }
+    }
+
+    pub async fn result(self: &Arc<Self>, client: &str, args: &Value) -> ToolReply {
+        let task_id = match args.get("taskId").and_then(Value::as_str) {
+            Some(id) if valid_task_id(id) => id.to_string(),
+            _ => {
+                return ToolReply::error(
+                    "invalid",
+                    "taskId is invalid",
+                    Some(json!({"field": "taskId"})),
+                )
+            }
+        };
+        let cfg = self.config().await;
+        let record_meta = {
+            let records = self.records.read().await;
+            records.record(&task_id).cloned()
+        };
+        let Some(meta) = record_meta.filter(|r| r.client == client) else {
+            return ToolReply::error("not_found", "task not found", None);
+        };
+        let taken = {
+            let mut cache = self.cache.write().await;
+            cache.take(&task_id, now_ms(), cfg.retention_ms)
+        };
+        match taken {
+            TakeOutcome::Hit(record) => {
+                self.update_record(&task_id, |r| r.read = true).await;
+                return ToolReply::Success(record);
+            }
+            TakeOutcome::Expired => {
+                self.mark_lost(&task_id, "retention").await;
+                return ToolReply::error(
+                    "lost",
+                    "task record lost",
+                    Some(json!({"reason": "retention"})),
+                );
+            }
+            TakeOutcome::Miss => {}
+        }
+        match meta.state.as_str() {
+            "lost" => {
+                let reason = meta.reason.clone().unwrap_or_else(|| "restart".to_string());
+                ToolReply::error("lost", "task record lost", Some(json!({"reason": reason})))
+            }
+            "done" if meta.read => ToolReply::error(
+                "not_found",
+                "task not found",
+                Some(json!({"reason": "consumed"})),
+            ),
+            "done" => {
+                self.mark_lost(&task_id, "evicted").await;
+                ToolReply::error(
+                    "lost",
+                    "task record lost",
+                    Some(json!({"reason": "evicted"})),
+                )
+            }
+            _ => match self.poll_once(&task_id, client).await {
+                PollState::Done(record) => {
+                    let record = self.finish_record(&task_id, client, record, true).await;
+                    ToolReply::Success(record)
+                }
+                PollState::Running(state) => {
+                    ToolReply::Success(json!({"taskId": task_id, "state": state}))
+                }
+                PollState::NotFound => {
+                    self.mark_lost(&task_id, "retention").await;
+                    ToolReply::error(
+                        "lost",
+                        "task record lost",
+                        Some(json!({"reason": "retention"})),
+                    )
+                }
+                PollState::Retry(e) => {
+                    self.log_warn("forward get failed", &e);
+                    ToolReply::error(
+                        "unavailable",
+                        "webmoat unavailable",
+                        Some(json!({"reason": "forward"})),
+                    )
+                }
+            },
+        }
+    }
+
+    /// Operator cancel through the control endpoint (spec 03 section
+    /// 7): a queued task completes cancelled and its record is cached
+    /// unread; a running task takes the cancel mark and the
+    /// background poll fetches the eventual record.
+    pub async fn cancel(self: &Arc<Self>, task_id: &str) -> CancelFlowOutcome {
+        let cfg = self.config().await;
+        let meta = {
+            let records = self.records.read().await;
+            records.record(task_id).cloned()
+        };
+        let Some(meta) = meta else {
+            return CancelFlowOutcome::NotFound;
+        };
+        if meta.state == "done" || meta.state == "lost" {
+            return CancelFlowOutcome::DoneConflict;
+        }
+        let client = meta.client.clone();
+        match self.forward.cancel(task_id).await {
+            gatehouse_forward::CancelOutcome::Done => match self.poll_once(task_id, &client).await {
+                PollState::Done(record) => {
+                    self.finish_record(task_id, &client, record, false).await;
+                    self.update_record(task_id, |r| r.cancel_requested = true).await;
+                    CancelFlowOutcome::Cancelled
+                }
+                PollState::Running(_) => {
+                    self.update_record(task_id, |r| r.cancel_requested = true).await;
+                    self.spawn_background(
+                        task_id.to_string(),
+                        client,
+                        now_ms() + cfg.deadline_ms as i64 + 5_000,
+                    );
+                    CancelFlowOutcome::CancelPending
+                }
+                PollState::NotFound => {
+                    self.mark_lost(task_id, "retention").await;
+                    CancelFlowOutcome::NotFound
+                }
+                PollState::Retry(e) => {
+                    self.log_warn("forward get failed", &e);
+                    CancelFlowOutcome::Unavailable
+                }
+            },
+            gatehouse_forward::CancelOutcome::CancelPending => {
+                self.update_record(task_id, |r| r.cancel_requested = true).await;
+                self.spawn_background(
+                    task_id.to_string(),
+                    client,
+                    now_ms() + cfg.deadline_ms as i64 + 5_000,
+                );
+                CancelFlowOutcome::CancelPending
+            }
+            gatehouse_forward::CancelOutcome::NotFound => {
+                self.mark_lost(task_id, "retention").await;
+                CancelFlowOutcome::NotFound
+            }
+            gatehouse_forward::CancelOutcome::Conflict => CancelFlowOutcome::DoneConflict,
+            gatehouse_forward::CancelOutcome::Transport(e) => {
+                self.log_warn("forward cancel failed", &e);
+                CancelFlowOutcome::Unavailable
+            }
+        }
+    }
+}
+
+fn valid_task_id(id: &str) -> bool {
+    (8..=64).contains(&id.len())
+        && id.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn validate_ask_args(
+    args: &Value,
+    cfg: &FlowConfig,
+) -> Result<(String, Vec<String>, String), String> {
+    let obj = args.as_object().ok_or("arguments must be an object")?;
+    for key in obj.keys() {
+        if !matches!(key.as_str(), "query" | "urls" | "engine") {
+            return Err(format!("unknown argument {key}"));
+        }
+    }
+    let query = obj
+        .get("query")
+        .and_then(Value::as_str)
+        .ok_or("query is required")?;
+    if query.is_empty() || query.contains('\0') {
+        return Err("query must be non-empty".to_string());
+    }
+    if query.chars().count() as u64 > cfg.max_query_chars {
+        return Err("query exceeds the character cap".to_string());
+    }
+    let urls_value = obj.get("urls").ok_or("urls is required")?;
+    let urls_array = urls_value.as_array().ok_or("urls must be an array")?;
+    if urls_array.is_empty() || urls_array.len() as u64 > cfg.max_urls {
+        return Err("urls count is outside the cap".to_string());
+    }
+    let mut urls = Vec::with_capacity(urls_array.len());
+    for item in urls_array {
+        let url = item.as_str().ok_or("each url must be a string")?;
+        if url.is_empty() || url.chars().count() > 2048 {
+            return Err("url length is outside the cap".to_string());
+        }
+        urls.push(url.to_string());
+    }
+    let engine = match obj.get("engine") {
+        None | Some(Value::Null) => "chromium".to_string(),
+        Some(Value::String(s)) if s == "chromium" || s == "firefox" => s.clone(),
+        Some(_) => return Err("engine must be chromium or firefox".to_string()),
+    };
+    Ok((query.to_string(), urls, engine))
+}
+
+// ---------------------------------------------------------------------
+// MCP gate: auth, rate limits, connection cap, before the SDK handler
+
+/// Client identity inserted by the gate middleware for the tool
+/// handler. Supplied session ids never take this role.
+#[derive(Debug, Clone)]
+pub struct ClientId(pub String);
+
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub max_in_flight_per_client: usize,
+    pub requests_per_minute_per_client: usize,
+    pub max_connections: usize,
+}
+
+struct ClientGateState {
+    window: VecDeque<Instant>,
+    last_flush: Instant,
+}
+
+struct ClientGate {
+    in_flight: Arc<Semaphore>,
+    state: Mutex<ClientGateState>,
+}
 
 pub struct McpState {
     pub store: Arc<RwLock<gatehouse_tokens::TokenStore>>,
+    pub flow: Arc<TaskFlow>,
+    limits: RwLock<Limits>,
+    connections: RwLock<Arc<Semaphore>>,
+    gates: Mutex<HashMap<String, Arc<ClientGate>>>,
+    store_path: PathBuf,
+    max_body_bytes: usize,
+    bind: String,
 }
 
-pub fn router(state: McpState, max_body_bytes: usize) -> Router {
-    Router::new()
-        .route("/mcp", post(handle_post))
-        .route(
-            "/mcp",
-            axum::routing::get(|| async { StatusCode::METHOD_NOT_ALLOWED }),
-        )
-        .route(
-            "/mcp",
-            axum::routing::delete(|| async { StatusCode::METHOD_NOT_ALLOWED }),
-        )
-        .layer(axum::extract::DefaultBodyLimit::max(max_body_bytes))
-        .with_state(Arc::new(state))
+impl McpState {
+    pub fn new(
+        store: Arc<RwLock<gatehouse_tokens::TokenStore>>,
+        flow: Arc<TaskFlow>,
+        limits: Limits,
+        store_path: PathBuf,
+        max_body_bytes: usize,
+        bind: String,
+    ) -> Self {
+        let connections = Arc::new(Semaphore::new(limits.max_connections.max(1)));
+        Self {
+            store,
+            flow,
+            limits: RwLock::new(limits),
+            connections: RwLock::new(connections),
+            gates: Mutex::new(HashMap::new()),
+            store_path,
+            max_body_bytes,
+            bind,
+        }
+    }
+
+    pub async fn update_limits(&self, limits: Limits) {
+        *self.connections.write().await =
+            Arc::new(Semaphore::new(limits.max_connections.max(1)));
+        *self.limits.write().await = limits;
+    }
+
+    async fn gate_for(&self, client: &str, max_in_flight: usize) -> Arc<ClientGate> {
+        let mut gates = self.gates.lock().await;
+        gates
+            .entry(client.to_string())
+            .or_insert_with(|| {
+                Arc::new(ClientGate {
+                    in_flight: Arc::new(Semaphore::new(max_in_flight.max(1))),
+                    state: Mutex::new(ClientGateState {
+                        window: VecDeque::new(),
+                        last_flush: Instant::now(),
+                    }),
+                })
+            })
+            .clone()
+    }
 }
 
-async fn handle_post(
+fn too_many() -> Response {
+    let mut resp = Response::new(Body::empty());
+    *resp.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+    resp.headers_mut()
+        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
+    resp
+}
+
+async fn gate(
     State(state): State<Arc<McpState>>,
-    headers: HeaderMap,
-    body: axum::body::Bytes,
+    mut req: Request,
+    next: Next,
 ) -> Response {
-    let token = headers
+    if req.method() != axum::http::Method::POST {
+        let mut resp = Response::new(Body::empty());
+        *resp.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+        return resp;
+    }
+    if state.flow.stopping() {
+        let mut resp = Response::new(Body::empty());
+        *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+        return resp;
+    }
+    let connection_permit = {
+        let permits = state.connections.read().await.clone();
+        match permits.try_acquire_owned() {
+            Ok(p) => p,
+            Err(_) => return too_many(),
+        }
+    };
+    let _connection_permit = connection_permit;
+    let token = req
+        .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "));
@@ -53,91 +786,216 @@ async fn handle_post(
         }
         None => None,
     };
-    if client.is_none() {
+    let Some(client) = client else {
         let mut resp = Response::new(Body::empty());
         *resp.status_mut() = StatusCode::UNAUTHORIZED;
         resp.headers_mut()
             .insert(header::WWW_AUTHENTICATE, header::HeaderValue::from_static("Bearer"));
         return resp;
-    }
-    let request: Value = match serde_json::from_slice(&body) {
-        Ok(v) => v,
-        Err(_) => {
-            return json_response(
-                StatusCode::BAD_REQUEST,
-                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}),
-            )
-        }
     };
-    let id = request.get("id").cloned().unwrap_or(Value::Null);
-    let method = request.get("method").and_then(Value::as_str).unwrap_or("");
-    let is_notification = request.get("id").is_none();
-    match method {
-        "initialize" => {
-            let protocol = request
-                .get("params")
-                .and_then(|p| p.get("protocolVersion"))
-                .and_then(Value::as_str)
-                .unwrap_or("2024-11-05")
-                .to_string();
-            json_response(
-                StatusCode::OK,
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "protocolVersion": protocol,
-                        "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "gatehouse", "version": "0.1.0"},
-                    },
-                }),
-            )
+    let limits = *state.limits.read().await;
+    let gate = state.gate_for(&client, limits.max_in_flight_per_client).await;
+    let in_flight = match gate.in_flight.clone().try_acquire_owned() {
+        Ok(p) => p,
+        Err(_) => return too_many(),
+    };
+    let _in_flight = in_flight;
+    let should_flush = {
+        let mut gate_state = gate.state.lock().await;
+        let cutoff = Instant::now() - Duration::from_secs(60);
+        while gate_state.window.front().is_some_and(|t| *t < cutoff) {
+            gate_state.window.pop_front();
         }
-        "ping" => json_response(
-            StatusCode::OK,
-            json!({"jsonrpc": "2.0", "id": id, "result": {}}),
-        ),
-        "tools/list" => json_response(
-            StatusCode::OK,
-            json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tool_schemas()}}),
-        ),
-        "tools/call" => {
-            let text = json!({"error": {"code": "unavailable", "message": "task tools are not available yet"}})
-                .to_string();
-            json_response(
-                StatusCode::OK,
-                json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {"content": [{"type": "text", "text": text}], "isError": true},
-                }),
-            )
+        if gate_state.window.len() >= limits.requests_per_minute_per_client {
+            return too_many();
         }
-        _ if is_notification && method.starts_with("notifications/") => {
-            let mut resp = Response::new(Body::empty());
-            *resp.status_mut() = StatusCode::ACCEPTED;
-            resp
+        gate_state.window.push_back(Instant::now());
+        let flush = gate_state.last_flush.elapsed() >= Duration::from_secs(60);
+        if flush {
+            gate_state.last_flush = Instant::now();
         }
-        _ if is_notification => {
-            let mut resp = Response::new(Body::empty());
-            *resp.status_mut() = StatusCode::ACCEPTED;
-            resp
+        flush
+    };
+    // Record last use in memory; flush the merged store at most once
+    // a minute per client. A flush failure never stops a call.
+    {
+        let stamp = now_iso();
+        let mut store = state.store.write().await;
+        if let Some(entry) = store.tokens.iter_mut().find(|e| e.client == client) {
+            entry.last_used_at = Some(stamp);
         }
-        _ => json_response(
-            StatusCode::OK,
-            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "method not found"}}),
-        ),
+    }
+    if should_flush {
+        flush_last_used(&state).await;
+    }
+    req.extensions_mut().insert(ClientId(client));
+    // Spec 03 lets the client omit Accept; rmcp answers 406 without
+    // one, so a missing header defaults to JSON here in the gate.
+    if !req.headers().contains_key(header::ACCEPT) {
+        req.headers_mut().insert(
+            header::ACCEPT,
+            header::HeaderValue::from_static("application/json, text/event-stream"),
+        );
+    }
+    next.run(req).await
+}
+
+async fn flush_last_used(state: &Arc<McpState>) {
+    let memory = state.store.read().await.clone();
+    let mut merged = gatehouse_tokens::TokenStore::load(&state.store_path)
+        .unwrap_or_else(|_| memory.clone());
+    merged.merge_last_used(&memory);
+    let _ = merged.save(&state.store_path);
+}
+
+/// Flush the in-memory last-used stamps merged into the file store.
+/// Used at stop and by the per-minute flush in the gate.
+pub async fn flush_store_last_used(state: &Arc<McpState>) {
+    flush_last_used(state).await;
+}
+
+// ---------------------------------------------------------------------
+// rmcp handler
+
+#[derive(Clone)]
+struct GatehouseHandler {
+    flow: Arc<TaskFlow>,
+}
+
+fn client_of(
+    context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+) -> Option<String> {
+    let parts = context
+        .extensions
+        .get::<axum::http::request::Parts>()?;
+    parts.extensions.get::<ClientId>().map(|c| c.0.clone())
+}
+
+fn tool_result(reply: ToolReply) -> rmcp::model::CallToolResult {
+    match reply {
+        ToolReply::Success(value) => {
+            rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
+                value.to_string(),
+            )])
+        }
+        ToolReply::Error { code, message, details } => {
+            let mut error = json!({"code": code, "message": message});
+            if let Some(details) = details {
+                error["details"] = details;
+            }
+            let text = json!({"error": error}).to_string();
+            rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(text)])
+        }
     }
 }
 
-fn json_response(status: StatusCode, value: Value) -> Response {
-    let mut resp = Response::new(Body::from(value.to_string()));
-    *resp.status_mut() = status;
-    resp.headers_mut().insert(
-        header::CONTENT_TYPE,
-        header::HeaderValue::from_static("application/json"),
+impl rmcp::ServerHandler for GatehouseHandler {
+    fn get_info(&self) -> rmcp::model::InitializeResult {
+        let mut info = rmcp::model::InitializeResult::new(
+            rmcp::model::ServerCapabilities::builder().enable_tools().build(),
+        );
+        info.protocol_version = rmcp::model::ProtocolVersion::V_2025_06_18;
+        info.server_info = rmcp::model::Implementation::new("gatehouse", "0.1.0");
+        info
+    }
+
+    fn supported_protocol_versions(&self) -> Cow<'static, [rmcp::model::ProtocolVersion]> {
+        Cow::Borrowed(rmcp::model::ProtocolVersion::known_up_to(
+            &rmcp::model::ProtocolVersion::V_2025_06_18,
+        ))
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        let schemas = tool_schemas();
+        let tools = schemas
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|tool| {
+                        let name = tool.get("name")?.as_str()?;
+                        let description = tool.get("description")?.as_str()?;
+                        let schema = tool.get("inputSchema")?.as_object()?.clone();
+                        Some(rmcp::model::Tool::new(
+                            name.to_string(),
+                            description.to_string(),
+                            schema,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(rmcp::model::ListToolsResult {
+            tools,
+            meta: None,
+            next_cursor: None,
+            cache_scope: None,
+            result_type: None,
+            ttl_ms: None,
+        })
+    }
+
+    async fn call_tool(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let name = request.name.to_string();
+        if name != "ask" && name != "result" {
+            return Err(rmcp::ErrorData::invalid_params(
+                format!("unknown tool {name}"),
+                None,
+            ));
+        }
+        let Some(client) = client_of(&context) else {
+            return Ok(tool_result(ToolReply::error(
+                "internal",
+                "unauthorized",
+                None,
+            ))
+            .into());
+        };
+        let args = match &request.arguments {
+            Some(map) => Value::Object(map.clone()),
+            None => Value::Null,
+        };
+        let reply = if name == "ask" {
+            self.flow.ask(&client, &args).await
+        } else {
+            self.flow.result(&client, &args).await
+        };
+        Ok(tool_result(reply).into())
+    }
+}
+
+/// Build the MCP router: bearer check, body cap, and rate limits run
+/// in the gate middleware before the rmcp stateless JSON handler.
+pub fn router(state: Arc<McpState>) -> Router {
+    use rmcp::transport::streamable_http_server::{
+        session::never::NeverSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    };
+    let mut config = StreamableHttpServerConfig::default()
+        .with_json_response(true)
+        .with_max_request_body_bytes(state.max_body_bytes);
+    config.legacy_session_mode = false;
+    let bind_host = state.bind.trim_start_matches('[').trim_end_matches(']');
+    if !matches!(bind_host, "127.0.0.1" | "::1" | "localhost") {
+        // A non-loopback bind is the operator's remote-client choice;
+        // the SDK loopback host allowlist would refuse it outright.
+        config = config.disable_allowed_hosts();
+    }
+    let flow = state.flow.clone();
+    let service = StreamableHttpService::new(
+        move || Ok(GatehouseHandler { flow: flow.clone() }),
+        Arc::new(NeverSessionManager::default()),
+        config,
     );
-    resp
+    Router::new()
+        .nest_service("/mcp", service)
+        .layer(from_fn_with_state(state, gate))
 }
 
 /// The two tool schemas, fixed by spec 03 section 6.
@@ -170,4 +1028,467 @@ pub fn tool_schemas() -> Value {
             },
         },
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap as StdHashMap;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Mode {
+        DoneNow,
+        RunningUntilFlip,
+        HostDenied,
+        Busy,
+        UnknownClient,
+    }
+
+    #[derive(Default)]
+    struct FakeState {
+        mode: Option<Mode>,
+        flipped: bool,
+        clients: StdHashMap<String, String>,
+        cancelled: HashSet<String>,
+    }
+
+    fn fake_record(client: &str, task_id: &str, outcome: &str) -> Value {
+        json!({
+            "v": 1, "taskId": task_id, "client": client, "outcome": outcome,
+            "reason": null, "answer": "yes", "quotes": [],
+            "sources": [{"url": "https://example.com/", "finalUrl": "https://example.com/",
+                          "redirects": [], "status": 200}],
+            "warnings": [], "partial": false,
+            "createdAt": "2026-01-01T00:00:00.000Z", "elapsedMs": 5
+        })
+    }
+
+    fn fake_reply(state: &FakeState, method: &str, path: &str, body: &Value) -> (u16, Value) {
+        let mode = state.mode.unwrap_or(Mode::DoneNow);
+        let done = mode == Mode::DoneNow || (mode == Mode::RunningUntilFlip && state.flipped);
+        if method == "POST" && path == "/v1/tasks" {
+            let task_id = body.get("taskId").and_then(Value::as_str).unwrap_or("").to_string();
+            return match mode {
+                Mode::HostDenied => (403, json!({"ok": false, "error": {"code": "host_denied", "message": "denied", "details": {"deniedHosts": ["bad.example"]}}})),
+                Mode::UnknownClient => (403, json!({"ok": false, "error": {"code": "unknown_client", "message": "unknown"}})),
+                Mode::Busy => (429, json!({"ok": false, "error": {"code": "busy", "message": "full", "details": {"reason": "queue_full", "retryAfterMs": 5000}}})),
+                _ => (202, json!({"ok": true, "data": {"taskId": task_id, "state": "queued", "queuedAt": "2026-01-01T00:00:00.000Z"}})),
+            };
+        }
+        if method == "POST" && path.ends_with("/cancel") {
+            let task_id = path.trim_start_matches("/v1/tasks/").trim_end_matches("/cancel").to_string();
+            return if done {
+                (200, json!({"ok": true, "data": {"taskId": task_id, "state": "done"}}))
+            } else {
+                (200, json!({"ok": true, "data": {"taskId": task_id, "state": "running"}}))
+            };
+        }
+        if method == "GET" && path.starts_with("/v1/tasks/") {
+            let task_id = path.trim_start_matches("/v1/tasks/").to_string();
+            let Some(client) = state.clients.get(&task_id) else {
+                return (404, json!({"ok": false, "error": {"code": "not_found", "message": "nope"}}));
+            };
+            if !done {
+                return (200, json!({"ok": true, "data": {"taskId": task_id, "state": "running", "record": null}}));
+            }
+            let outcome = if state.cancelled.contains(&task_id) { "cancelled" } else { "answered" };
+            return (200, json!({"ok": true, "data": {"taskId": task_id, "state": "done", "record": fake_record(client, &task_id, outcome)}}));
+        }
+        (404, json!({"ok": false, "error": {"code": "not_found", "message": "nope"}}))
+    }
+
+    async fn read_request(stream: &mut tokio::net::TcpStream) -> (String, String, Value) {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 4096];
+        let header_end = loop {
+            let n = stream.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                break buf.len();
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end.min(buf.len())]).into_owned();
+        let mut lines = head.lines();
+        let first = lines.next().unwrap_or("");
+        let mut parts = first.split_whitespace();
+        let method = parts.next().unwrap_or("").to_string();
+        let path = parts.next().unwrap_or("/").to_string();
+        let len: usize = head
+            .lines()
+            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+            .unwrap_or(0);
+        while buf.len() < header_end + len {
+            let n = stream.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let body_text = String::from_utf8_lossy(&buf[header_end.min(buf.len())..]).into_owned();
+        let body: Value = serde_json::from_str(&body_text).unwrap_or(Value::Null);
+        (method, path, body)
+    }
+
+    async fn start_fake(mode: Mode, dir: &std::path::Path) -> (Arc<Mutex<FakeState>>, PathBuf) {
+        let state = Arc::new(Mutex::new(FakeState { mode: Some(mode), ..Default::default() }));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let endpoint = dir.join("endpoint.json");
+        std::fs::write(
+            &endpoint,
+            format!(r#"{{"v":1,"pid":1,"port":{port},"token":"unused","started":"2026-01-01T00:00:00.000Z"}}"#),
+        )
+        .unwrap();
+        let shared = state.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let shared = shared.clone();
+                tokio::spawn(async move {
+                    let (method, path, body) = read_request(&mut stream).await;
+                    let (status, value) = {
+                        let mut guard = shared.lock().await;
+                        if method == "POST" && path == "/v1/tasks" {
+                            if let Some(id) = body.get("taskId").and_then(Value::as_str) {
+                                guard.clients.insert(
+                                    id.to_string(),
+                                    body.get("client").and_then(Value::as_str).unwrap_or("").to_string(),
+                                );
+                            }
+                        }
+                        if method == "POST" && path.ends_with("/cancel") {
+                            let id = path.trim_start_matches("/v1/tasks/").trim_end_matches("/cancel").to_string();
+                            guard.cancelled.insert(id);
+                        }
+                        fake_reply(&guard, &method, &path, &body)
+                    };
+                    let text = value.to_string();
+                    let _ = stream
+                        .write_all(format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).as_bytes())
+                        .await;
+                });
+            }
+        });
+        (state, endpoint)
+    }
+
+    async fn make_flow(mode: Mode, tag: &str) -> (Arc<TaskFlow>, Arc<Mutex<FakeState>>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("gatehouse-mcp-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (fake, endpoint) = start_fake(mode, &dir).await;
+        let cfg = FlowConfig {
+            ask_wait_ms: 300,
+            poll_ms: 20,
+            deadline_ms: 60_000,
+            body_bytes: 4_194_304,
+            answer_tokens: 512,
+            max_urls: 5,
+            max_query_chars: 2000,
+            max_records: 100,
+            retention_ms: 60_000,
+            results_max: 512,
+            records_path: dir.join("tasks.json"),
+        };
+        let flow = Arc::new(TaskFlow::new(
+            cfg,
+            Arc::new(RwLock::new(RecordsFile::default())),
+            gatehouse_forward::ForwardClient::new(endpoint),
+            None,
+        ));
+        (flow, fake, dir)
+    }
+
+    fn ask_args() -> Value {
+        json!({"query": "what?", "urls": ["https://example.com/"]})
+    }
+
+    fn error_code(reply: &ToolReply) -> (&str, Option<Value>) {
+        match reply {
+            ToolReply::Error { code, details, .. } => (code.as_str(), details.clone()),
+            ToolReply::Success(v) => panic!("expected error, got success {v}"),
+        }
+    }
+
+    async fn wait_done(flow: &TaskFlow, task_id: &str) {
+        for _ in 0..150 {
+            {
+                let records = flow.records.read().await;
+                if records.record(task_id).map(|r| r.state.as_str()) == Some("done") {
+                    return;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("task {task_id} never reached done");
+    }
+
+    #[tokio::test]
+    async fn ask_returns_record_once_then_consumed() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "done").await;
+        assert_eq!(error_code(&flow.ask("local", &json!({"query": "q", "urls": []})).await).0, "invalid");
+        assert_eq!(
+            error_code(&flow.ask("local", &json!({"query": "q", "urls": ["https://x.example/"], "extra": 1})).await).0,
+            "invalid"
+        );
+        assert_eq!(
+            error_code(&flow.ask("local", &json!({"query": "q", "urls": ["https://x.example/"], "engine": "safari"})).await).0,
+            "invalid"
+        );
+        let reply = flow.ask("local", &ask_args()).await;
+        let ToolReply::Success(record) = reply else {
+            panic!("ask reply {reply:?}");
+        };
+        assert_eq!(record.get("outcome").and_then(Value::as_str), Some("answered"));
+        let task_id = record.get("taskId").and_then(Value::as_str).unwrap().to_string();
+        let again = flow.result("local", &json!({"taskId": task_id})).await;
+        let (code, details) = error_code(&again);
+        assert_eq!(code, "not_found");
+        assert_eq!(details.unwrap().get("reason").and_then(Value::as_str), Some("consumed"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ask_running_background_caches_for_result() {
+        let (flow, fake, dir) = make_flow(Mode::RunningUntilFlip, "bg").await;
+        let reply = flow.ask("local", &ask_args()).await;
+        let ToolReply::Success(state) = reply else {
+            panic!("ask reply {reply:?}");
+        };
+        assert_eq!(state.get("state").and_then(Value::as_str), Some("running"));
+        let task_id = state.get("taskId").and_then(Value::as_str).unwrap().to_string();
+        let running = flow.result("local", &json!({"taskId": task_id.clone()})).await;
+        assert!(matches!(running, ToolReply::Success(_)));
+        fake.lock().await.flipped = true;
+        wait_done(&flow, &task_id).await;
+        // Another client cannot read the cached record.
+        let other = flow.result("proj-b", &json!({"taskId": task_id.clone()})).await;
+        assert_eq!(error_code(&other).0, "not_found");
+        let got = flow.result("local", &json!({"taskId": task_id.clone()})).await;
+        let ToolReply::Success(record) = got else {
+            panic!("result reply {got:?}");
+        };
+        assert_eq!(record.get("outcome").and_then(Value::as_str), Some("answered"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn admission_mapping_host_denied_and_busy() {
+        let (flow, _fake, dir) = make_flow(Mode::HostDenied, "denied").await;
+        let reply = flow.ask("local", &ask_args()).await;
+        let (code, details) = error_code(&reply);
+        assert_eq!(code, "host_denied");
+        assert!(details.unwrap().get("deniedHosts").is_some());
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (flow, _fake, dir) = make_flow(Mode::Busy, "busy").await;
+        let reply = flow.ask("local", &ask_args()).await;
+        let (code, details) = error_code(&reply);
+        assert_eq!(code, "busy");
+        assert_eq!(details.unwrap().get("retryAfterMs").and_then(Value::as_u64), Some(5000));
+        let _ = std::fs::remove_dir_all(dir);
+
+        let (flow, _fake, dir) = make_flow(Mode::UnknownClient, "unknown").await;
+        let reply = flow.ask("ghost", &ask_args()).await;
+        assert_eq!(error_code(&reply).0, "internal");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn cancel_pending_then_cancelled_record() {
+        let (flow, fake, dir) = make_flow(Mode::RunningUntilFlip, "cancel").await;
+        let reply = flow.ask("local", &ask_args()).await;
+        let ToolReply::Success(state) = reply else {
+            panic!("ask reply {reply:?}");
+        };
+        let task_id = state.get("taskId").and_then(Value::as_str).unwrap().to_string();
+        assert_eq!(flow.cancel(&task_id).await, CancelFlowOutcome::CancelPending);
+        {
+            let records = flow.records.read().await;
+            assert!(records.record(&task_id).unwrap().cancel_requested);
+        }
+        fake.lock().await.flipped = true;
+        wait_done(&flow, &task_id).await;
+        let got = flow.result("local", &json!({"taskId": task_id.clone()})).await;
+        let ToolReply::Success(record) = got else {
+            panic!("result reply {got:?}");
+        };
+        assert_eq!(record.get("outcome").and_then(Value::as_str), Some("cancelled"));
+        assert_eq!(flow.cancel(&task_id).await, CancelFlowOutcome::DoneConflict);
+        assert_eq!(flow.cancel("nosuchtask1").await, CancelFlowOutcome::NotFound);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancel_queued_caches_unread_record() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "cancelq").await;
+        let task_id = "task-queued-1".to_string();
+        flow.save_record(TaskRecord {
+            task_id: task_id.clone(),
+            client: "local".to_string(),
+            state: "queued".to_string(),
+            outcome: None,
+            reason: None,
+            created_at: now_iso(),
+            updated_at: now_iso(),
+            cancel_requested: false,
+            read: false,
+        })
+        .await;
+        let envelope = json!({"v": 1, "taskId": task_id, "client": "local", "query": "q",
+            "urls": ["https://example.com/"], "engine": "chromium",
+            "budget": {"bodyBytes": 4194304, "answerTokens": 512},
+            "deadlineMs": 60000, "schema": "record-v1", "createdAt": now_iso()});
+        assert!(matches!(
+            flow.forward.submit(&envelope).await,
+            gatehouse_forward::SubmitOutcome::Accepted { .. }
+        ));
+        assert_eq!(flow.cancel(&task_id).await, CancelFlowOutcome::Cancelled);
+        let got = flow.result("local", &json!({"taskId": task_id})).await;
+        let ToolReply::Success(record) = got else {
+            panic!("result reply {got:?}");
+        };
+        assert_eq!(record.get("outcome").and_then(Value::as_str), Some("cancelled"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn raw_http(
+        port: u16,
+        method: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+    ) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut request = format!("{method} /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+        if let Some(t) = token {
+            request.push_str(&format!("Authorization: Bearer {t}\r\n"));
+        }
+        if let Some(b) = body {
+            request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
+        }
+        request.push_str("\r\n");
+        if let Some(b) = body {
+            request.push_str(b);
+        }
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let tmp = tokio::time::timeout(
+                Duration::from_secs(2),
+                stream.read(&mut chunk),
+            )
+            .await;
+            match tmp {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => buf.extend_from_slice(&chunk[..n]),
+                Ok(Err(_)) => break,
+            }
+            let text = String::from_utf8_lossy(&buf).into_owned();
+            if let Some(pos) = text.find("\r\n\r\n") {
+                let len: usize = text[..pos]
+                    .lines()
+                    .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0)))
+                    .unwrap_or(0);
+                if buf.len() >= pos + 4 + len {
+                    break;
+                }
+            }
+            if Instant::now() > deadline {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&buf).into_owned();
+        let status: u16 = text.split_whitespace().nth(1).unwrap_or("0").parse().unwrap_or(0);
+        let (head, body_text) = match text.find("\r\n\r\n") {
+            Some(pos) => (text[..pos].to_string(), text[pos + 4..].to_string()),
+            None => (text.clone(), String::new()),
+        };
+        (status, head, body_text)
+    }
+
+    #[tokio::test]
+    async fn http_surface_auth_schemas_and_limits() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "http").await;
+        let mut store = gatehouse_tokens::TokenStore::default();
+        let (raw_a, _) = store.mint_new("local", "test", "2026-01-01T00:00:00.000Z").unwrap();
+        let (raw_b, _) = store.mint_new("proj-b", "test", "2026-01-01T00:00:00.000Z").unwrap();
+        let state = Arc::new(McpState::new(
+            Arc::new(RwLock::new(store)),
+            flow,
+            Limits { max_in_flight_per_client: 4, requests_per_minute_per_client: 10, max_connections: 64 },
+            dir.join("tokens.json"),
+            32768,
+            "127.0.0.1".to_string(),
+        ));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router(state)).await;
+        });
+
+        let (status, head, _) = raw_http(port, "POST", None, Some(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)).await;
+        assert_eq!(status, 401);
+        assert!(head.to_ascii_lowercase().contains("www-authenticate: bearer"), "{head}");
+
+        let (status, _, _) = raw_http(port, "GET", Some(&raw_a), None).await;
+        assert_eq!(status, 405);
+        let (status, _, _) = raw_http(port, "DELETE", Some(&raw_a), None).await;
+        assert_eq!(status, 405);
+
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}"#;
+        let (status, head, body) = raw_http(port, "POST", Some(&raw_a), Some(init)).await;
+        assert_eq!(status, 200);
+        assert!(!head.to_ascii_lowercase().contains("mcp-session-id"), "stateless: no session id: {head}");
+        assert!(body.contains("\"protocolVersion\":\"2025-03-26\""), "{body}");
+        assert!(body.contains("\"name\":\"gatehouse\""), "{body}");
+
+        let init_new = r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}"#;
+        let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(init_new)).await;
+        assert!(body.contains("\"protocolVersion\":\"2025-06-18\""), "unsupported version falls back to latest: {body}");
+
+        let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#)).await;
+        assert!(body.contains("\"name\":\"ask\"") && body.contains("\"name\":\"result\""), "{body}");
+
+        let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(r#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#)).await;
+        assert!(body.contains("\"result\":{}"), "{body}");
+
+        let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(r#"{"jsonrpc":"2.0","id":5,"method":"bogus"}"#)).await;
+        assert!(body.contains("\"code\":-32601"), "unknown method: {body}");
+
+        let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#)).await;
+        assert!(body.contains("\"code\":-32602"), "unknown tool: {body}");
+
+        let bad_call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask","arguments":{"query":"q","urls":[]}}}"#;
+        let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(bad_call)).await;
+        assert!(body.contains("\"isError\":true") && body.contains("invalid"), "schema fail is a tool error: {body}");
+
+        let good_call = r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"ask","arguments":{"query":"q","urls":["https://example.com/"]}}}"#;
+        let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(good_call)).await;
+        assert!(body.contains("\"isError\":false") && body.contains("answered"), "{body}");
+
+        let (status, _, body) = raw_http(port, "POST", Some(&raw_a), Some(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)).await;
+        assert_eq!(status, 202, "{body}");
+
+        // Rate limit is per client: proj-b gets ten accepted pings,
+        // the eleventh is 429 before JSON-RPC handling.
+        let ping = r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#;
+        for i in 0..10 {
+            let (status, _, _) = raw_http(port, "POST", Some(&raw_b), Some(ping)).await;
+            assert_eq!(status, 200, "ping {i} must pass");
+        }
+        let (status, _, _) = raw_http(port, "POST", Some(&raw_b), Some(ping)).await;
+        assert_eq!(status, 429);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

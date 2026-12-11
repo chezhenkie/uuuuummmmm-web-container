@@ -10,4 +10,8 @@ tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 axum = { workspace = true }
+rmcp = { version = "3", features = ["server", "transport-streamable-http-server"] }
 gatehouse-tokens = { path = "../gatehouse-tokens" }
+gatehouse-tasks = { path = "../gatehouse-tasks" }
+gatehouse-forward = { path = "../gatehouse-forward" }
+webstack-core = { path = "../webstack-core" }

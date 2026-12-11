@@ -1,9 +1,10 @@
 //! gatehouse run process form: config before the lock, lock before
 //! the endpoint, MCP listener bound, control listener bound, then
 //! lock phase ready. A fresh root reaches ready with an empty token
-//! store. Stop closes MCP intake, removes the endpoint, sets phase
-//! draining, removes the lock, and exits 0. Forwarded tasks are not
-//! cancelled and no container is touched.
+//! store. Stop closes MCP intake (in-flight ask calls answer
+//! unavailable), flushes records and token last-used stamps, removes
+//! the endpoint, sets phase draining, removes the lock, and exits 0.
+//! Forwarded tasks are not cancelled and no container is touched.
 
 use crate::config::{load_config, validate, GatehouseConfig};
 use axum::body::Bytes;
@@ -27,10 +28,36 @@ struct AppState {
     cfg: RwLock<GatehouseConfig>,
     store: Arc<RwLock<gatehouse_tokens::TokenStore>>,
     records: Arc<RwLock<gatehouse_tasks::RecordsFile>>,
+    flow: Arc<gatehouse_mcp::TaskFlow>,
+    mcp: Arc<gatehouse_mcp::McpState>,
     token: String,
     started_ms: i64,
     phase: RwLock<String>,
     shutdown: watch::Sender<bool>,
+}
+
+fn flow_config(cfg: &GatehouseConfig, root: &std::path::Path) -> gatehouse_mcp::FlowConfig {
+    gatehouse_mcp::FlowConfig {
+        ask_wait_ms: cfg.task.ask_wait_ms,
+        poll_ms: cfg.task.poll_ms,
+        deadline_ms: cfg.task.deadline_ms,
+        body_bytes: cfg.task.body_bytes,
+        answer_tokens: cfg.task.answer_tokens,
+        max_urls: cfg.task.max_urls,
+        max_query_chars: cfg.task.max_query_chars,
+        max_records: cfg.records.max_records as usize,
+        retention_ms: cfg.results.retention_ms as i64,
+        results_max: cfg.results.max_records as usize,
+        records_path: cfg.records_abs(root),
+    }
+}
+
+fn mcp_limits(cfg: &GatehouseConfig) -> gatehouse_mcp::Limits {
+    gatehouse_mcp::Limits {
+        max_in_flight_per_client: cfg.mcp.max_in_flight_per_client as usize,
+        requests_per_minute_per_client: cfg.mcp.requests_per_minute_per_client as usize,
+        max_connections: cfg.mcp.max_connections as usize,
+    }
 }
 
 pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
@@ -90,12 +117,21 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
             return 3;
         }
     };
-    let mcp_app = gatehouse_mcp::router(
-        gatehouse_mcp::McpState {
-            store: store.clone(),
-        },
+    let flow = Arc::new(gatehouse_mcp::TaskFlow::new(
+        flow_config(&cfg, &root),
+        records.clone(),
+        gatehouse_forward::ForwardClient::new(cfg.webmoat_endpoint_abs(&root)),
+        Some(logger.clone()),
+    ));
+    let mcp_state = Arc::new(gatehouse_mcp::McpState::new(
+        store.clone(),
+        flow.clone(),
+        mcp_limits(&cfg),
+        cfg.tokens_abs(&root),
         cfg.mcp.max_body_bytes as usize,
-    );
+        cfg.mcp.bind.clone(),
+    ));
+    let mcp_app = gatehouse_mcp::router(mcp_state.clone());
     let mut mcp_rx = shutdown_tx.subscribe();
     let mcp_task = tokio::spawn(async move {
         let _ = axum::serve(mcp_listener, mcp_app)
@@ -151,6 +187,8 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
         cfg: RwLock::new(cfg.clone()),
         store: store.clone(),
         records: records.clone(),
+        flow: flow.clone(),
+        mcp: mcp_state.clone(),
         token,
         started_ms: now_ms(),
         phase: RwLock::new("starting".to_string()),
@@ -190,6 +228,8 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
 
     shutdown_tx.send(true).ok();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(5), mcp_task).await;
+    state.flow.flush_records().await;
+    gatehouse_mcp::flush_store_last_used(&state.mcp).await;
     *state.phase.write().await = "draining".to_string();
     lock.set_phase("draining");
     remove_endpoint(&root);
@@ -266,6 +306,7 @@ async fn handle_stop(
     if !token_ok(&headers, &state.token) {
         return Err(unauthorized_typed());
     }
+    state.flow.set_stopping();
     state.shutdown.send(true).ok();
     Ok(json_ok(json!({"stopping": true})))
 }
@@ -292,7 +333,7 @@ async fn handle_reload(
         let current = state.cfg.read().await;
         let structural = |c: &GatehouseConfig| {
             json!({
-                "mcp": {"bind": c.mcp.bind, "port": c.mcp.port},
+                "mcp": serde_json::to_value(&c.mcp).unwrap_or(Value::Null),
                 "forward": c.forward.webmoat_endpoint,
                 "recordsFile": c.records.file,
                 "loggingFile": c.logging.file,
@@ -321,6 +362,8 @@ async fn handle_reload(
             ))
         }
     }
+    state.flow.update_config(flow_config(&new_cfg, &state.root)).await;
+    state.mcp.update_limits(mcp_limits(&new_cfg)).await;
     *state.cfg.write().await = new_cfg;
     Ok(json_ok(json!({"applied": true})))
 }
@@ -347,15 +390,31 @@ async fn handle_cancel(
             Some(json!({"field": "taskId"})),
         ));
     };
-    let records = state.records.read().await;
-    if records.records.iter().any(|r| r.task_id == task_id) {
-        // The cancel task flow lands in Phase 2 with the task records.
-        return Ok(json_err(
+    use gatehouse_mcp::CancelFlowOutcome;
+    Ok(match state.flow.cancel(task_id).await {
+        CancelFlowOutcome::Cancelled => json_ok(json!({
+            "taskId": task_id, "result": "cancelled"
+        })),
+        CancelFlowOutcome::CancelPending => json_ok(json!({
+            "taskId": task_id, "result": "cancel_pending"
+        })),
+        CancelFlowOutcome::DoneConflict => json_err(
+            StatusCode::CONFLICT,
+            "conflict",
+            "task already done",
+            None,
+        ),
+        CancelFlowOutcome::NotFound => json_err(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "task not found",
+            None,
+        ),
+        CancelFlowOutcome::Unavailable => json_err(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
-            "task cancel is not available yet",
+            "webmoat unavailable",
             None,
-        ));
-    }
-    Ok(json_err(StatusCode::NOT_FOUND, "not_found", "task not found", None))
+        ),
+    })
 }

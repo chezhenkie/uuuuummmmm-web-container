@@ -1,10 +1,13 @@
-//! Task metadata records: metadata only, never content. Phase 1 loads
-//! and validates the records file and applies the restart rule (queued
-//! and running records, and done records never read, become lost with
-//! reason restart). The ask and result flow and the result cache land
-//! in Phase 2.
+//! Task metadata records and the in-memory result cache: metadata
+//! only, never content, in the file; records themselves live in memory
+//! only and are read once (spec 03 section 8). The file loads and
+//! validates, applies the restart rule (queued and running records,
+//! and done records never read, become lost with reason restart), and
+//! takes capped inserts that evict the oldest record first.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use webstack_core::write_atomic;
 
@@ -87,6 +90,34 @@ impl RecordsFile {
         self.records.iter().max_by(|a, b| a.created_at.cmp(&b.created_at))
     }
 
+    pub fn record(&self, task_id: &str) -> Option<&TaskRecord> {
+        self.records.iter().find(|r| r.task_id == task_id)
+    }
+
+    pub fn record_mut(&mut self, task_id: &str) -> Option<&mut TaskRecord> {
+        self.records.iter_mut().find(|r| r.task_id == task_id)
+    }
+
+    /// Insert or replace one record, then drop the oldest records by
+    /// createdAt until the cap holds. Returns the evicted task ids.
+    pub fn put(&mut self, record: TaskRecord, max_records: usize) -> Vec<String> {
+        match self.records.iter_mut().find(|r| r.task_id == record.task_id) {
+            Some(existing) => *existing = record,
+            None => self.records.push(record),
+        }
+        let mut evicted = Vec::new();
+        while self.records.len() > max_records && !self.records.is_empty() {
+            let mut oldest = 0;
+            for i in 1..self.records.len() {
+                if self.records[i].created_at < self.records[oldest].created_at {
+                    oldest = i;
+                }
+            }
+            evicted.push(self.records.remove(oldest).task_id);
+        }
+        evicted
+    }
+
     /// Restart rule: queued and running records, and done records with
     /// read false, become lost with reason restart. Returns true when
     /// anything changed.
@@ -110,6 +141,118 @@ impl RecordsFile {
 
 pub fn records_path(root: &Path, file: &str) -> PathBuf {
     root.join(file)
+}
+
+/// Outcome of inserting one cached record: which entries the insert
+/// dropped as expired, and which it evicted for capacity. The caller
+/// marks those tasks lost with the matching reason.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PutOutcome {
+    pub expired: Vec<String>,
+    pub evicted: Vec<String>,
+}
+
+/// Why a cache read missed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TakeOutcome {
+    Hit(Value),
+    Expired,
+    Miss,
+}
+
+/// The read-once result cache: task id to record, memory only, capped
+/// by count and by retention time. The oldest entry goes first.
+#[derive(Debug, Default)]
+pub struct ResultCache {
+    entries: HashMap<String, (i64, Value)>,
+    order: VecDeque<String>,
+}
+
+impl ResultCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn drop_entry(&mut self, task_id: &str) {
+        self.entries.remove(task_id);
+        self.order.retain(|id| id != task_id);
+    }
+
+    fn purge_expired(&mut self, now_ms: i64, retention_ms: i64) -> Vec<String> {
+        let expired: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, (fetched, _))| now_ms - fetched > retention_ms)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &expired {
+            self.drop_entry(id);
+        }
+        expired
+    }
+
+    pub fn put(
+        &mut self,
+        task_id: &str,
+        record: Value,
+        now_ms: i64,
+        max_records: usize,
+        retention_ms: i64,
+    ) -> PutOutcome {
+        let expired = self.purge_expired(now_ms, retention_ms);
+        if self.entries.contains_key(task_id) {
+            self.drop_entry(task_id);
+        }
+        self.entries.insert(task_id.to_string(), (now_ms, record));
+        self.order.push_back(task_id.to_string());
+        let mut evicted = Vec::new();
+        while self.entries.len() > max_records {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if self.entries.remove(&oldest).is_some() {
+                evicted.push(oldest);
+            }
+        }
+        PutOutcome { expired, evicted }
+    }
+
+    /// Read and remove one record. An entry past its retention is
+    /// removed and reported as expired rather than a miss.
+    pub fn take(&mut self, task_id: &str, now_ms: i64, retention_ms: i64) -> TakeOutcome {
+        match self.entries.get(task_id) {
+            None => TakeOutcome::Miss,
+            Some((fetched, _)) if now_ms - fetched > retention_ms => {
+                self.drop_entry(task_id);
+                TakeOutcome::Expired
+            }
+            Some(_) => {
+                let (_, record) = self.entries.remove(task_id).unwrap();
+                self.order.retain(|id| id != task_id);
+                TakeOutcome::Hit(record)
+            }
+        }
+    }
+
+    /// Presence check without consuming, applying retention.
+    pub fn peek(&mut self, task_id: &str, now_ms: i64, retention_ms: i64) -> bool {
+        match self.entries.get(task_id) {
+            None => false,
+            Some((fetched, _)) if now_ms - fetched > retention_ms => {
+                self.drop_entry(task_id);
+                false
+            }
+            Some(_) => true,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -147,5 +290,53 @@ mod tests {
         assert_eq!(file.records[1].state, "lost");
         assert_eq!(file.records[2].state, "done");
         assert!(!file.mark_restart_lost("2026-01-01T02:00:00.000Z"));
+    }
+
+    #[test]
+    fn put_evicts_oldest_past_the_cap() {
+        let mut file = RecordsFile::default();
+        let rec = |id: &str, created: &str| TaskRecord {
+            task_id: id.to_string(),
+            client: "local".to_string(),
+            state: "running".to_string(),
+            outcome: None,
+            reason: None,
+            created_at: created.to_string(),
+            updated_at: created.to_string(),
+            cancel_requested: false,
+            read: false,
+        };
+        assert!(file.put(rec("a", "2026-01-01T00:00:00.000Z"), 2).is_empty());
+        assert!(file.put(rec("b", "2026-01-01T01:00:00.000Z"), 2).is_empty());
+        let evicted = file.put(rec("c", "2026-01-01T02:00:00.000Z"), 2);
+        assert_eq!(evicted, vec!["a".to_string()]);
+        assert!(file.record("a").is_none());
+        let replaced = rec("b", "2026-01-01T03:00:00.000Z");
+        assert!(file.put(replaced, 2).is_empty());
+        assert_eq!(file.records.len(), 2);
+        assert_eq!(file.record("b").unwrap().created_at, "2026-01-01T03:00:00.000Z");
+    }
+
+    #[test]
+    fn cache_read_once_retention_and_eviction() {
+        let mut cache = ResultCache::new();
+        let out = cache.put("t1", serde_json::json!({"v": 1}), 1_000, 2, 10_000);
+        assert_eq!(out, PutOutcome::default());
+        cache.put("t2", serde_json::json!({"v": 2}), 2_000, 2, 10_000);
+        let out = cache.put("t3", serde_json::json!({"v": 3}), 3_000, 2, 10_000);
+        assert_eq!(out.evicted, vec!["t1".to_string()]);
+        assert_eq!(cache.take("t1", 3_000, 10_000), TakeOutcome::Miss);
+        assert_eq!(
+            cache.take("t2", 4_000, 10_000),
+            TakeOutcome::Hit(serde_json::json!({"v": 2}))
+        );
+        // Read once: the second take misses.
+        assert_eq!(cache.take("t2", 4_000, 10_000), TakeOutcome::Miss);
+        assert_eq!(cache.take("t3", 20_000, 10_000), TakeOutcome::Expired);
+        assert!(cache.is_empty());
+        // An insert purges expired entries and reports them.
+        cache.put("t4", serde_json::json!({"v": 4}), 20_000, 4, 10_000);
+        let out = cache.put("t5", serde_json::json!({"v": 5}), 31_000, 4, 10_000);
+        assert_eq!(out.expired, vec!["t4".to_string()]);
     }
 }

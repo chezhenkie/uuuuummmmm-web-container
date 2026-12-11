@@ -30,7 +30,7 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "signal", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "signal", "fs", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 axum = "0.8"
