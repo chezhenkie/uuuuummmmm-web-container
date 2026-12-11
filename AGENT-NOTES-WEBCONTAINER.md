@@ -156,7 +156,7 @@ The bridge is a lifecycle and gate authority for this stack, never a data path f
 
 ## Build order
 
-Standalone first, nothing bridge-shaped blocking it:
+Standalone first, nothing bridge-shaped blocking it; the first three bullets below are built (Phase 1, gatehouse Phase 2, webmoat Phase 2) and the bridged bullet is Phase 6:
 
 - webmoat and `gatehouse` process forms from specs 02 and 03: root, lock, endpoint, strict config, status always exit 0, stop exits, fresh-root secret attach on `reload`, run exit table 0, 2, 3 and 4, installer previous-copy rules, and ensure-only startup entries.
 - `gatehouse` MCP surface, token store and forward client in standalone mode (webmoat endpoint file, pid and port only; submit 5 s, get and cancel 2 s, one retry after re-reading the endpoint file).

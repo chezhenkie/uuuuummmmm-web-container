@@ -25,4 +25,5 @@ The screen matters out of proportion to its size because webmoat is the only out
 
 - Spec basis: spec 06 pattern basis and fixture baseline paragraph, from the sample scanner's eight categories plus researched additions (multi-slot patterns, decode-and-rescan, multi-copy scanning, tiered unicode handling).
 - Tooling: sample scanner present locally in `tools/sample-scanner/` (not published; see `tools/README.md`).
-- Fixtures and results: not yet built. The seed sources named in spec 06 (deepset, AgentDojo, Agent Threat Rules shapes, paraphrased OWASP shapes, and our own benign corpus) are adapted into `fixtures/` when the set is first built, and the first baseline run is recorded in `results/`.
+- Screen crate: built in Phase 2 (`crates/webmoat-screen/`) with unit tests per class. The fixture set below is the tuning instrument it still waits on.
+- Fixtures and results: not yet built (Phase 4). The seed sources named in spec 06 (deepset, AgentDojo, Agent Threat Rules shapes, paraphrased OWASP shapes, and our own benign corpus) are adapted into `fixtures/` when the set is first built, and the first baseline run is recorded in `results/`.

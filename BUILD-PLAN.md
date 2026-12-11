@@ -75,7 +75,7 @@ Evidence: bridged demand and release work against the real bridge; held and exha
 
 - Gate form and client-identity visibility (bridge-side; blocks only the gate client in phase 6, with webmoat staying the asking correspondent and no gate client built on either side until the bridge settles the form).
 - Traffic-integrity wire pin: algorithm (candidate BLAKE3), field names and tag, keying per hop, stream chunk and trailer form (blocks hash fields only; hooks ship in phase 2).
-- Quota values (per-client pending, queue, batch) and parallel-page concurrency: initial values in specs, measured and fixed after phase 2 evidence.
+- Quota values (per-client pending, queue, batch) and parallel-page concurrency: initial values in specs and kept through the Phase 2 build; final fixing by spec change waits on Phase 5 measurements, and parallel pages wait on the same measurements.
 - Screen severities: v1 proposal until the phase 4 baseline tunes them by spec change.
 - Image proofs in phase 3: digest reproducibility (two builds, one digest), reaching `healthy` inside the 15 s ready timeout, and the definition user mapping. A healthy-timing miss changes the healthcheck start period and the definition `readyTimeoutMs` together by spec change on both sides; this is the one phase 3 trigger that touches bridge values.
 - Service trimming: the full spec 04 list ships first; any trimming is a phase 3 measurement landing as a spec 04 change with the healthcheck port lists here and in bridge spec 06 updated to match.

@@ -2,7 +2,7 @@
 
 This folder holds the end-to-end smoke runners and the tools each runner needs, following the ntfy layout. Build and check utilities stay in `tools/` (for example `tools/check-docs.py`); anything that exercises the built stack end to end, and any experiment harness run against it, lives here instead.
 
-No runners exist yet: this repository is specification-only, with no binaries and no built container image. The runners and their tools arrive here with the first build, entered through `run-windows.ps1` and `run-linux.sh` at this folder root, as in ntfy.
+No runners exist yet: the host binaries are built (Phases 1 and 2) but no container image is built. The runners and their tools arrive here in Phase 5, entered through `run-windows.ps1` and `run-linux.sh` at this folder root, as in ntfy.
 
 ## Planned checks
 
