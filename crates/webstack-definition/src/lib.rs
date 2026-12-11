@@ -99,7 +99,15 @@ pub fn gatehouse_definition(root: &Path) -> Value {
 /// as written by the installer. The start argv carries the spool mounts,
 /// the container network, the proxy environment from the advertise value,
 /// and the runtime isolation flags. It is proved at the Phase 3 build.
-pub fn container_definition(spool_abs: &Path, advertise: &str, runtime: &str) -> Value {
+/// `memory_mib` is the operator's configured container memory limit
+/// from webmoat config `container.memoryMiB`; this builder holds no
+/// value of its own and no fallback.
+pub fn container_definition(
+    spool_abs: &Path,
+    advertise: &str,
+    runtime: &str,
+    memory_mib: u64,
+) -> Value {
     let in_mount = format!(
         "type=bind,src={},dst=/spool/in,readonly",
         spool_abs.join("in").display()
@@ -131,7 +139,7 @@ pub fn container_definition(spool_abs: &Path, advertise: &str, runtime: &str) ->
                     "--env", format!("https_proxy={advertise}"),
                     "--env", "NO_PROXY=localhost,127.0.0.1",
                     "--env", "no_proxy=localhost,127.0.0.1",
-                    "--memory", "2048m",
+                    "--memory", format!("{memory_mib}m"),
                     "--cpus", "4",
                     "--pids-limit", "512",
                     CONTAINER_IMAGE,
@@ -181,13 +189,15 @@ pub fn runtime_present() -> bool {
 /// Load and check the container definition for webmoat config load:
 /// id `webmoat-container`, kind delegated, commands start, remove, stop
 /// and repair, top-level probe and state, policy.maxLifetimeMs 900000,
-/// and a start argv carrying both spool volume sources and the
-/// advertise host and port. Failures name the container.definition
-/// field, or the specific missing piece beside it.
+/// and a start argv carrying both spool volume sources, the advertise
+/// host and port, and the configured `--memory` limit. Failures name
+/// the container.definition field, or the specific missing piece
+/// beside it.
 pub fn validate_container_definition(
     definition_path: &Path,
     spool_abs: &Path,
     advertise: &str,
+    memory_mib: u64,
 ) -> Result<(), FieldError> {
     let field = "container.definition";
     let text = std::fs::read_to_string(definition_path).map_err(|e| {
@@ -266,6 +276,12 @@ pub fn validate_container_definition(
         joined.contains(advertise),
         &format!("container start argv lacks the advertise address {advertise}"),
     )?;
+    check(
+        joined.contains(&format!("--memory {memory_mib}m")),
+        &format!(
+            "container start argv lacks the configured memory limit {memory_mib}m"
+        ),
+    )?;
     Ok(())
 }
 
@@ -282,14 +298,14 @@ mod tests {
         let root = Path::new("/tmp/webstack-test-root");
         let spool = root.join("spool");
         let advertise = "http://127.0.0.1:8899";
-        let def = container_definition(&spool, advertise, "podman");
+        let def = container_definition(&spool, advertise, "podman", 4096);
         let dir = std::env::temp_dir().join(format!("webstack-def-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("webmoat-container.json");
         std::fs::write(&path, serde_json::to_string_pretty(&def).unwrap()).unwrap();
-        validate_container_definition(&path, &spool, advertise).unwrap();
+        validate_container_definition(&path, &spool, advertise, 4096).unwrap();
         // A different spool path must fail with the field name.
-        let err = validate_container_definition(&path, &root.join("elsewhere"), advertise)
+        let err = validate_container_definition(&path, &root.join("elsewhere"), advertise, 4096)
             .unwrap_err();
         assert_eq!(err.field, "container.definition");
         let _ = std::fs::remove_dir_all(&dir);

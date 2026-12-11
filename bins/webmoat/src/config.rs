@@ -112,6 +112,11 @@ pub struct ModelCfg {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ContainerCfg {
     pub definition: String,
+    // Required, no serde default: the operator's container memory
+    // limit in MiB. The installer template ships a value to edit;
+    // the code never supplies one.
+    #[serde(rename = "memoryMiB")]
+    pub memory_mib: u64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -298,6 +303,7 @@ pub fn validate(cfg: &WebmoatConfig) -> Result<(), FieldError> {
     if cfg.container.definition.trim().is_empty() {
         return Err(FieldError::new("container.definition", "path must not be empty"));
     }
+    range("container.memoryMiB", cfg.container.memory_mib, 512, 16_384)?;
     if cfg.logging.file.trim().is_empty() {
         return Err(FieldError::new("logging.file", "path must not be empty"));
     }
@@ -311,6 +317,7 @@ pub fn cross_check(cfg: &WebmoatConfig, root: &Path) -> Result<(), FieldError> {
         &cfg.definition_abs(root),
         &cfg.spool_abs(root),
         &cfg.egress.advertise,
+        cfg.container.memory_mib,
     )?;
     if cfg.batch.max_ms + 60_000 > 900_000 {
         return Err(FieldError::new(

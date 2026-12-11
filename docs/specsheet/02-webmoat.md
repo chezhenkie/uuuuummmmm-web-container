@@ -112,7 +112,7 @@ Endpoint body:
     "maxOutputTokens": 700,
     "maxInputChars": 24000
   },
-  "container": { "definition": "bridge/webmoat-container.json" },
+  "container": { "definition": "bridge/webmoat-container.json", "memoryMiB": 4096 },
   "logging": { "file": "webmoat.log", "maxBytes": 5242880 }
 }
 ```
@@ -135,6 +135,7 @@ Endpoint body:
 | `model.maxInputChars` | 4096 to 65536; only the visible text is counted |
 | `model.maxOutputTokens` | provider output cap; the call uses the smaller of it and `budget.answerTokens` |
 | `container.definition` | path to the definition this root owns |
+| `container.memoryMiB` | required with no default; the container memory limit in MiB, 512 to 16384. The installer template ships a starting value to edit; the code never supplies one. The installer writes it into the definition start argv as the `--memory` limit on every install, so a changed value applies on reinstall and restart, never on reload |
 | `logging.maxBytes` | 1 to 32 MiB |
 
 Secret values use exactly one reference, never a nested one:
@@ -149,7 +150,7 @@ A file reference resolves against the config directory, rejects `..` and absolut
 Cross-checks at load:
 
 - The container definition exists, has id `webmoat-container`, kind `delegated`, the commands `start`, `remove`, `stop` and `repair`, a top-level `probe` and `state`, and a `policy.maxLifetimeMs` of 900000.
-- The definition's `start` argv contains the resolved `spool.path` as two volume sources, `<spool.path>/in` read-only and `<spool.path>/out` writable, and the `egress.advertise` host and port. A missing path fails with the field name, not a parse error.
+- The definition's `start` argv contains the resolved `spool.path` as two volume sources, `<spool.path>/in` read-only and `<spool.path>/out` writable, the `egress.advertise` host and port, and the `container.memoryMiB` value as the `--memory` limit. A missing path or limit fails with the field name, not a parse error.
 - `batch.maxMs + 60000 <= maxLifetimeMs`.
 - Every client host entry parses and every client id is unique. A task for a client absent from the map is refused.
 

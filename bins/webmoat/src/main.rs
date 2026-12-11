@@ -476,7 +476,7 @@ fn installer_spec() -> InstallerSpec {
         ],
         config_template: Box::new(|_root| template_config()),
         definitions: Box::new(|root| {
-            let (spool_abs, advertise) = existing_spool_and_advertise(root);
+            let (spool_abs, advertise, memory_mib) = existing_definition_inputs(root);
             let (runtime, _found) = webstack_definition::detect_runtime();
             vec![
                 (
@@ -490,6 +490,7 @@ fn installer_spec() -> InstallerSpec {
                         &spool_abs,
                         &advertise,
                         &runtime,
+                        memory_mib,
                     ))
                     .unwrap_or_default(),
                 ),
@@ -539,15 +540,24 @@ fn template_config() -> String {
             "maxOutputTokens": 700,
             "maxInputChars": 24000,
         },
-        "container": {"definition": "bridge/webmoat-container.json"},
+        "container": {"definition": "bridge/webmoat-container.json", "memoryMiB": 4096},
         "logging": {"file": "webmoat.log", "maxBytes": 5242880},
     });
     format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
 }
 
-/// Read spool path and advertise from an existing config for definition
-/// rewriting; fall back to the template values on a fresh root.
-fn existing_spool_and_advertise(root: &Path) -> (PathBuf, String) {
+/// Read spool path, advertise and container memory from an existing
+/// config for definition rewriting; fall back to the template values
+/// on a fresh root. The template is the only place a starting memory
+/// value lives: it is config text the operator edits, never a code
+/// default applied at load.
+fn existing_definition_inputs(root: &Path) -> (PathBuf, String, u64) {
+    let template: serde_json::Value =
+        serde_json::from_str(&template_config()).unwrap_or_default();
+    let template_memory = template
+        .pointer("/container/memoryMiB")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
     let config_path = root.join("config.json");
     if let Ok(text) = std::fs::read_to_string(&config_path) {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
@@ -559,8 +569,12 @@ fn existing_spool_and_advertise(root: &Path) -> (PathBuf, String) {
                 .pointer("/egress/advertise")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("http://127.0.0.1:8899");
-            return (root.join(spool_rel), advertise.to_string());
+            let memory_mib = value
+                .pointer("/container/memoryMiB")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(template_memory);
+            return (root.join(spool_rel), advertise.to_string(), memory_mib);
         }
     }
-    (root.join("spool"), "http://127.0.0.1:8899".to_string())
+    (root.join("spool"), "http://127.0.0.1:8899".to_string(), template_memory)
 }
