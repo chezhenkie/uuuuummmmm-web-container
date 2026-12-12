@@ -412,7 +412,7 @@
 
       <rect class="card" x="460" y="440" width="220" height="70" rx="3"/>
       <text class="t" x="476" y="466">webmoat &lt;verb&gt;</text>
-      <text class="d" x="476" y="484">status, stop, ensure</text>
+      <text class="d" x="476" y="484">status, stop, ensure, blocklist</text>
       <text class="d" x="476" y="499">reload, cancel, check</text>
 
       <rect class="card" x="700" y="440" width="150" height="70" rx="3"/>
@@ -466,7 +466,8 @@
     <div class="head">
       <h2>supervision: bridged mode</h2>
     </div>
-    <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay. Before webmoat starts the bridge decides allow or forbid for the webmoat container; the gate form is open bridge-side and no gate client exists here. The Docker or Podman host prerequisite runs as bridge configuration before the first container dependent, and a repeated demand while a batch is active returns the current phase without rerunning the start.</p>
+    <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay. Before webmoat starts the bridge decides allow or forbid for the webmoat container; the gate form is open bridge-side and no gate client exists here. The Docker or Podman host prerequisite runs as bridge configuration before the first container dependent, and a repeated demand while a batch is active returns the current phase without rerunning the start.
+    Status at 2026-12-12: the webmoat bridge line client is built fake-first; the real-bridge run is pending the bridge loader, and no gate client exists here.</p>
     <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -602,7 +603,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>webmoat &lt;verb&gt;</code></td>
           <td style="padding:8px 10px 8px 0">runs once and exits</td>
-          <td style="padding:8px 0">status, stop, ensure, reload, cancel, check, install and remove.</td>
+          <td style="padding:8px 0">status, stop, ensure, reload, cancel, check, install, remove and blocklist.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>gatehouse &lt;verb&gt;</code></td>
@@ -658,7 +659,8 @@
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hash hooks sit in the spool read and write loops, the egress copy loop and the buffered task and record handlers, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts. Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
+    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hash hooks sit in the spool read and write loops, the egress copy loop and the buffered task and record handlers, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts.
+    Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
     <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-wire and webstack-definition crates, the webmoat feature crates, and the gatehouse feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -833,7 +835,7 @@
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap">client to gatehouse mcp</td>
           <td style="padding:8px 10px 8px 0">stdio JSON-RPC</td>
-          <td style="padding:8px 0">One request line, proxied to the MCP port.</td>
+          <td style="padding:8px 0">Newline-delimited JSON-RPC lines, each proxied to the MCP port.</td>
         </tr>
       </tbody>
     </table>

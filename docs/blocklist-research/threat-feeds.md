@@ -56,7 +56,7 @@ fetched 2026-12-12:
 
 | file | status and bytes | claimed entries | verdict |
 |---|---|---|---|
-| `tif.txt` | 200, 17,251,771 bytes | 827,407 | keyless and domain rules, but over the 16 MiB feed cap by 475,555 bytes |
+| `tif.txt` | 200, 17,251,771 bytes | 827,407 | keyless and domain rules, but over the 16 MiB feed cap by 474,555 bytes |
 | `tif.medium.txt` | 200, 5,466,601 bytes | 262,879 | keyless, under cap, premade entry |
 | `tif.mini.txt` | 200, 2,738,809 bytes | 128,509 | keyless, under cap, smaller feed set |
 | `tif-ips.txt` | 200, 609,844 bytes | none claimed | IPv4 literals in `||` rules, not domains |

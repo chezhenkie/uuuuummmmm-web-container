@@ -1,6 +1,6 @@
 # 04-firecrawl-container.md - Firecrawl container specification
 
-The container is the untrusted zone. It runs Firecrawl, which includes Playwright, with ungoogled Chromium and Firefox. One container serves one batch. Docker or Podman runs it from the commands in the container definition.
+The container is the untrusted zone. It runs Firecrawl's Playwright service, with ungoogled Chromium and Firefox. One container serves one batch. Docker or Podman runs it from the commands in the container definition.
 
 ## Image
 
@@ -14,10 +14,10 @@ The container is the untrusted zone. It runs Firecrawl, which includes Playwrigh
 | Ungoogled Chromium | pinned portable build, exposed as `CHROMIUM_PATH` |
 | Firefox | Playwright's Firefox build at 1.58.1 |
 | s6-overlay | 3.2.1.0, the process supervisor |
-| Entrypoint | Node.js script that reads the spool and calls Firecrawl |
+| Entrypoint | Node.js script that reads the spool and calls the two Playwright services directly |
 | cheerio | pinned, extracts hidden text from the returned HTML |
 
-The exact patch versions live in `build.lock`; the build fails when a pin is missing. No Python runs in the image: the Firecrawl API, worker, Playwright service and entrypoint are Node.js and the rest are packaged binaries. A build stage may use python3 only to compile a pinned native Node module when the phase 3 build shows one needs it; build tooling does not ship in the runtime image, and a proven runtime Python need would be a spec change with evidence.
+The exact patch versions live in `build.lock`; the build fails when a pin is missing. No Python runs in the image: the Playwright service and the entrypoint are Node.js and the rest are packaged binaries. The Phase 3 build used no python3 in any stage; build tooling does not ship in the runtime image, and a proven runtime Python need would be a spec change with evidence.
 
 ## Services
 
@@ -30,9 +30,12 @@ The exact patch versions live in `build.lock`; the build fails when a pin is mis
 
 s6-overlay supervises the services. Start order: `init-proxy`, both Playwright services, then the entrypoint.
 
-The trimmed list above (no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis) is the Phase 3 measurement outcome, recorded at the first image build: the synchronous entrypoint path needs none of the queue stack, so the first image ships without it. Measurements from the Phase 3 build and its smoke (`e2e-smoke-tests/container-smoke.sh`): two builds from `container/build.lock` gave one digest, the image is 1678916132 bytes at that build, the container reached `healthy` in 7 s against the 15 s ready timeout, memory after both-engine test scrapes was 578293760 bytes current with 632532992 bytes peak since start, and the container exited 0 on the end marker. A later rebuild for the init-proxy environment fix (the oneshot loads the container environment s6-overlay recorded, see Entrypoint) again gave one digest from two builds, at 1678916067 bytes; that digest is the reference the container definition pins. Queue scaling beyond the one-container batch model would revisit this list by spec change.
+The trimmed list above (no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis) is the Phase 3 measurement outcome, recorded at the first image build: the synchronous entrypoint path needs none of the queue stack, so the first image ships without it.
+Measurements from the Phase 3 build and its smoke (`e2e-smoke-tests/container-smoke.sh`): two builds from `container/build.lock` gave one digest (sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7), the image is 1678916132 bytes at that build, the container reached `healthy` in 7 s against the 15 s ready timeout, memory after both-engine test scrapes was 578293760 bytes current with 632532992 bytes peak since start, and the container exited 0 on the end marker.
+A later rebuild for the init-proxy environment fix (the oneshot loads the container environment s6-overlay recorded, see Entrypoint) again gave one digest from two builds (sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419), at 1678916067 bytes; that digest is the reference the container definition pins. Queue scaling beyond the one-container batch model would revisit this list by spec change.
 
-The Playwright service is Firecrawl's `apps/playwright-service-ts`, patched at the launch call and in the scrape response (`container/patches/playwright-service.patch`): `BROWSER=chromium` launches `CHROMIUM_PATH` with `--disable-features=DnsOverHttps` and no host-resolver rule (that rule breaks IP-literal resolution in the pinned Chromium build; the empty `resolv.conf` and the proxy context keep local name resolution off, see Network); `BROWSER=firefox` launches Playwright's Firefox with the `security.sandbox.content.level` user preference at 0 (creating a page hangs under the definition cap-drop and no-new-privileges flags while the Firefox content sandbox is on, and the container is the process boundary); scrape responses gain `finalUrl` and the error message (the direct service returns neither, and the entrypoint mapping needs both); the service registers a SIGTERM shutdown beside its SIGINT one (close the browser, then exit), and both Playwright s6 services carry a 5000 ms `timeout-down`, so the end marker exits the container promptly with code 0. The two instances share the same patched service code.
+The Playwright service is Firecrawl's `apps/playwright-service-ts`, patched at the launch call and in the scrape response (`container/patches/playwright-service.patch`): `BROWSER=chromium` launches `CHROMIUM_PATH` with `--disable-features=DnsOverHttps` and no host-resolver rule (that rule breaks IP-literal resolution in the pinned Chromium build; the empty `resolv.conf` and the proxy context keep local name resolution off, see Network); `BROWSER=firefox` launches Playwright's Firefox with the `security.sandbox.content.level` user preference at 0 (creating a page hangs under the definition cap-drop and no-new-privileges flags while the Firefox content sandbox is on,
+and the container is the process boundary); scrape responses gain `finalUrl` and the error message (the direct service returns neither, and the entrypoint mapping needs both); the service registers a SIGTERM shutdown beside its SIGINT one (close the browser, then exit), and both Playwright s6 services carry a 5000 ms `timeout-down`, so the end marker exits the container promptly with code 0. The two instances share the same patched service code.
 
 ## Entrypoint
 

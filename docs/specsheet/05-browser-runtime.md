@@ -8,7 +8,7 @@ Firecrawl uses this browser stack inside a Docker or Podman container. Firecrawl
 The image build installs fixed versions of Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds at the revisions the package expects. Every download is checksum-pinned and installed at build time. The running container needs no apt, npm or browser release host.
 
 The Chromium build is taken from a pinned portable archive at a fixed path and exposed as `CHROMIUM_PATH`. Distribution packages, PPAs and Flatpak are not used: none gives a checksum-pinned artifact at a fixed path, and the build must reproduce from the same pins. The image carries the shared libraries the build needs (`libnss3`, `libatk1.0-0`, `libgbm1`, `libxkbcommon0`); a portable build on the minimal base otherwise fails at startup naming the missing soname.
-The command `npx playwright install` is not used, because it downloads browser builds into a cache directory; the pinned executable replaces that purpose.
+The command `npx playwright install` is not used for Chromium, because it downloads a Chromium build into a cache directory; the pinned `CHROMIUM_PATH` executable replaces that purpose. Firefox is installed at build time by `playwright install firefox` at the pinned Playwright revision.
 
 Firefox is Playwright's own build at the pinned revision. A stock Firefox package cannot substitute, because Playwright's Firefox speaks a patched protocol. WebKit has no independent build to point at. Only Chromium based builds are interchangeable between distributions.
 
@@ -22,7 +22,7 @@ const { chromium } = require("playwright");
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
   headless: true,
-  args: ["--force-color-profile=srgb", "--hide-scrollbars"]
+  args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-features=DnsOverHttps"]
 });
 ```
 
@@ -34,10 +34,10 @@ Changing the engine is a change of import and launch call:
 
 ```js
 const { firefox } = require("playwright");
-const browser = await firefox.launch({ headless: true });
+const browser = await firefox.launch({ headless: true, firefoxUserPrefs: { 'security.sandbox.content.level': 0 } });
 ```
 
-Firefox runs from the Playwright package, so it needs no path. Chromium takes `executablePath`; the image sets `CHROMIUM_PATH` and the entrypoint passes it through.
+Firefox runs from the Playwright package, so it needs no path. Chromium takes `executablePath`; the image sets `CHROMIUM_PATH`, the `playwright-chromium` s6 service exports it, and the patched Playwright service passes `process.env.CHROMIUM_PATH` as the launch option.
 
 ## Sandbox
 
@@ -53,7 +53,8 @@ const { chromium } = require("playwright");
 (async () => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
-    headless: true
+    headless: true,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"]
   });
   console.log(browser.version());
   await browser.close();
@@ -63,7 +64,7 @@ const { chromium } = require("playwright");
 });
 ```
 
-The output is a version such as `146.0.7680.71`. A wrong path produces a launch error from Playwright; missing user namespaces on Linux produce a sandbox error.
+The output for the pinned build is `145.0.7632.159`. A wrong path produces a launch error from Playwright; missing user namespaces on Linux produce a sandbox error.
 
 ## Troubleshooting
 

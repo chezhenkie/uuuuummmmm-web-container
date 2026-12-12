@@ -10,7 +10,7 @@ All paths in the report are repository-relative paths written with forward slash
 The current specification already contains the main shape that the evidence supports.
 The specification decodes bounded candidates for inspection only, it scans several derived copies without forwarding those copies, it separates hidden carriers from visible text, it analyzes links in code, and it refuses to treat the mere presence of unusual characters as a finding.
 The largest gaps are precision items rather than missing families.
-The specification strips some legitimate characters from the forwarded packet text while the leave-alone tier promises stronger preservation, two statements about punycode hosts disagree with each other, several numeric caps are named in kind but not in number, and the capture contract from the container must be proven to deliver comments, attributes, raw destinations, and computed hidden markers or several surfaces will be silently empty.
+The specification strips some legitimate characters from the forwarded packet text while the leave-alone tier promises stronger preservation, several numeric caps are named in kind but not in number, and the capture contract from the container must be proven to deliver comments, attributes, raw destinations, and computed hidden markers or several surfaces will be silently empty.
 
 ## Sources and Licences
 
@@ -172,7 +172,7 @@ Every listed decoder contracts or preserves length for a single candidate, becau
 Expansion can only arise from implementation error, from nested rounds that generate markup which then expands through a table, or from a pathological candidate that the budget must reject early.
 The governing bound is therefore the total decoded budget per source combined with a per-candidate cap and a candidate-count cap.
 A per-candidate cap also prevents one huge benign blob from consuming the whole source budget before a later short payload candidate is examined.
-Deterministic order by first appearance in the source is reproducible, and a per-candidate cap plus a per-surface sub-budget prevents a front-loaded benign blob from starving every later candidate on the same source.
+Deterministic order by first appearance in the source is reproducible, and a per-candidate cap plus a per-surface sub-budget prevents an early large benign blob from starving every later candidate on the same source.
 Link segments, hidden-surface segments, and visible-text candidates must draw from one accounting rule per source, or an attacker can split encoded material across two hundred links and exhaust no single surface budget while still placing a payload where the screen should decode it.
 
 The printable-ratio check needs a stated definition before it needs a threshold.
@@ -349,9 +349,9 @@ Userinfo and IP-literal hosts are combination signals, not standalone findings.
 RFC 3986 deprecates the user:password form in userinfo and advises against rendering it as clear text, and userinfo in fetched links is rare outside documentation examples and legacy file transfer links.
 IP-literal hosts occur legitimately in documentation, in intranet references, and in network examples, and the WHATWG parser normalizes unusual IPv4 forms such as single-integer, hexadecimal, and octal-part forms to canonical dotted form.
 Host checks must therefore run on the parsed host, because a raw-string check misses normalized numeric forms.
-The specification S9 addition rule is correct on this point, because userinfo, IP-literal, and punycode hosts match only in combination with a credential lure or an exfiltration channel, and each signal alone is no match.
+The specification S9 addition rule is correct on this point, because userinfo and IP-literal hosts match only in combination with a credential lure or an exfiltration channel, and each of those signals alone is no match; a punycode mismatch against domain-like link text is medium alone and high in the same combination.
 
-Punycode handling contains the clearest internal inconsistency in the current specification.
+Punycode handling contained the clearest internal inconsistency in the specification at the time of this research.
 The matching-mechanism bullet states that a punycode host whose skeleton differs from domain-like link text or configured brand names is an S9 finding.
 The S9 additions bullet states that punycode hosts match only in combination with a credential lure or an exfiltration channel and that each signal alone is no match.
 Both statements cannot govern the same implementation, and the baseline will encode whichever statement the implementer chooses unless the specification is corrected.
@@ -612,9 +612,7 @@ Stage 5 strips joining controls, Khmer inherent vowels, soft hyphen, variation s
 The specification should either preserve the UTS #39 limited joining contexts, valid subdivision flag sequences, Khmer inherent vowels, and soft hyphen in packet text, or state the degradation explicitly with benign-corpus measurements.
 Derived copies must be specified as built from the pre-stage-5 text, because the invisible-as-separator copy is meaningless after stripping.
 
-The punycode contradiction is the second gap to close.
-The matching-mechanism bullet makes a punycode skeleton difference from link text or brand names an S9 finding alone, and the S9 additions bullet requires combination with a lure or a channel and states that each signal alone is no match.
-The combination rule with the narrow brand-homograph exception matches the evidence on legitimate internationalized domains and generic link text, and the mechanism bullet should be corrected to that rule.
+The punycode rule is resolved in the current specification text and code: one rule (medium alone on domain-like mismatch, high in combination), with userinfo/IP-literal combination-only stated separately.
 
 The capture contract is the third gap to close.
 Comments, attributes, raw destinations, srcset strings, computed hidden markers, SVG text, template text, and iframe text only reach the screen if the container payload carries them.
@@ -664,5 +662,5 @@ Warn-only-combined Unicode tiers match the UTR #36 distinction between identifie
 
 The current specification has the right families and the right severity shape.
 The work that remains is precision work.
-Forwarded-text preservation rules, one punycode rule, a proven capture contract, named numeric budgets, browser-aligned URL parsing, exact skeleton generation from a named Unicode pin, and a bidi-aware skeleton for candidate spans will convert a structurally complete design into a reproducible baseline.
+Forwarded-text preservation rules, a proven capture contract, named numeric budgets, browser-aligned URL parsing, exact skeleton generation from a named Unicode pin, and a bidi-aware skeleton for candidate spans will convert a structurally complete design into a reproducible baseline.
 Each precision item has a fixture family in the seed list, and the baseline should decide every open number from hits, misses, and false positives over the benign corpus rather than from intuition.

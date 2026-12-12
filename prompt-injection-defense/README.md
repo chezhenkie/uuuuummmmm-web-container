@@ -1,6 +1,6 @@
 # Prompt injection defense
 
-Everything prompt-injection related for this stack lives in this folder: the experiment tools, the screen fixture samples, the test code that runs them, and the measured results. The normative rules live in `docs/specsheet/06-prompt-injection-defense.md` (classes S1 to S11, severities and actions); this folder is where patterns are experimented with, measured and proven before a spec change proposes them.
+Everything prompt-injection related for this stack lives in this folder: the experiment tools, the screen fixture samples, the fixture runner, and the measured results; the screen crate test and example that also run the set live in `src/crates/webmoat-screen/`. The normative rules live in `docs/specsheet/06-prompt-injection-defense.md` (classes S1 to S11, severities and actions); this folder is where patterns are experimented with, measured and proven before a spec change proposes them.
 
 The screen matters out of proportion to its size because webmoat is the only outside link in this environment: every byte the untrusted container returns passes this screen before a model or an agent sees it. That is why the subject gets its own folder instead of a corner of `tools/` or `e2e-smoke-tests/`.
 
@@ -10,7 +10,7 @@ The screen matters out of proportion to its size because webmoat is the only out
 |---|---|
 | `research/` | evidence reports behind the pattern families in spec 06: pattern-family research and encoding, unicode and structural-hiding research, with sources and licences. Published with the public repository, so no secrets in any file here. |
 | `tools/` | experiment harnesses. The sample scanner basis sits in `tools/sample-scanner/` as a local, gitignored reference; adaptations and new experiments are new tools here, never edits to the sample in place. |
-| `fixtures/` | screen fixture samples with expected outcomes, one positive and one benign near-miss per pattern family (seed design in spec 06). |
+| `fixtures/` | screen fixture samples with expected outcomes, one positive and one benign near-miss per class S1 to S11 in v1, with the v1 extras stated in Status below (seed design in spec 06). |
 | `results/` | baseline runs: per class hits, misses and false positives for a stated fixture-set and pattern-table version. |
 
 `e2e-smoke-tests/` keeps only the end-to-end runners. Its `screen-fixtures` check invokes the fixture runner from this folder.
@@ -26,4 +26,4 @@ The screen matters out of proportion to its size because webmoat is the only out
 - Spec basis: spec 06 pattern basis and fixture baseline paragraph, from the sample scanner's eight categories plus researched additions (multi-slot patterns, decode-and-rescan, multi-copy scanning, tiered unicode handling).
 - Tooling: sample scanner present locally in `tools/sample-scanner/` (not published; see `tools/README.md`).
 - Screen crate: built in Phase 2 (`src/crates/webmoat-screen/`) with unit tests per class and the `fixture_set` test running set v1. The fixture set is the tuning instrument for later pattern and severity changes.
-- Fixtures and results: set v1 built in Phase 4 (27 own paraphrased cases in `fixtures/`, first baseline in `results/baseline-v1-2026-12-11.md` with 0 misses and 0 false positives on that set). External seed adaptations from spec 06 join later sets with their licence notes, and severity tuning waits on that broader corpus.
+- Fixtures and results: set v1 built in Phase 4 (27 own paraphrased cases in `fixtures/`, first baseline in `results/baseline-v1-2026-12-11.md` with 15 required hits, 0 misses and 0 false positives on that set). External seed adaptations from spec 06 join later sets with their licence notes, and severity tuning waits on that broader corpus.

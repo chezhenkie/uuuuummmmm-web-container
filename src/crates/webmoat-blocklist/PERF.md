@@ -1,11 +1,13 @@
 # Blocklist matcher performance evidence
 
-One-core performance run of `examples/perf.rs` against fresh copies
+One-core performance run of `src/crates/webmoat-blocklist/examples/perf.rs` against fresh copies
 of the real feeds, fetched into scratch for the run and never
 committed (licence, staleness and size forbid baking them in). The
 run pins the harness to one core (`taskset -c 0`), uses a release
 build, and measures 300000 lookups over a deterministic probe mix
-(exact hits, subdomain hits and misses). Run date: 2026-12-11.
+(exact hits, subdomain hits and misses). Run dates: 2026-12-11 for
+EasyList and EasyPrivacy; 2026-12-12 for StevenBlack, Peter Lowe and
+HaGeZi TIF medium.
 
 | feed | text bytes | lines | accepted rules | stored domains | key bytes | parse ms | ns per lookup | lookups per sec | peak RSS |
 |---|---|---|---|---|---|---|---|---|---|

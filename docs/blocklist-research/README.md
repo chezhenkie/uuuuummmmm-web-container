@@ -35,8 +35,9 @@ Every candidate was fetched keyless over HTTPS with a plain GET on
 ## The premade menu
 
 These five entries ship in the registry. All fetch keyless, all
-fit the parser, all were measured one-core in PERF.md on
-2026-12-12 copies unless noted. No feed is enabled or shipped by
+fit the parser, all were measured one-core in PERF.md
+(EasyList and EasyPrivacy on 2026-12-11 copies; StevenBlack, Peter Lowe
+and HaGeZi TIF medium on 2026-12-12 copies). No feed is enabled or shipped by
 default; the operator picks per install.
 
 | provider | purpose | format | licence evidence |

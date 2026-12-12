@@ -17,7 +17,8 @@ From `src/bins/webmoat/src/blocklist.rs` as built:
 - The client sets only a 30 second timeout. No auth header, key
   or cookie parameter exists anywhere in the fetch path.
 - The 16 MiB cap aborts a fetch before it exceeds 16,777,216
-  bytes. The largest current feed uses about 16 percent of it.
+  bytes. The largest current premade feed, HaGeZi TIF medium at
+5,466,601 bytes, uses about one third of it.
 - Fetches happen only inside the operator-run `enable` and
   `update` verbs. The running process never fetches on a timer.
   A failed fetch keeps the last good feed text and index entry.
