@@ -85,6 +85,8 @@ After standalone is proven end to end. Webmoat's bridge line client (demand, rel
 
 Evidence: bridged demand and release work against the real bridge; held and exhausted map to `busy`; a container end records `exited` with `forced` semantics per spec; definitions stay unread until the loader exists and no code path depends on them before then.
 
+The bridge line client is built fake-first: `webmoat-bridge` speaks the bridge spec 03 wire (discovery read, demand and release with the 16-hex instance, 500 ms status poll for phase `ready` with probe `healthy`, one discovery re-read retry, typed refusals), and the bridged runtime behind the runner trait maps held and exhausted to `busy` records, releases after the end marker, and runs the repair command once when the bridge is unreachable. Tests run it against a scripted fake bridge behind the same wire, including a spawned webmoat process with `--bridge-endpoint`; the run against the real bridge waits on its loader.
+
 ## Open decisions register
 
 - Gate form and client-identity visibility (bridge-side; blocks only the gate client in phase 6, with webmoat staying the asking correspondent and no gate client built on either side until the bridge settles the form).

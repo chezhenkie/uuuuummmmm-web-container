@@ -310,3 +310,100 @@ fn task_admission_and_container_start_failure() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bridged_run_held_demand_maps_to_busy_record() {
+    use webmoat_bridge::fake::{FakeBridge, Reply};
+
+    let root = temp_root();
+    let config = root.join("config.json");
+    let built = PathBuf::from(bin());
+    let install = run_output(
+        &built,
+        &[
+            "install",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-autostart",
+        ],
+    );
+    assert!(install.status.success(), "install failed: {install:?}");
+    let mut text = std::fs::read_to_string(&config).expect("config");
+    text = text.replace(
+        "\"clients\": {}",
+        "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
+    );
+    text = text.replace(
+        "\"bind\": \"0.0.0.0:8899\"",
+        &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
+    );
+    std::fs::write(&config, text).expect("write config");
+
+    // Fake bridge scripted to hold the demand. The run passes the
+    // fake discovery file as --bridge-endpoint, so the bridged
+    // runtime (not the standalone commands) must own the batch.
+    let state_dir = root.join("bridge-state");
+    std::fs::create_dir_all(&state_dir).expect("state dir");
+    let mut fake = FakeBridge::start(&state_dir).await;
+    fake.script_demand(Reply::Json(serde_json::json!({
+        "v":1,"ok":false,"error":"refused","reason":"held",
+        "service":"webmoat-container","phase":"held","retries":1,"expiresAt":null
+    })));
+
+    let installed = root.join(exe_name());
+    let mut child = Command::new(&installed)
+        .args([
+            "run",
+            "--config",
+            config.to_str().unwrap(),
+            "--bridge-endpoint",
+            fake.discovery_path().to_str().unwrap(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn run");
+    let ready = wait_ready(&root.join("webmoat.lock"));
+    if !ready {
+        let _ = child.kill();
+        panic!("webmoat did not reach ready");
+    }
+    let port = endpoint_port(&root);
+
+    let body = envelope("task-brdg01", "proj-a", &["https://example.com/page"]);
+    let resp = raw_request(port, "POST", "/v1/tasks", &body);
+    assert!(resp.contains("202"), "accepted status: {resp}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let final_resp = loop {
+        let resp = raw_request(port, "GET", "/v1/tasks/task-brdg01", "");
+        if resp.contains("\"done\"") {
+            break resp;
+        }
+        assert!(Instant::now() < deadline, "task never completed: {resp}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    assert!(final_resp.contains("\"busy\""), "resp: {final_resp}");
+    assert!(final_resp.contains("bridge_held"), "resp: {final_resp}");
+    assert!(fake.demand_count() >= 1, "fake saw no demand");
+
+    let stop = run_output(
+        &installed,
+        &["stop", "--config", config.to_str().unwrap()],
+    );
+    assert!(stop.status.success(), "stop failed: {stop:?}");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            _ => {
+                let _ = child.kill();
+                panic!("webmoat did not exit after stop");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

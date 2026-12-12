@@ -2242,6 +2242,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "webmoat-blocklist",
+ "webmoat-bridge",
  "webmoat-egress",
  "webmoat-intake",
  "webmoat-model",
@@ -2261,6 +2262,11 @@ version = "0.1.0"
 [[package]]
 name = "webmoat-bridge"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "webstack-core",
+]
 
 [[package]]
 name = "webmoat-egress"
@@ -2307,6 +2313,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "webmoat-blocklist",
+ "webmoat-bridge",
  "webmoat-egress",
  "webmoat-intake",
  "webmoat-model",

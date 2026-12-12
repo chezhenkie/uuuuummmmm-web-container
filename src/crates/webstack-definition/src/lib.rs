@@ -41,7 +41,8 @@ fn policy(ready: u64, grace: u64, restart: u64, max_lifetime: Option<u64>, idle_
 }
 
 /// The webmoat managed definition. The bridge-endpoint argument keeps the
-/// bridge spec example form; the bridge line client lands in Phase 6.
+/// bridge spec example form; the bridge line client reads that path in
+/// bridged mode and demands the container through it.
 pub fn webmoat_definition(root: &Path) -> Value {
     let program = bin_path(root, "webmoat");
     json!({

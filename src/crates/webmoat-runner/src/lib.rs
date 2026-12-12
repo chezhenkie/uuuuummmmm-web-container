@@ -1,17 +1,19 @@
 //! Batch runner and container lifecycle per spec 02 section 6:
-//! files before the start, standalone lifecycle from the declared
-//! definition (the bridged line client replaces the runtime in
-//! Phase 6 behind this same trait), serial task execution, screen,
-//! packet, model call, quotation verification and `record-v1`.
-//! Hash hooks belong in the spool read/write loops when the wire
-//! pin settles; no wire field ships here.
+//! files before the start, then either the standalone lifecycle
+//! from the declared definition (webmoat runs the commands itself)
+//! or the bridged lifecycle (the bridge line client demands and
+//! releases the container), behind the one `ContainerRuntime`
+//! trait. Serial task execution, screen, packet, model call,
+//! quotation verification and `record-v1` are the same in both
+//! modes. Hash hooks belong in the spool read/write loops when
+//! the wire pin settles; no wire field ships here.
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::watch;
 use webmoat_blocklist::Blocklist;
@@ -20,6 +22,7 @@ use webmoat_intake::TaskSpec;
 use webmoat_model::{ModelErrorKind, ModelSettings};
 use webmoat_queue::{BatchTask, Queue};
 use webmoat_screen::{HiddenInput, PageInput, ScreenError, ScreenedPage};
+use webmoat_bridge::{BridgeClient, LineError};
 use webstack_core::{format_iso, now_iso, now_ms, random_hex, Logger};
 
 pub const MAX_LIFETIME_MS: i64 = 900_000;
@@ -65,14 +68,47 @@ pub struct BatchSnapshot {
 pub struct ContainerState {
     pub status: String,
     pub exit_code: Option<i64>,
+    pub forced: bool,
 }
 
+/// Why a batch start failed. `Busy` carries the record reason
+/// (`bridge_held` and siblings); `Failed` is a message the runner
+/// maps to `failed` with reason `container_start`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StartError {
+    Busy(String),
+    Failed(String),
+}
+
+impl StartError {
+    fn failed(message: String) -> StartError {
+        StartError::Failed(message)
+    }
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::Busy(reason) => write!(f, "busy: {reason}"),
+            StartError::Failed(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+/// The container lifecycle behind one trait in both modes:
+/// `start` opens the batch (standalone runs the declared start
+/// command; bridged demands the container from the bridge),
+/// `probe` and `state` observe it, `finish` ends a batch whose
+/// end marker is written (standalone waits for the exit and
+/// removes; bridged releases and polls the bridge record), and
+/// `abort` cleans up a batch that never ran (standalone stops
+/// and removes; bridged releases what it holds).
 pub trait ContainerRuntime: Send + Sync {
-    fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+    fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), StartError>> + Send + '_>>;
     fn probe(&self) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>>;
     fn state(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>>;
-    fn remove(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
-    fn stop(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+    fn finish(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+    fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
     fn ready_timeout_ms(&self) -> u64;
 }
 
@@ -205,67 +241,109 @@ impl StandaloneRuntime {
     }
 }
 
+impl StandaloneRuntime {
+    async fn start_command(&self) -> Result<(), String> {
+        let (code, stdout) = run_command(&self.start).await?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("container start exited {code}: {}", head(&stdout)))
+        }
+    }
+
+    async fn probe_command(&self) -> Result<String, String> {
+        let (code, stdout) = run_command(&self.probe).await?;
+        if code == self.probe_expect_exit && stdout.trim() == self.probe_expect_output {
+            Ok(self.probe_expect_output.clone())
+        } else {
+            Ok(stdout)
+        }
+    }
+
+    async fn state_command(&self) -> Result<ContainerState, String> {
+        let (code, stdout) = run_command(&self.state_cmd).await?;
+        if code != 0 {
+            return Ok(ContainerState {
+                status: "absent".to_string(),
+                exit_code: None,
+                forced: false,
+            });
+        }
+        let mut parts = stdout.split_whitespace();
+        let status = parts.next().unwrap_or("unknown").to_string();
+        let exit_code = parts.next().and_then(|t| t.parse::<i64>().ok());
+        Ok(ContainerState {
+            status,
+            exit_code,
+            forced: false,
+        })
+    }
+
+    async fn remove_command(&self) -> Result<(), String> {
+        let (code, _) = run_command(&self.remove).await?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("container remove exited {code}"))
+        }
+    }
+
+    async fn stop_command(&self) -> Result<(), String> {
+        let (code, _) = run_command(&self.stop).await?;
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("container stop exited {code}"))
+        }
+    }
+}
+
 impl ContainerRuntime for StandaloneRuntime {
-    fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+    fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), StartError>> + Send + '_>> {
         Box::pin(async move {
-            let (code, stdout) = run_command(&self.start).await?;
-            if code == 0 {
-                Ok(())
-            } else {
-                Err(format!("container start exited {code}: {}", head(&stdout)))
-            }
+            self.start_command()
+                .await
+                .map_err(StartError::failed)
         })
     }
 
     fn probe(&self) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
-        Box::pin(async move {
-            let (code, stdout) = run_command(&self.probe).await?;
-            if code == self.probe_expect_exit && stdout.trim() == self.probe_expect_output {
-                Ok(self.probe_expect_output.clone())
-            } else {
-                Ok(stdout)
-            }
-        })
+        Box::pin(self.probe_command())
     }
 
     fn state(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>> {
+        Box::pin(self.state_command())
+    }
+
+    fn finish(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
         Box::pin(async move {
-            let (code, stdout) = run_command(&self.state_cmd).await?;
-            if code != 0 {
-                return Ok(ContainerState {
-                    status: "absent".to_string(),
-                    exit_code: None,
-                });
+            // Poll state up to 10 s for exited, then remove; a
+            // miss runs the forced stop and then remove.
+            let deadline = now_ms() + 10_000;
+            loop {
+                match self.state_command().await {
+                    Ok(state) if state.status == "exited" => {
+                        let _ = self.remove_command().await;
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+                if now_ms() >= deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
-            let mut parts = stdout.split_whitespace();
-            let status = parts.next().unwrap_or("unknown").to_string();
-            let exit_code = parts.next().and_then(|t| t.parse::<i64>().ok());
-            Ok(ContainerState {
-                status,
-                exit_code,
-            })
+            let _ = self.stop_command().await;
+            let _ = self.remove_command().await;
+            Ok(())
         })
     }
 
-    fn remove(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+    fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
         Box::pin(async move {
-            let (code, _) = run_command(&self.remove).await?;
-            if code == 0 {
-                Ok(())
-            } else {
-                Err(format!("container remove exited {code}"))
-            }
-        })
-    }
-
-    fn stop(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
-        Box::pin(async move {
-            let (code, _) = run_command(&self.stop).await?;
-            if code == 0 {
-                Ok(())
-            } else {
-                Err(format!("container stop exited {code}"))
-            }
+            let _ = self.stop_command().await;
+            let _ = self.remove_command().await;
+            Ok(())
         })
     }
 
@@ -276,6 +354,292 @@ impl ContainerRuntime for StandaloneRuntime {
 
 fn head(text: &str) -> String {
     text.chars().take(200).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Bridged runtime (Phase 6): the bridge owns the container; this
+// runtime demands and releases it on the line protocol. Demand
+// refusals map per spec 02 section 6: held, exhausted and stopping
+// are busy records; dependency, not-allowed, unknown and version
+// are failed/container_start; duplicate and unowned get one
+// release attempt and one new demand, then busy. When the bridge
+// is unreachable while a container is known running, the declared
+// repair command runs once and the next demand is preceded by a
+// release attempt; the gate client is not built here (its form is
+// open bridge-side).
+
+pub const BRIDGE_CONTAINER_ID: &str = "webmoat-container";
+
+fn flag_value(flag: &Mutex<bool>) -> bool {
+    *flag.lock().unwrap()
+}
+
+fn set_flag(flag: &Mutex<bool>, value: bool) {
+    *flag.lock().unwrap() = value;
+}
+
+fn take_flag(flag: &Mutex<bool>) -> bool {
+    let mut guard = flag.lock().unwrap();
+    let value = *guard;
+    *guard = false;
+    value
+}
+
+pub struct BridgedRuntime {
+    client: BridgeClient,
+    repair: Option<CommandSpec>,
+    logger: Arc<Logger>,
+    ready_timeout_ms: u64,
+    holding: Mutex<bool>,
+    known_running: Mutex<bool>,
+    repair_done: Mutex<bool>,
+    release_pending: Mutex<bool>,
+}
+
+impl BridgedRuntime {
+    pub fn new(
+        discovery_path: PathBuf,
+        definition_path: &std::path::Path,
+        logger: Arc<Logger>,
+    ) -> Result<BridgedRuntime, String> {
+        let client = BridgeClient::new(discovery_path)?;
+        let text = std::fs::read_to_string(definition_path)
+            .map_err(|e| format!("cannot read container definition: {e}"))?;
+        let def: Value =
+            serde_json::from_str(&text).map_err(|e| format!("container definition JSON: {e}"))?;
+        let repair = def
+            .get("commands")
+            .and_then(|c| c.get("repair"))
+            .map(|v| parse_command(v, "repair"))
+            .transpose()?;
+        Ok(BridgedRuntime {
+            client,
+            repair,
+            logger,
+            ready_timeout_ms: def
+                .get("policy")
+                .and_then(|p| p.get("readyTimeoutMs"))
+                .and_then(Value::as_u64)
+                .unwrap_or(15_000),
+            holding: Mutex::new(false),
+            known_running: Mutex::new(false),
+            repair_done: Mutex::new(false),
+            release_pending: Mutex::new(false),
+        })
+    }
+
+    fn mark_demanded(&self) {
+        set_flag(&self.holding, true);
+        set_flag(&self.known_running, true);
+        set_flag(&self.repair_done, false);
+    }
+
+    async fn maybe_repair(&self, cause: &str) -> bool {
+        if !flag_value(&self.known_running) || flag_value(&self.repair_done) {
+            return false;
+        }
+        let Some(spec) = self.repair.clone() else {
+            return false;
+        };
+        set_flag(&self.repair_done, true);
+        set_flag(&self.release_pending, true);
+        set_flag(&self.known_running, false);
+        let outcome = match run_command(&spec).await {
+            Ok((code, _)) => format!("exit {code}"),
+            Err(e) => format!("failed: {e}"),
+        };
+        self.logger.warn(
+            "bridge unreachable: repair stop",
+            &[
+                ("service", BRIDGE_CONTAINER_ID.to_string()),
+                ("cause", cause.to_string()),
+                ("result", outcome),
+            ],
+        );
+        true
+    }
+
+    async fn map_demand_error(&self, error: LineError) -> StartError {
+        if error.is_unreachable() {
+            let repaired = self.maybe_repair("demand").await;
+            let suffix = if repaired { " (repair stop ran)" } else { "" };
+            return StartError::failed(format!("{error}{suffix}"));
+        }
+        match error {
+            LineError::Refused { error, reason } => match (error.as_str(), reason.as_deref()) {
+                ("held", _) | ("refused", Some("held")) => {
+                    StartError::Busy("bridge_held".to_string())
+                }
+                ("exhausted", _) => StartError::Busy("bridge_exhausted".to_string()),
+                ("stopping", _) | ("refused", Some("stopping")) => {
+                    StartError::Busy("bridge_stopping".to_string())
+                }
+                ("duplicate", _) | ("unowned", _) => {
+                    StartError::Busy("bridge_duplicate".to_string())
+                }
+                _ => StartError::failed(format!(
+                    "bridge demand refused: {error} reason={} service={BRIDGE_CONTAINER_ID}",
+                    reason.as_deref().unwrap_or("none")
+                )),
+            },
+            other => StartError::failed(other.to_string()),
+        }
+    }
+
+    async fn start_inner(&self) -> Result<(), StartError> {
+        // After a repair the next demand is preceded by a release
+        // attempt. The pending flag clears only when that attempt
+        // reaches the bridge; while the bridge is unreachable it
+        // stays for the following demand.
+        if flag_value(&self.release_pending) {
+            match self.client.release(BRIDGE_CONTAINER_ID).await {
+                Err(e) if e.is_unreachable() => {}
+                _ => {
+                    set_flag(&self.release_pending, false);
+                    set_flag(&self.holding, false);
+                }
+            }
+        }
+        match self.client.demand(BRIDGE_CONTAINER_ID).await {
+            Ok(_) => {
+                self.mark_demanded();
+                Ok(())
+            }
+            Err(error) => {
+                let duplicate_or_unowned = matches!(
+                    &error,
+                    LineError::Refused { error, .. }
+                        if error == "duplicate" || error == "unowned"
+                );
+                if !duplicate_or_unowned {
+                    return Err(self.map_demand_error(error).await);
+                }
+                let _ = self.client.release(BRIDGE_CONTAINER_ID).await;
+                set_flag(&self.holding, false);
+                match self.client.demand(BRIDGE_CONTAINER_ID).await {
+                    Ok(_) => {
+                        self.mark_demanded();
+                        Ok(())
+                    }
+                    Err(second) => Err(self.map_demand_error(second).await),
+                }
+            }
+        }
+    }
+
+    async fn release_if_holding(&self, cause: &str) {
+        if !take_flag(&self.holding) {
+            return;
+        }
+        match self.client.release(BRIDGE_CONTAINER_ID).await {
+            Ok(_) => set_flag(&self.known_running, false),
+            Err(error) if error.is_unreachable() => {
+                let _ = self.maybe_repair(cause).await;
+            }
+            Err(_) => {}
+        }
+    }
+
+    async fn probe_inner(&self) -> Result<String, String> {
+        match self.client.status_entry(BRIDGE_CONTAINER_ID).await {
+            Ok(Some(entry)) => {
+                if entry.phase == "ready"
+                    && entry.probe.as_deref() == Some("healthy")
+                {
+                    Ok("healthy".to_string())
+                } else {
+                    Ok(entry.phase)
+                }
+            }
+            Ok(None) => Ok("absent".to_string()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    async fn state_inner(&self) -> Result<ContainerState, String> {
+        match self.client.status_entry(BRIDGE_CONTAINER_ID).await {
+            Ok(Some(entry)) => {
+                let status = match entry.phase.as_str() {
+                    "exited" => "exited".to_string(),
+                    "ready" | "starting" | "stopping" => "running".to_string(),
+                    other => other.to_string(),
+                };
+                Ok(ContainerState {
+                    status,
+                    exit_code: entry.exit_code,
+                    forced: entry.forced,
+                })
+            }
+            Ok(None) => Ok(ContainerState {
+                status: "absent".to_string(),
+                exit_code: None,
+                forced: false,
+            }),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    async fn finish_inner(&self) -> Result<(), String> {
+        self.release_if_holding("release").await;
+        let deadline = now_ms() + 15_000;
+        loop {
+            match self.client.status_entry(BRIDGE_CONTAINER_ID).await {
+                Ok(Some(entry))
+                    if matches!(entry.phase.as_str(), "exited" | "idle" | "stopped") =>
+                {
+                    set_flag(&self.known_running, false);
+                    return Ok(());
+                }
+                Ok(None) => {
+                    set_flag(&self.known_running, false);
+                    return Ok(());
+                }
+                Ok(_) => {}
+                Err(e) if e.is_unreachable() => {
+                    let _ = self.maybe_repair("status").await;
+                    return Err(e.to_string());
+                }
+                Err(e) => return Err(e.to_string()),
+            }
+            if now_ms() >= deadline {
+                return Err(
+                    "bridge container record still active 15 s after release".to_string(),
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    async fn abort_inner(&self) -> Result<(), String> {
+        self.release_if_holding("abort").await;
+        Ok(())
+    }
+}
+
+impl ContainerRuntime for BridgedRuntime {
+    fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), StartError>> + Send + '_>> {
+        Box::pin(self.start_inner())
+    }
+
+    fn probe(&self) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
+        Box::pin(self.probe_inner())
+    }
+
+    fn state(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>> {
+        Box::pin(self.state_inner())
+    }
+
+    fn finish(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(self.finish_inner())
+    }
+
+    fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(self.abort_inner())
+    }
+
+    fn ready_timeout_ms(&self) -> u64 {
+        self.ready_timeout_ms
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -414,15 +778,29 @@ async fn process_batches<R: ContainerRuntime>(
         }));
 
         if let Err(e) = deps.container.start().await {
-            (deps.on_error)(format!("container start failed: {e}"));
+            let (outcome, reason) = match &e {
+                StartError::Busy(reason) => {
+                    deps.logger.warn(
+                        "container demand refused",
+                        &[("service", BRIDGE_CONTAINER_ID.to_string()), ("reason", reason.clone())],
+                    );
+                    ("busy", reason.clone())
+                }
+                StartError::Failed(message) => {
+                    (deps.on_error)(format!("container start failed: {message}"));
+                    ("failed", "container_start".to_string())
+                }
+            };
             for task in &remaining {
                 complete_task(
                     deps,
                     task,
-                    bare_record(task, "failed", "container_start", now_ms()),
+                    bare_record(task, outcome, &reason, now_ms()),
                 );
             }
-            let _ = deps.container.stop().await;
+            if matches!(e, StartError::Failed(_)) {
+                let _ = deps.container.abort().await;
+            }
             finish_batch(deps, settings, Some(&batch_id)).await;
             return;
         }
@@ -443,7 +821,7 @@ async fn process_batches<R: ContainerRuntime>(
             }
             if *deps.shutdown.borrow() {
                 let _ = webmoat_spool::write_end(&settings.spool_path);
-                let _ = tokio::time::timeout(Duration::from_secs(2), deps.container.stop()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), deps.container.abort()).await;
                 for task in &remaining {
                     complete_task(
                         deps,
@@ -465,8 +843,7 @@ async fn process_batches<R: ContainerRuntime>(
                     bare_record(task, "failed", "container_ready", now_ms()),
                 );
             }
-            let _ = deps.container.stop().await;
-            let _ = deps.container.remove().await;
+            let _ = deps.container.abort().await;
             finish_batch(deps, settings, Some(&batch_id)).await;
             return;
         }
@@ -598,29 +975,15 @@ async fn finish_batch<R: ContainerRuntime>(
 
 async fn end_container<R: ContainerRuntime>(deps: &RunnerDeps<R>, end: &BatchEnd) {
     if *end == BatchEnd::Stopped {
-        // Bounded inside the stop grace: end marker is written, then
-        // remove, then forced stop, each capped short here.
-        let _ = tokio::time::timeout(Duration::from_secs(2), deps.container.remove()).await;
-        let _ = tokio::time::timeout(Duration::from_secs(2), deps.container.stop()).await;
+        // Bounded inside the stop grace: the end marker is written
+        // and the runtime cleans up (standalone stops and removes;
+        // bridged releases) under one short cap.
+        let _ = tokio::time::timeout(Duration::from_secs(4), deps.container.abort()).await;
         return;
     }
-    // Poll state up to 10 s for exited, then remove; miss means stop.
-    let deadline = now_ms() + 10_000;
-    loop {
-        match deps.container.state().await {
-            Ok(state) if state.status == "exited" => {
-                let _ = deps.container.remove().await;
-                return;
-            }
-            _ => {}
-        }
-        if now_ms() >= deadline {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+    if let Err(e) = deps.container.finish().await {
+        (deps.on_error)(format!("container finish failed: {e}"));
     }
-    let _ = deps.container.stop().await;
-    let _ = deps.container.remove().await;
 }
 
 enum Wait {
@@ -675,9 +1038,12 @@ async fn wait_result<R: ContainerRuntime>(
             // Every ~1 s: a container end before the result lands.
             if let Ok(state) = deps.container.state().await {
                 if state.status == "exited" {
-                    let reason = match state.exit_code {
-                        Some(137) | Some(143) => "forced",
-                        _ => "exit",
+                    let reason = if state.forced
+                        || matches!(state.exit_code, Some(137) | Some(143))
+                    {
+                        "forced"
+                    } else {
+                        "exit"
                     };
                     return Wait::Died(reason.to_string());
                 }
@@ -1298,13 +1664,13 @@ mod tests {
     }
 
     impl ContainerRuntime for FakeContainer {
-        fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), StartError>> + Send + '_>> {
             let spool = self.spool.clone();
             let results = self.results.clone();
             let fail = self.fail_start;
             Box::pin(async move {
                 if fail {
-                    return Err("fake start failure".to_string());
+                    return Err(StartError::Failed("fake start failure".to_string()));
                 }
                 for (task_id, value) in &results {
                     let path = spool.join("out").join(format!("{task_id}.json"));
@@ -1324,19 +1690,21 @@ mod tests {
                     Ok(ContainerState {
                         status: "exited".to_string(),
                         exit_code: Some(0),
+                        forced: false,
                     })
                 } else {
                     Ok(ContainerState {
                         status: "running".to_string(),
                         exit_code: None,
+                        forced: false,
                     })
                 }
             })
         }
-        fn remove(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        fn finish(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
             Box::pin(async move { Ok(()) })
         }
-        fn stop(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
             Box::pin(async move { Ok(()) })
         }
         fn ready_timeout_ms(&self) -> u64 {
@@ -1547,5 +1915,307 @@ mod tests {
         .await;
         assert_eq!(record["outcome"], "failed", "record: {record}");
         assert_eq!(record["reason"], "container_start");
+    }
+
+    // Bridged runtime against the fake bridge wire (webmoat-bridge
+    // test-support). The result file lands when the demand is seen,
+    // the way the standalone fake container writes it at start.
+
+    fn bridged_definition(dir: &PathBuf, ready_timeout_ms: u64, repair_script: &str) -> PathBuf {
+        let path = dir.join("webmoat-container.json");
+        let def = json!({
+            "v": 1,
+            "id": "webmoat-container",
+            "kind": "delegated",
+            "commands": {
+                "start": {"program": "true", "args": [], "timeoutMs": 2000},
+                "remove": {"program": "true", "args": [], "timeoutMs": 2000},
+                "stop": {"program": "true", "args": [], "timeoutMs": 2000},
+                "repair": {"program": "/bin/sh", "args": ["-c", repair_script], "timeoutMs": 2000},
+            },
+            "probe": {"program": "true", "args": [], "timeoutMs": 2000},
+            "state": {"program": "true", "args": [], "timeoutMs": 2000},
+            "policy": {"readyTimeoutMs": ready_timeout_ms, "maxLifetimeMs": 900000},
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&def).unwrap()).unwrap();
+        path
+    }
+
+    fn bridged_base(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!(
+            "webmoat-runner-bridged-{}-{name}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(base.join("spool").join("in")).unwrap();
+        std::fs::create_dir_all(base.join("spool").join("out")).unwrap();
+        base
+    }
+
+    async fn bridged_run_case<F: FnOnce(&mut webmoat_bridge::fake::FakeBridge)>(
+        name: &str,
+        ready_timeout_ms: u64,
+        configure: F,
+        write_result: bool,
+    ) -> (Value, Vec<String>, PathBuf) {
+        let base = bridged_base(name);
+        let spool = base.join("spool");
+        let mut fake = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        configure(&mut fake);
+        let definition = bridged_definition(&base, ready_timeout_ms, "true");
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let runtime = Arc::new(
+            BridgedRuntime::new(fake.discovery_path(), &definition, logger).unwrap(),
+        );
+        let (model_port, _model_thread) = fake_model(
+            "It shipped on Monday.",
+            "The release shipped on Monday.",
+        );
+        let queue = Arc::new(Queue::new());
+        queue.enqueue(spec("task-rt01"), now_ms(), 16, 64).expect("enqueue");
+        let settings: Arc<dyn Fn() -> RunnerSettings + Send + Sync> = {
+            let spool = spool.clone();
+            Arc::new(move || RunnerSettings {
+                spool_path: spool.clone(),
+                per_file_bytes: 16_777_216,
+                batch_max_tasks: 8,
+                batch_max_ms: 600_000,
+                clients: BTreeMap::from([(
+                    "proj-a".to_string(),
+                    ClientSettings {
+                        hosts: vec!["example.com".to_string()],
+                        pending_max: 16,
+                    },
+                )]),
+                model: ModelSettings {
+                    endpoint: format!("http://127.0.0.1:{model_port}/v1/chat/completions"),
+                    name: "test-model".to_string(),
+                    timeout_ms: 5_000,
+                    max_output_tokens: 700,
+                },
+                model_key: Some("test-key".to_string()),
+                max_input_chars: 24_000,
+                blocklist: Arc::new(Blocklist::new()),
+            })
+        };
+        let (tx, rx) = watch::channel(false);
+        let deps = RunnerDeps {
+            queue: queue.clone(),
+            settings,
+            egress_policy: webmoat_egress::shared_policy(),
+            logger: Arc::new(Logger::new(&base.join("runner.log"), 1_048_576).unwrap()),
+            container: runtime,
+            on_batch: Arc::new(|_| {}),
+            on_error: Arc::new(|_| {}),
+            shutdown: rx,
+        };
+        let handle = tokio::spawn(run_loop(deps));
+        let result = result_page("<html><body><p>The release shipped on Monday.</p></body></html>");
+        let mut wrote = false;
+        let deadline = now_ms() + 15_000;
+        let record = loop {
+            if write_result && !wrote && fake.demand_count() > 0 {
+                let path = spool.join("out").join("task-rt01.json");
+                std::fs::write(&path, serde_json::to_string(&result).unwrap()).unwrap();
+                wrote = true;
+            }
+            match queue.get("task-rt01") {
+                Some(view) if view.state == "done" => break view.record.expect("record"),
+                _ => {
+                    assert!(now_ms() < deadline, "task did not complete in time");
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            }
+        };
+        // Let finish() run its release and status poll to the end.
+        let finish_deadline = now_ms() + 5_000;
+        while fake.release_count() == 0 && now_ms() < finish_deadline {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        tx.send(true).ok();
+        let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+        let requests = fake.requests();
+        (record, requests, base)
+    }
+
+    fn actions(requests: &[String]) -> Vec<&str> {
+        requests
+            .iter()
+            .filter_map(|r| {
+                let parts: Vec<&str> = r.split_whitespace().collect();
+                parts.get(2).copied()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn bridged_round_trip_answered_and_releases() {
+        let (record, requests, base) = bridged_run_case("roundtrip", 15_000, |_| {}, true).await;
+        assert_eq!(record["outcome"], "answered", "record: {record}");
+        let acts = actions(&requests);
+        assert_eq!(acts.first(), Some(&"demand"));
+        assert!(acts.contains(&"status"), "requests: {requests:?}");
+        assert_eq!(acts.iter().filter(|a| **a == "release").count(), 1);
+        assert!(acts.iter().position(|a| *a == "release").unwrap() > 0);
+        // One instance on every demand and release line.
+        let instances: Vec<&str> = requests
+            .iter()
+            .filter(|r| {
+                let a = actions(std::slice::from_ref(r));
+                a.first() == Some(&"demand") || a.first() == Some(&"release")
+            })
+            .map(|r| r.split_whitespace().last().unwrap_or_default())
+            .collect();
+        assert!(instances.len() >= 2);
+        assert!(instances.windows(2).all(|w| w[0] == w[1]));
+        assert_eq!(instances[0].len(), 16);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn bridged_held_maps_to_busy_record() {
+        let (record, requests, base) = bridged_run_case(
+            "held",
+            15_000,
+            |fake| {
+                fake.script_demand(webmoat_bridge::fake::Reply::Json(json!({
+                    "v":1,"ok":false,"error":"refused","reason":"held",
+                    "service":"webmoat-container","phase":"held","retries":1,"expiresAt":null
+                })));
+            },
+            false,
+        )
+        .await;
+        assert_eq!(record["outcome"], "busy", "record: {record}");
+        assert_eq!(record["reason"], "bridge_held");
+        assert_eq!(actions(&requests), vec!["demand"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn bridged_exhausted_maps_to_busy_record() {
+        let (record, requests, base) = bridged_run_case(
+            "exhausted",
+            15_000,
+            |fake| {
+                fake.script_demand(webmoat_bridge::fake::Reply::Json(json!({
+                    "v":1,"ok":false,"error":"exhausted",
+                    "service":"webmoat-container","phase":"held","retries":2,"expiresAt":null
+                })));
+            },
+            false,
+        )
+        .await;
+        assert_eq!(record["outcome"], "busy", "record: {record}");
+        assert_eq!(record["reason"], "bridge_exhausted");
+        assert_eq!(actions(&requests), vec!["demand"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn bridged_duplicate_releases_then_demands_again() {
+        let (record, requests, base) = bridged_run_case(
+            "duplicate",
+            15_000,
+            |fake| {
+                fake.script_demand(webmoat_bridge::fake::Reply::Json(json!({
+                    "v":1,"ok":false,"error":"duplicate",
+                    "service":"webmoat-container","instance":"0123456789abcdef"
+                })));
+            },
+            true,
+        )
+        .await;
+        assert_eq!(record["outcome"], "answered", "record: {record}");
+        let acts = actions(&requests);
+        assert_eq!(
+            &acts[..acts.iter().position(|a| *a == "status").unwrap_or(acts.len())],
+            &["demand", "release", "demand"],
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn bridged_ready_timeout_releases_and_fails() {
+        let (record, requests, base) = bridged_run_case(
+            "readytimeout",
+            1_200,
+            |fake| fake.set_polls_to_ready(10_000),
+            false,
+        )
+        .await;
+        assert_eq!(record["outcome"], "failed", "record: {record}");
+        assert_eq!(record["reason"], "container_ready");
+        assert!(actions(&requests).contains(&"release"), "requests: {requests:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bridged_repair_runs_once_then_release_precedes_demand() {
+        let base = bridged_base("repair");
+        let marker = base.join("repair.log");
+        let script = format!("echo run >> {}", marker.display());
+        let definition = bridged_definition(&base, 15_000, &script);
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let mut fake = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        let runtime =
+            BridgedRuntime::new(fake.discovery_path(), &definition, logger).unwrap();
+        runtime.start().await.unwrap();
+        fake.close();
+        let first = runtime.start().await.unwrap_err();
+        match &first {
+            StartError::Failed(message) => {
+                assert!(message.contains("repair stop ran"), "{message}");
+            }
+            other => panic!("expected failed, got {other:?}"),
+        }
+        let second = runtime.start().await.unwrap_err();
+        assert!(matches!(second, StartError::Failed(_)), "{second:?}");
+        let runs = std::fs::read_to_string(&marker).unwrap_or_default();
+        assert_eq!(runs.lines().count(), 1, "repair marker: {runs}");
+        // Bridge back on the same discovery directory: the next
+        // start releases first, then demands.
+        let fake2 = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        runtime.start().await.unwrap();
+        let requests2 = fake2.requests();
+        let acts = actions(&requests2);
+        assert_eq!(&acts[..2], &["release", "demand"]);
+        let runs = std::fs::read_to_string(&marker).unwrap_or_default();
+        assert_eq!(runs.lines().count(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn standalone_finish_removes_after_exit() {
+        let base = bridged_base("standalonefinish");
+        let remove_marker = base.join("removed.log");
+        let stop_marker = base.join("stopped.log");
+        let def_path = base.join("webmoat-container.json");
+        let def = json!({
+            "v": 1,
+            "id": "webmoat-container",
+            "kind": "delegated",
+            "commands": {
+                "start": {"program": "/bin/sh", "args": ["-c", "true"], "timeoutMs": 2000},
+                "remove": {"program": "/bin/sh", "args": ["-c", format!("touch {}", remove_marker.display())], "timeoutMs": 2000},
+                "stop": {"program": "/bin/sh", "args": ["-c", format!("touch {}", stop_marker.display())], "timeoutMs": 2000},
+                "repair": {"program": "/bin/sh", "args": ["-c", "true"], "timeoutMs": 2000},
+            },
+            "probe": {"program": "/bin/sh", "args": ["-c", "echo healthy"], "timeoutMs": 2000, "expectExit": 0, "expectOutput": "healthy"},
+            "state": {"program": "/bin/sh", "args": ["-c", "echo exited 0"], "timeoutMs": 2000},
+            "policy": {"readyTimeoutMs": 15000, "maxLifetimeMs": 900000},
+        });
+        std::fs::write(&def_path, serde_json::to_string_pretty(&def).unwrap()).unwrap();
+        let runtime = StandaloneRuntime::new(&def_path).unwrap();
+        assert_eq!(runtime.probe().await.unwrap(), "healthy");
+        let state = runtime.state().await.unwrap();
+        assert_eq!(state.status, "exited");
+        assert_eq!(state.exit_code, Some(0));
+        runtime.finish().await.unwrap();
+        assert!(remove_marker.exists());
+        assert!(!stop_marker.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -105,14 +105,27 @@ pub async fn run_main(
         return 3;
     }
     webmoat_spool::sweep(&spool);
-    // The standalone container runtime reads the declared definition
-    // once; reload of the container block is restart_required, so the
-    // parsed commands stay valid for the process life.
-    let runtime = match webmoat_runner::StandaloneRuntime::new(&cfg.definition_abs(&root)) {
-        Ok(r) => Arc::new(r),
-        Err(e) => {
-            logger.error("container definition parse failed", &[("reason", e)]);
-            return 3;
+    // The container runtime reads the declared definition once;
+    // reload of the container block is restart_required, so the
+    // parsed commands stay valid for the process life. Bridged mode
+    // (a bridge endpoint was passed) demands the container from the
+    // bridge; standalone runs the declared commands itself.
+    let definition_path = cfg.definition_abs(&root);
+    let (standalone_runtime, bridged_runtime) = if let Some(endpoint) = &bridge_endpoint {
+        match webmoat_runner::BridgedRuntime::new(endpoint.clone(), &definition_path, logger.clone()) {
+            Ok(r) => (None, Some(Arc::new(r))),
+            Err(e) => {
+                logger.error("container definition parse failed", &[("reason", e)]);
+                return 3;
+            }
+        }
+    } else {
+        match webmoat_runner::StandaloneRuntime::new(&definition_path) {
+            Ok(r) => (Some(Arc::new(r)), None),
+            Err(e) => {
+                logger.error("container definition parse failed", &[("reason", e)]);
+                return 3;
+            }
         }
     };
     let blocklist = Arc::new(crate::blocklist::load_blocklist(&root));
@@ -251,16 +264,29 @@ pub async fn run_main(
         logger.error("runner", &[("reason", message.clone())]);
         *error_state.last_error.write().unwrap() = Some(message);
     });
-    let mut runner_task = tokio::spawn(webmoat_runner::run_loop(RunnerDeps {
-        queue: queue.clone(),
-        settings: settings_provider,
-        egress_policy: egress_policy.clone(),
-        logger: logger.clone(),
-        container: runtime,
-        on_batch,
-        on_error,
-        shutdown: shutdown_tx.subscribe(),
-    }));
+    let mut runner_task = if let Some(bridged) = bridged_runtime {
+        tokio::spawn(webmoat_runner::run_loop(RunnerDeps {
+            queue: queue.clone(),
+            settings: settings_provider.clone(),
+            egress_policy: egress_policy.clone(),
+            logger: logger.clone(),
+            container: bridged,
+            on_batch: on_batch.clone(),
+            on_error: on_error.clone(),
+            shutdown: shutdown_tx.subscribe(),
+        }))
+    } else {
+        tokio::spawn(webmoat_runner::run_loop(RunnerDeps {
+            queue: queue.clone(),
+            settings: settings_provider.clone(),
+            egress_policy: egress_policy.clone(),
+            logger: logger.clone(),
+            container: standalone_runtime.expect("standalone runtime without a bridge endpoint"),
+            on_batch: on_batch.clone(),
+            on_error: on_error.clone(),
+            shutdown: shutdown_tx.subscribe(),
+        }))
+    };
 
     let app = Router::new()
         .route("/v1/status", get(handle_status))

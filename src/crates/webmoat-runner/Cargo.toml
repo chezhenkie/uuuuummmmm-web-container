@@ -16,3 +16,7 @@ webmoat-screen = { path = "../webmoat-screen" }
 webmoat-model = { path = "../webmoat-model" }
 webmoat-egress = { path = "../webmoat-egress" }
 webmoat-blocklist = { path = "../webmoat-blocklist" }
+webmoat-bridge = { path = "../webmoat-bridge" }
+
+[dev-dependencies]
+webmoat-bridge = { path = "../webmoat-bridge", features = ["test-support"] }

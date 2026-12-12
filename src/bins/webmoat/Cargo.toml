@@ -27,3 +27,8 @@ webmoat-queue = { path = "../../crates/webmoat-queue" }
 webmoat-runner = { path = "../../crates/webmoat-runner" }
 webmoat-model = { path = "../../crates/webmoat-model" }
 webmoat-blocklist = { path = "../../crates/webmoat-blocklist" }
+
+[dev-dependencies]
+tokio = { workspace = true }
+serde_json = { workspace = true }
+webmoat-bridge = { path = "../../crates/webmoat-bridge", features = ["test-support"] }
