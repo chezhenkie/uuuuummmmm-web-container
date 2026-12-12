@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Linux entry point for the end-to-end smoke runners (see README.md
-# in this folder). Usage: run-linux.sh [container-smoke|spool-roundtrip|egress-only].
+# in this folder). Usage: run-linux.sh [container-smoke|spool-roundtrip|egress-only|standalone-roundtrip].
 # Exit 0 pass, 1 check failed, 2 setup wrong.
 set -u
 cd "$(dirname "$0")/.."
@@ -20,8 +20,11 @@ case "$CHECK" in
   egress-only)
     PODMAN=$PODMAN_BIN bash e2e-smoke-tests/egress-only.sh
     ;;
+  standalone-roundtrip)
+    PODMAN=$PODMAN_BIN bash e2e-smoke-tests/standalone-roundtrip.sh
+    ;;
   *)
-    echo "FAIL setup unknown check $CHECK (want container-smoke, spool-roundtrip or egress-only)"
+    echo "FAIL setup unknown check $CHECK (want container-smoke, spool-roundtrip, egress-only or standalone-roundtrip)"
     exit 2
     ;;
 esac
