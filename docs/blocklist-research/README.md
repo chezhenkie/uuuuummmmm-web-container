@@ -6,7 +6,7 @@ research passes fetched every candidate live on 2026-12-12: threat
 feeds, ad and tracker lists, phishing and malware lists, and an
 audit of the providers already in the registry. Nothing here is a
 new normative spec. Spec 02 section 8 stays normative for matcher,
-fetch and CLI behaviour, and `crates/webmoat-blocklist/PERF.md`
+fetch and CLI behaviour, and `src/crates/webmoat-blocklist/PERF.md`
 stays the home for measured parse and lookup numbers. This folder
 is the evidence those choices rest on.
 
@@ -20,7 +20,7 @@ Every candidate was fetched keyless over HTTPS with a plain GET on
   add such a feed by hand as a custom index address, outside the
   premade menu.
 - HTTPS only, plain GET, no auth header, because `fetch_feed` in
-  `bins/webmoat/src/blocklist.rs` sends no credentials.
+  `src/bins/webmoat/src/blocklist.rs` sends no credentials.
 - At most 16 MiB per fetch, the feed cap in the same file.
 - Parser fit for the shipped matcher: easylist `||domain` rules or
   plain hosts lines only. Cosmetic, script, regex and path rules

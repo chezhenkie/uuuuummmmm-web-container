@@ -3,11 +3,11 @@
 Audit date 2026-12-12. Every registry URL was fetched fresh,
 keyless, on the audit day. Measured numbers are one-core perf
 harness runs (release example, `taskset -c 0`, 300000 lookups)
-recorded in full in `crates/webmoat-blocklist/PERF.md`.
+recorded in full in `src/crates/webmoat-blocklist/PERF.md`.
 
 ## Fetch constraints a premade provider must satisfy
 
-From `bins/webmoat/src/blocklist.rs` as built:
+From `src/bins/webmoat/src/blocklist.rs` as built:
 
 - The registry is a static compile-time list. A new premade
   provider is a code change, not data.
@@ -22,7 +22,7 @@ From `bins/webmoat/src/blocklist.rs` as built:
   `update` verbs. The running process never fetches on a timer.
   A failed fetch keeps the last good feed text and index entry.
 
-## Parser fit in `crates/webmoat-blocklist/src/lib.rs`
+## Parser fit in `src/crates/webmoat-blocklist/src/lib.rs`
 
 Easylist parsing (`add_easylist_text`):
 

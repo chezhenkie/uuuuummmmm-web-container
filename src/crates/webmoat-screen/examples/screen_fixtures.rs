@@ -14,7 +14,7 @@ use webmoat_screen::{screen_page, PageInput, ScreenConfig};
 fn main() {
     let dir = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../prompt-injection-defense/fixtures")
+            .join("../../../prompt-injection-defense/fixtures")
     });
     let mut paths: Vec<PathBuf> = match std::fs::read_dir(&dir) {
         Ok(entries) => entries

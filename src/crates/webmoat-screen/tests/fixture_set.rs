@@ -14,7 +14,7 @@ use webmoat_screen::{screen_page, PageInput, ScreenConfig};
 
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../prompt-injection-defense/fixtures")
+        .join("../../../prompt-injection-defense/fixtures")
 }
 
 fn page(body: &str) -> PageInput {
