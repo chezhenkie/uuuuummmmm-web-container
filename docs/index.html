@@ -288,7 +288,7 @@
 <main>
 
   <h1>web-container: screened web access for agents</h1>
-  <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat sends the task to a disposable Docker or Podman container running Firecrawl, screens the text and returns a short, quotation-led record.</p>
+  <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat sends the task to a disposable Docker container running Firecrawl, screens the text and returns a short, quotation-led record.</p>
 
   <p>An agent calls the MCP gatehouse with a question and up to five URLs. Gatehouse authenticates the client, mints a task and forwards it directly to webmoat over loopback. webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver, no direct route and no model key.</p>
   <p>Firecrawl returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. Gatehouse holds the client token store and task metadata; webmoat holds the model key and the container's only route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
@@ -311,7 +311,7 @@
     <div class="head">
       <h2>processes: service processes and commands that run once and exit</h2>
     </div>
-    <p class="note">Webmoat and gatehouse are service processes that hold long-lived state while running; the shim and Firecrawl container live only as long as their client or batch. The bridge is an external process, present only in bridged mode. Bridge-side duties outside this stack sit outside the drawing: the webmoat container gate decision, the two leased toolchain slots and host browsers (<code>gatehouse</code> holds no Docker or Podman socket), and the relay lane to the agent, which never enters webmoat, the spool or the container.</p>
+    <p class="note">Webmoat and gatehouse are service processes that hold long-lived state while running; the shim and Firecrawl container live only as long as their client or batch. The bridge is an external process, present only in bridged mode. Bridge-side duties outside this stack sit outside the drawing: the webmoat container gate decision, the two leased toolchain slots and host browsers (<code>gatehouse</code> holds no Docker socket), and the relay lane to the agent, which never enters webmoat, the spool or the container.</p>
     <svg viewBox="0 0 1040 660" role="img" aria-label="Map of the web stack: gatehouse and webmoat service processes, the per-batch Firecrawl container, the external bridge, and the runs once and exits tools">
       <defs>
         <marker id="procHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -398,7 +398,7 @@
       <text class="d" x="731" y="372">ungoogled Chromium</text>
       <text class="d" x="731" y="386">Firefox</text>
 
-      <text class="d" x="560" y="414">Docker or Podman</text>
+      <text class="d" x="560" y="414">Docker</text>
 
       <rect class="card" x="20" y="440" width="180" height="70" rx="6"/>
       <text class="t" x="36" y="466">runs once and exits</text>
@@ -466,7 +466,7 @@
     <div class="head">
       <h2>supervision: bridged mode</h2>
     </div>
-    <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay. Before webmoat starts the bridge decides allow or forbid for the webmoat container; the gate form is open bridge-side and no gate client exists here. The Docker or Podman host prerequisite runs as bridge configuration before the first container dependent, and a repeated demand while a batch is active returns the current phase without rerunning the start.
+    <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay. Before webmoat starts the bridge decides allow or forbid for the webmoat container; the gate form is open bridge-side and no gate client exists here. The Docker host prerequisite runs as bridge configuration before the first container dependent, and a repeated demand while a batch is active returns the current phase without rerunning the start.
     Status at 2026-12-12: the webmoat bridge line client is built fake-first; the real-bridge run is pending the bridge loader, and no gate client exists here.</p>
     <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
       <defs>
@@ -523,7 +523,7 @@
     <div class="head">
       <h2>supervision: standalone mode</h2>
     </div>
-    <p class="note">No bridge. One starter starts webmoat and gatehouse; webmoat owns the Firecrawl container. The Docker or Podman host prerequisite belongs to webmoat's own start path here.</p>
+    <p class="note">No bridge. One starter starts webmoat and gatehouse; webmoat owns the Firecrawl container. The Docker host prerequisite belongs to webmoat's own start path here.</p>
     <svg viewBox="0 0 1040 440" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure command starts gatehouse and webmoat, and webmoat owns the Firecrawl container">
       <defs>
         <marker id="supSoloHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -618,7 +618,7 @@
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>Firecrawl container</code></td>
           <td style="padding:8px 10px 8px 0">per batch</td>
-          <td style="padding:8px 0">Firecrawl crawls with Playwright, ungoogled Chromium or Firefox for one client, one spool fill; Docker or Podman.</td>
+          <td style="padding:8px 0">Firecrawl crawls with Playwright, ungoogled Chromium or Firefox for one client, one spool fill; Docker.</td>
         </tr>
       </tbody>
     </table>
@@ -641,7 +641,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
           <td style="padding:8px 10px 8px 0">external, optional</td>
-          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task. Decides allow or forbid for the webmoat container before webmoat starts, form open. Leases two capacity-1 toolchain slots and the host Firefox and ungoogled Chromium; <code>gatehouse</code> gets no Docker or Podman socket. Relay 0.7.9 lane and <code>frontAsleep</code> are live relay-side and never enter this stack.</td>
+          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task. Decides allow or forbid for the webmoat container before webmoat starts, form open. Leases two capacity-1 toolchain slots and the host Firefox and ungoogled Chromium; <code>gatehouse</code> gets no Docker socket. Relay 0.7.9 lane and <code>frontAsleep</code> are live relay-side and never enter this stack.</td>
         </tr>
       </tbody>
     </table>

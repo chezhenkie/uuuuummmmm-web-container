@@ -2,7 +2,7 @@
 
 Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building started at Phase 1 in BUILD-PLAN.md.
 
-Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12; the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: `sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987` at 1679430692 bytes. Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
+Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12; the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: pending the Docker rebuild (no digest pinned until the Docker builds give one). Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
 
 ## How we use this document
 
@@ -89,7 +89,7 @@ Decision: the shared verbs run, status, stop, ensure, reload, check, and version
 
 ### 1.8 Container, image, network, and spool names in the definition
 
-The container definition carries the image reference by digest, the container name, the Docker or Podman network, the spool mounts, and the proxy environment. The spool uses in/, out/, batch.json, an end marker, and one <task-id>.json file per task in each direction. We decide whether these definition and spool names stay, because webmoat and the container entrypoint must agree on every name before any task runs.
+The container definition carries the image reference by digest, the container name, the Docker network, the spool mounts, and the proxy environment. The spool uses in/, out/, batch.json, an end marker, and one <task-id>.json file per task in each direction. We decide whether these definition and spool names stay, because webmoat and the container entrypoint must agree on every name before any task runs.
 
 Decision: the spool names in/, out/, batch.json, end, and one <task-id>.json file per task in each direction stand. The container name is webmoat-container, the network name is webmoat-net, and the definition carries the image by digest. Any local image tag is settled in the phase 3 build.
 
@@ -307,7 +307,7 @@ Step 5 status: all twelve items are decided and integrated into spec 02, the age
 
 ## Step 6: The container interface and image
 
-Superseded note added 2026-12-12 (decisions below unchanged): Phase 3 trimming superseded the full-service parts of 6.1, 6.2, 6.4, 6.5 and 6.10 - no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis; both Playwright services are called direct on ports 3000 and 3001 and the healthcheck checks those two ports only. The `--host-resolver-rules` clause in 6.9 is superseded (no such rule; empty `resolv.conf` plus proxy context). Direct-route denial is now the definition's `webmoat.egress.lock=true` annotation with the installer-written `bridge/hooks/` route-lock hook, not only the definition network.
+Superseded note added 2026-12-12 (decisions below unchanged): Phase 3 trimming superseded the full-service parts of 6.1, 6.2, 6.4, 6.5 and 6.10 - no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis; both Playwright services are called direct on ports 3000 and 3001 and the healthcheck checks those two ports only. The `--host-resolver-rules` clause in 6.9 is superseded (no such rule; empty `resolv.conf` plus proxy context). Direct-route denial is now the internal container network with no external route, not only the definition network.
 
 ### 6.1 Image and pins
 
@@ -381,7 +381,7 @@ Decision: on a `bridge:web` cold-start ask the bridge starts webmoat first and w
 
 ### 7.3 Demand mapping
 
-Decision: the spec 02 section 6 bridged demand mapping stands. Files are written before the demand. Refusals map as: `held`, `exhausted` and `stopping` to a done `busy` record with the reason; `dependency`, `not-allowed`, `unknown` and `version` to `failed` with reason `container_start`; `duplicate` and `unowned` to one release attempt and one new demand, then `busy` if the demand is still refused. A repeated demand while a batch is active returns the current phase and never reruns the declared start command. The Docker or Podman host prerequisite runs before the first container dependent in each mode: bridge configuration in bridged mode, webmoat's own start path in standalone.
+Decision: the spec 02 section 6 bridged demand mapping stands. Files are written before the demand. Refusals map as: `held`, `exhausted` and `stopping` to a done `busy` record with the reason; `dependency`, `not-allowed`, `unknown` and `version` to `failed` with reason `container_start`; `duplicate` and `unowned` to one release attempt and one new demand, then `busy` if the demand is still refused. A repeated demand while a batch is active returns the current phase and never reruns the declared start command. The Docker host prerequisite runs before the first container dependent in each mode: bridge configuration in bridged mode, webmoat's own start path in standalone.
 
 ### 7.4 Readiness poll
 
@@ -407,7 +407,7 @@ Gatehouse: managed, launch `gatehouse run --config <root>/config.json`, stop `ga
 
 ### 7.9 Definition: webmoat-container
 
-Decision: the delegated container definition stands with the step 6 contents. Commands `start`, `remove`, `stop` and `repair` at 30000 ms each under `docker` or `podman` as written by the installer; probe by inspect expecting exit 0 and output `healthy`; state by inspect reading status and exit code; `readyTimeoutMs` 15000, `stopGraceMs` 10000, `restartLimit` 0, `maxLifetimeMs` 900000 and `idleAfterMs` null, and a delegated service is never restarted by the bridge.
+Decision: the delegated container definition stands with the step 6 contents. Commands `start`, `remove`, `stop` and `repair` at 30000 ms each under `docker` as written by the installer; probe by inspect expecting exit 0 and output `healthy`; state by inspect reading status and exit code; `readyTimeoutMs` 15000, `stopGraceMs` 10000, `restartLimit` 0, `maxLifetimeMs` 900000 and `idleAfterMs` null, and a delegated service is never restarted by the bridge.
 The start argv carries the image by digest, the fixed name `webmoat-container`, network `webmoat-net`, the spool mounts (`in/` read-only and `out/` writable, nothing else from the host), the proxy environment with the advertised egress host and port, runtime limits, and the step 6 isolation flags (rootless, all capabilities dropped, `no-new-privileges`, read-only root filesystem, tmpfs for service data and profiles). The loader refusing the `<gatehouse-ttl-ms>` placeholder is superseded by the 7.1 number once the bridge lands it; a duplicate definition id stays refused at load.
 
 ### 7.10 Gate seam and mode switch
@@ -495,7 +495,7 @@ Status: applied in the step 1 integration pass. Specifications, agent notes, map
 3. The standalone word front and the relay wire identifier frontAsleep appear on 13 markdown lines and 2 html lines. The wire identifier stays exact when a sentence quotes the ntfy relay wire, because the identifier belongs to that wire and is not a name in this stack. The word sleeper is acceptable only together with a real name, as in relay sleeper. The phrase sleeper front in our own prose becomes relay sleeper, with the real name relay attached. The phrase loopback front becomes loopback listener. The phrase in front of this stack becomes outside this stack.
 4. The phrase trusted service appears on 26 markdown lines in spec 00, spec 01, the agent notes, the audit, the changelog, and this document. The sweep replaces the phrase with webmoat where a sentence means the webmoat binary.
 5. The word resident appears on 5 markdown lines and 14 html lines. The audit resident question is superseded by the TTL decision, and the map resident labels for webmoat and gatehouse conflict with bridged on-demand start. The sweep states the start owner per mode instead of the word resident.
-6. The word runtime appears as an adjective in a small number of places, meaning the running container or the Docker or Podman host. The sweep keeps the adjective where it means at run time, and writes Docker socket or Podman socket where a sentence means the container runtime socket.
+6. The word runtime appears as an adjective in a small number of places, meaning the running container or the Docker host. The sweep keeps the adjective where it means at run time, and writes Docker socket where a sentence means the container runtime socket.
 7. Exact phrases the sweep replaces with plain sentences: webcontainer becomes webmoat container or Firecrawl container, written in full. off the loop becomes a separate status command that the bridge runs for display and never uses for readiness. fan-out order becomes the order in which the bridge starts webmoat and gatehouse. cold start becomes the first web ask starts the whole stack, written as a sentence. producer path becomes the inbox entry itself starts the stack. choke point becomes the only process that holds model keys and screens returned bytes. single-shot and one-shot become runs once and exits.
    watchdog becomes the five-minute ensure command that starts the service when the lock is absent. shape and shapes, where a sentence means mode or form, become mode or form. tooling becomes tools.
 8. Defined names stay exact, because a config key, a file name, a wire verb, or a section definition carries the name: spool, packet, record-v1, egress, entrypoint, TTL, gate decision, demand, release, wake, lane, and surface in the screen sense of visible text, hidden text, and link destinations. The sweep keeps each name and keeps its definition at first use.
