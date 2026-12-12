@@ -98,7 +98,7 @@ Peter Lowe (`pgl.yoyo.org` serverlist): 200 keyless, 59,205
 bytes, 3,575 bare domains, last modified 2026-12-11, identical
 across both fetches. No licence file or terms page exists; the
 main page says the list may be combined and republished, which
-is the weakest licence evidence of the four. The registry text
+is the weakest licence evidence of the five. The registry text
 "check before enabling" is the accurate description and stays.
 Parser fit is perfect: 3,575 of 3,575 accepted, parse under 1 ms,
 about 103 to 108 ns per lookup across runs. Keep on the keyless
@@ -112,7 +112,7 @@ premade threat entry replacing URLhaus.
 
 ## Bottom line
 
-No current provider fails the no-account gate: all four fetched
+No current provider fails the no-account gate: all five fetched
 plain keyless HTTPS GETs at 200 on 2026-12-12, all under the
 16 MiB cap, all fitting the two parsers as quantified above. The
 corrections from this audit are documentary: the EasyList dual

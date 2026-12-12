@@ -20,8 +20,8 @@ guessed): EasyList skipped 752 exceptions, 24911 cosmetic rules,
 1429 unsupported rules and 3 malformed rules. EasyPrivacy skipped
 863 exceptions, 51 cosmetic rules, 3614 unsupported rules and
 3 malformed rules. Lookup cost is one hash probe per label, so it
-scales with labels in the probed host, not with list size; the two
-runs above land at the same per-lookup cost within noise despite
+scales with labels in the probed host, not with list size; the
+runs above land at similar per-lookup cost within noise despite
 different list sizes, which is the property the egress path relies
 on. Peak RSS is the whole harness process (binary, feed text and
 matcher together), so it is an upper bound for the matcher alone.

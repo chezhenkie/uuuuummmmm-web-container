@@ -1,6 +1,6 @@
 # Phase 0 discussion
 
-Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building starts at Phase 1 in BUILD-PLAN.md.
+Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building started at Phase 1 in BUILD-PLAN.md.
 
 ## How we use this document
 

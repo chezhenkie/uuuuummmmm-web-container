@@ -341,6 +341,10 @@ impl ContainerRuntime for StandaloneRuntime {
 
     fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
         Box::pin(async move {
+            // Remove first (the stop sequence order), then the
+            // forced stop for a container that is still running,
+            // then remove again so nothing is left behind.
+            let _ = self.remove_command().await;
             let _ = self.stop_command().await;
             let _ = self.remove_command().await;
             Ok(())

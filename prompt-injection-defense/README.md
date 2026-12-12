@@ -13,7 +13,7 @@ The screen matters out of proportion to its size because webmoat is the only out
 | `fixtures/` | screen fixture samples with expected outcomes, one positive and one benign near-miss per pattern family (seed design in spec 06). |
 | `results/` | baseline runs: per class hits, misses and false positives for a stated fixture-set and pattern-table version. |
 
-`e2e-smoke-tests/` keeps only the end-to-end runners. Its `screen-fixtures` check invokes the fixture runner from this folder when both exist.
+`e2e-smoke-tests/` keeps only the end-to-end runners. Its `screen-fixtures` check invokes the fixture runner from this folder.
 
 ## Handling rules for samples
 
@@ -25,5 +25,5 @@ The screen matters out of proportion to its size because webmoat is the only out
 
 - Spec basis: spec 06 pattern basis and fixture baseline paragraph, from the sample scanner's eight categories plus researched additions (multi-slot patterns, decode-and-rescan, multi-copy scanning, tiered unicode handling).
 - Tooling: sample scanner present locally in `tools/sample-scanner/` (not published; see `tools/README.md`).
-- Screen crate: built in Phase 2 (`src/crates/webmoat-screen/`) with unit tests per class. The fixture set below is the tuning instrument it still waits on.
+- Screen crate: built in Phase 2 (`src/crates/webmoat-screen/`) with unit tests per class and the `fixture_set` test running set v1. The fixture set is the tuning instrument for later pattern and severity changes.
 - Fixtures and results: set v1 built in Phase 4 (27 own paraphrased cases in `fixtures/`, first baseline in `results/baseline-v1-2026-12-11.md` with 0 misses and 0 false positives on that set). External seed adaptations from spec 06 join later sets with their licence notes, and severity tuning waits on that broader corpus.

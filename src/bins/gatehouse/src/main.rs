@@ -366,6 +366,19 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
         }
         None => rows.push("clients 0".to_string()),
     }
+
+    // Last task row.
+    match records.as_ref().and_then(|r| r.last()) {
+        Some(last) => rows.push(format!(
+            "last task {} {} {} {}",
+            last.task_id,
+            last.state,
+            last.outcome.as_deref().unwrap_or("-"),
+            last.updated_at
+        )),
+        None => rows.push("last task none".to_string()),
+    }
+
     match (&cfg, &records) {
         (Some(c), _) => {
             let store_state = match &store_result {
@@ -387,18 +400,6 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
             rows.push(format!("tokens store={store_state} shim={shim}"));
         }
         _ => rows.push("tokens store=unreadable shim=missing".to_string()),
-    }
-
-    // Last task row.
-    match records.as_ref().and_then(|r| r.last()) {
-        Some(last) => rows.push(format!(
-            "last task {} {} {} {}",
-            last.task_id,
-            last.state,
-            last.outcome.as_deref().unwrap_or("-"),
-            last.updated_at
-        )),
-        None => rows.push("last task none".to_string()),
     }
 
     let residue = count_residue(root);

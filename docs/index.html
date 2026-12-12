@@ -421,9 +421,9 @@
       <text class="d" x="716" y="499">per client</text>
 
       <rect class="card" x="870" y="440" width="150" height="70" rx="3"/>
-      <text class="t" x="886" y="466">web-deploy</text>
-      <text class="d" x="886" y="484">install, remove</text>
-      <text class="d" x="886" y="499">both roots (proposed)</text>
+      <text class="t" x="886" y="466">installs</text>
+      <text class="d" x="886" y="484">each binary</text>
+      <text class="d" x="886" y="499">own root only</text>
 
       <rect class="card" x="220" y="530" width="780" height="70" rx="6"/>
       <rect class="tag" x="232" y="514" width="180" height="26" rx="3"/>
@@ -658,7 +658,7 @@
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hash hooks are designed into the bridge, spool, egress and task intake surfaces in the same pass as the copy, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts. Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
+    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hash hooks sit in the spool read and write loops, the egress copy loop and the buffered task and record handlers, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts. Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
     <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-wire and webstack-definition crates, the webmoat feature crates, and the gatehouse feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -677,11 +677,11 @@
 
       <rect class="focus" x="40" y="136" width="140" height="56" rx="3" stroke-dasharray="5 4"/>
       <text class="t" x="56" y="158">bridge</text>
-      <text class="d" x="56" y="176">demand, release</text>
+      <text class="d" x="56" y="176">demand, release, status</text>
 
       <rect class="card" x="190" y="136" width="140" height="56" rx="3"/>
       <text class="t" x="206" y="158">runner</text>
-      <text class="d" x="206" y="176">standalone</text>
+      <text class="d" x="206" y="176">standalone, bridged</text>
 
       <rect class="card" x="340" y="136" width="140" height="56" rx="3"/>
       <text class="t" x="356" y="158">spool</text>
@@ -796,7 +796,7 @@
           <td style="padding:8px 0">Task envelope, task state and record; <code>/v1/tasks</code>.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">operator to either gatehouse</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">operator to either binary</td>
           <td style="padding:8px 10px 8px 0">loopback JSON with token</td>
           <td style="padding:8px 0">status, stop, reload, cancel.</td>
         </tr>
@@ -806,7 +806,7 @@
           <td style="padding:8px 0">demand, release, status; discovery file.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">web-deploy to roots</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat and gatehouse installers to roots</td>
           <td style="padding:8px 10px 8px 0">files</td>
           <td style="padding:8px 0">Configs, definitions, managed marker.</td>
         </tr>

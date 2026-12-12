@@ -122,7 +122,7 @@ Agent to `gatehouse` over MCP, then directly to webmoat over loopback, then to t
 - webmoat: managed; launch `webmoat run --config <root>/config.json --bridge-endpoint <state>/endpoint`; stop `webmoat stop` (20 s); readyTimeout 10000; stopGrace 10000; restartLimit 2; idleAfterMs null (no expiry of its own; the whole-stack TTL sits on gatehouse).
 - container: delegated; Docker or Podman start, remove, forced stop and repair commands; probe `healthy`; maxLifetime 900000; readyTimeout 15000; stopGrace 10000; restartLimit 0; a delegated service is never restarted.
 - `gatehouse`: managed; launch `gatehouse run --config <root>/config.json`; stop `gatehouse stop` (20 s); readyTimeout 5000; stopGrace 10000; restartLimit 2; idleAfterMs 900000 is the whole-stack TTL from the last bridge-visible activity (stack start, webmoat demand, release or status line).
-- Status channel: webmoat reports instance, phase, queue pending counts, batch state, container present, health and state with observed probe, state and exit code, outcome and byte counts, and last error code, never content, URLs, host lists, keys or tokens; the bridge reports phase, deadline, reason and retries.
+- Status channel: webmoat's status snapshot carries pid, phase, uptime, queue pending and client counts, batch id, client, state and task ids, container present, health and state, model key present or missing, and last error, never content, URLs, host lists, keys or tokens; the bridge's container entry carries phase, reason, expiry, retries, the demand instance, and observed probe, state and exit code.
 
 ## Host network
 

@@ -4,11 +4,11 @@ This folder holds the end-to-end smoke runners and the tools each runner needs, 
 
 The `container-smoke`, `spool-roundtrip`, `egress-only`, `standalone-roundtrip` and `screen-fixtures` runners and their tools live here now, entered through `run-windows.ps1` and `run-linux.sh` at this folder root, as in ntfy. Usage is `run-windows.ps1 [check]` and `run-linux.sh [check]`, with `container-smoke` the default.
 
-## Planned checks
+## Checks
 
 | check | proves |
 |---|---|
-| `container-smoke` | The image builds from `container/`, its healthcheck reports healthy, and both engines (ungoogled Chromium and Firefox) render the test page inside the ready timeout. The build smoke test writes one PNG per engine; the runtime captures no screenshots. |
+| `container-smoke` | The built image from `container/` starts by its pinned digest, its healthcheck reports healthy inside the ready timeout, and both engines (ungoogled Chromium and Firefox) render the test page. The smoke writes one PNG per engine; the shipped runtime captures no screenshots. |
 | `spool-roundtrip` | webmoat writes the batch and task files to `spool/in/` before the start, the real image entrypoint reads them and a complete result file appears in `spool/out/` by `.part` rename within the spool caps, webmoat reads and screens it to the model stage and sweeps the spool, and malformed and oversize results from a fake container definition complete `failed` with reasons `spool` and `oversize`. Shipped as `spool-roundtrip.sh` with `smoke/spool-check.py`, `smoke/serve-spool-page.mjs` and `smoke/fake-container.sh`; the test page is served inside the container under `NO_PROXY` and the egress listener binds loopback only. |
 | `egress-only` | Direct port 80 and 443 from the container have no route after the route-lock hook runs at container create, the container has no resolver, and page fetches succeed only through webmoat's egress listener. |
 | `standalone-roundtrip` | `gatehouse` admits a task over MCP, forwards it over loopback to webmoat, and returns the screened `record-v1` to the client, with a running task polled until its record is cached. Shipped as `standalone-roundtrip.sh` with `smoke/standalone-check.py`; on the shipped Windows shape it runs the Windows `webmoat.exe` from the stable `scratch/egress-root` root through the tight firewall rule and the registered route-lock hook, fetches the public page through the egress listener, and drives the real stack twice: raw JSON-RPC over HTTP with a minted bearer token, and the `gatehouse mcp` stdio shim spawned as an agent client spawns it. Each drive asks (the runner sets `askWaitMs` to its minimum, so `ask` returns the running task id), polls `result` to the record, and confirms the second read answers `not_found` `consumed`. |
