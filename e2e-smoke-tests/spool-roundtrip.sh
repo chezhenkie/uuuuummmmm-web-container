@@ -5,7 +5,10 @@
 # and writes the result by .part rename, and webmoat reads, validates
 # and sweeps the spool. The test page is served inside the container
 # on its loopback, so the fetch bypasses the proxy under NO_PROXY;
-# the egress listener itself is the egress-only check. Two further
+# the egress listener itself is the egress-only check. This harness
+# strips the proxy env from its scratch definition so the page is
+# fetched direct; shipped definitions carry the proxy env and the
+# egress-only runner proves that path. Two further
 # webmoat instances run a fake container definition whose start
 # writes a malformed, then an oversize, result file, proving the
 # rejected outcomes failed/spool and failed/oversize over the task
@@ -18,7 +21,7 @@ cd "$(dirname "$0")/.."
 REPO=$PWD
 SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
 PODMAN=${PODMAN:-podman}
-IMAGE=${IMAGE:-webmoat-firecrawl@sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7}
+IMAGE=${IMAGE:-webmoat-firecrawl@sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419}
 CONTAINER_NAME=webmoat-container
 NETWORK_NAME=webmoat-net
 TEST_URL=http://127.0.0.1:8099/test.html
@@ -132,6 +135,10 @@ setup_root() {
   if ! PATH="$SHIM_DIR:$PATH" "$WEBMOAT_BIN" install --no-autostart --config "$root/config.json" >"$root/install2.log" 2>&1; then
     tail_file "$root/install2.log"
     die_setup "webmoat reinstall failed for $root"
+  fi
+  if [ "$fake_mode" = none ]; then
+    "$PY" "$SMOKE_DIR/spool-check.py" strip-proxy-env \
+      "$root/bridge/webmoat-container.json" "$ADVERTISE" || die_setup "strip proxy env failed"
   fi
   if [ "$fake_mode" != none ]; then
     cp "$SMOKE_DIR/fake-container.sh" "$FAKE_SCRIPT"

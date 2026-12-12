@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 REPO=$PWD
 SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
 PODMAN=${PODMAN:-podman}
-IMAGE=${IMAGE:-webmoat-firecrawl@sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7}
+IMAGE=${IMAGE:-webmoat-firecrawl@sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419}
 NAME=webmoat-smoke
 WORK=$(mktemp -d "$REPO/scratch/smoke.XXXXXX")
 echo "smoke workdir $WORK"

@@ -16,7 +16,7 @@ use webstack_core::FieldError;
 /// Digest-pinned image reference written into the container
 /// definition. Rebuilds from container/build.lock reproduce it.
 pub const CONTAINER_IMAGE: &str =
-    "webmoat-firecrawl@sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7";
+    "webmoat-firecrawl@sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419";
 pub const CONTAINER_NAME: &str = "webmoat-container";
 pub const CONTAINER_NETWORK: &str = "webmoat-net";
 
@@ -132,6 +132,7 @@ pub fn container_definition(
                 "args": [
                     "run", "-d", "--name", CONTAINER_NAME,
                     "--network", CONTAINER_NETWORK,
+                    "--annotation", EGRESS_LOCK_ANNOTATION,
                     "--dns", dns_value,
                     "--read-only",
                     "--cap-drop", "ALL",
@@ -289,7 +290,71 @@ pub fn validate_container_definition(
             "container start argv lacks the configured memory limit {memory_mib}m"
         ),
     )?;
+    check(
+        joined.contains(EGRESS_LOCK_ANNOTATION),
+        "container start argv lacks the egress lock annotation",
+    )?;
     Ok(())
+}
+
+/// The annotation value the egress route-lock hook matches on.
+pub const EGRESS_LOCK_ANNOTATION: &str = "webmoat.egress.lock=true";
+
+/// Path form a container runtime inside a virtual machine sees for a
+/// host root path. A Windows drive path maps to its /mnt/<drive>
+/// mount; any other path is returned with forward slashes.
+pub fn guest_visible_path(path: &Path) -> String {
+    let text = path.display().to_string().replace('\\', "/");
+    let bytes = text.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
+        let drive = (bytes[0] as char).to_ascii_lowercase();
+        return format!("/mnt/{}{}", drive, &text[2..]);
+    }
+    text
+}
+
+/// The egress route-lock hook script with the proxy host baked in.
+/// It runs in the container network namespace at createContainer,
+/// before container processes start. It deletes the default routes
+/// and keeps only a route to the proxy host, so direct egress has
+/// no route; the container runs cap-dropped and cannot restore one.
+pub fn egress_hook_script(proxy_host: &str) -> String {
+    let host: String = proxy_host.chars().filter(|c| *c != '\'').collect();
+    format!(
+        "#!/bin/sh\n\
+         # Egress route lock. Deletes the default routes and keeps only\n\
+         # the proxy host route, so direct egress has no route.\n\
+         proxy_host='{host}'\n\
+         gw4=$(ip route show default 2>/dev/null | awk '{{print $3; exit}}')\n\
+         gw6=$(ip -6 route show default 2>/dev/null | awk '{{print $3; exit}}')\n\
+         sysctl -w net.ipv6.conf.all.accept_ra=0 >/dev/null 2>&1 || true\n\
+         if [ -z \"$gw4\" ] && [ -z \"$gw6\" ]; then exit 1; fi\n\
+         if [ -n \"$gw4\" ]; then ip route del default || exit 1; fi\n\
+         if [ -n \"$gw6\" ]; then ip -6 route del default || exit 1; fi\n\
+         case \"$proxy_host\" in\n\
+         *:*) if [ -n \"$gw6\" ]; then ip -6 route add \"$proxy_host\" via \"$gw6\" 2>/dev/null || true; fi ;;\n\
+         *) if [ -n \"$gw4\" ]; then ip route add \"$proxy_host\" via \"$gw4\" 2>/dev/null || true; fi ;;\n\
+         esac\n\
+         exit 0\n"
+    )
+}
+
+/// The OCI hook configuration for the egress route lock. It fires at
+/// createContainer on containers carrying the lock annotation.
+pub fn egress_hook_json(script_path: &str) -> String {
+    let value = json!({
+        "version": "1.0.0",
+        "hook": {"path": script_path},
+        "when": {"annotations": {"^webmoat\\.egress\\.lock$": ".+"}},
+        "stages": ["createContainer"],
+    });
+    format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
+}
+
+/// The containers.conf.d snippet that registers the hooks directory
+/// holding the egress route-lock hook configuration.
+pub fn egress_hooks_conf(hooks_dir: &str) -> String {
+    format!("[engine]\nhooks_dir=[\"{hooks_dir}\"]\n")
 }
 
 pub fn definition_path(root: &Path, file: &str) -> PathBuf {
@@ -318,9 +383,19 @@ mod tests {
             .map(|a| a.as_str().unwrap().to_string())
             .collect();
         assert!(start_args.windows(2).any(|w| w[0] == "--dns" && w[1] == "none"));
+        assert!(start_args
+            .windows(2)
+            .any(|w| w[0] == "--annotation" && w[1] == EGRESS_LOCK_ANNOTATION));
         // A different spool path must fail with the field name.
         let err = validate_container_definition(&path, &root.join("elsewhere"), advertise, 4096)
             .unwrap_err();
+        assert_eq!(err.field, "container.definition");
+        // A missing egress lock annotation must fail the same way.
+        let mut stripped = def.clone();
+        let args = stripped["commands"]["start"]["args"].as_array_mut().unwrap();
+        args.retain(|a| a.as_str() != Some(EGRESS_LOCK_ANNOTATION));
+        std::fs::write(&path, serde_json::to_string_pretty(&stripped).unwrap()).unwrap();
+        let err = validate_container_definition(&path, &spool, advertise, 4096).unwrap_err();
         assert_eq!(err.field, "container.definition");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -336,5 +411,44 @@ mod tests {
         assert_eq!(g["id"], "gatehouse");
         assert_eq!(g["policy"]["idleAfterMs"], 900000);
         assert_eq!(g["dependencies"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn egress_hook_files_carry_proxy_and_annotation() {
+        let script = egress_hook_script("172.27.128.1");
+        assert!(script.starts_with("#!/bin/sh"));
+        assert!(script.contains("proxy_host='172.27.128.1'"));
+        assert!(script.contains("ip route del default"));
+        assert!(script.contains("accept_ra=0"));
+        let hook: Value =
+            serde_json::from_str(&egress_hook_json("/mnt/c/root/bridge/hooks/route-lock.sh"))
+                .unwrap();
+        assert_eq!(hook["hook"]["path"], "/mnt/c/root/bridge/hooks/route-lock.sh");
+        assert_eq!(hook["stages"][0], "createContainer");
+        let annotations = hook["when"]["annotations"].as_object().unwrap();
+        assert!(annotations.contains_key("^webmoat\\.egress\\.lock$"));
+        assert_eq!(
+            egress_hooks_conf("/mnt/c/root/bridge/hooks"),
+            "[engine]\nhooks_dir=[\"/mnt/c/root/bridge/hooks\"]\n"
+        );
+    }
+
+    #[test]
+    fn guest_visible_path_maps_windows_drives_only() {
+        if cfg!(windows) {
+            assert_eq!(
+                guest_visible_path(Path::new("C:\\roots\\webmoat")),
+                "/mnt/c/roots/webmoat"
+            );
+        } else {
+            assert_eq!(
+                guest_visible_path(Path::new("/mnt/c/roots/webmoat")),
+                "/mnt/c/roots/webmoat"
+            );
+            assert_eq!(
+                guest_visible_path(Path::new("/srv/webmoat")),
+                "/srv/webmoat"
+            );
+        }
     }
 }

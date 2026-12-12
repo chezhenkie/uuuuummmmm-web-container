@@ -256,7 +256,7 @@ def cmd_fake_definition(real_def, out_def, fake_script, spool_abs, advertise, mo
     definition["commands"] = {
         "start": cmd(
             fake_script,
-            [mode, in_dir, out_dir, advertise, "--memory", "4096m"],
+            [mode, in_dir, out_dir, advertise, "--memory", "4096m", "--annotation", "webmoat.egress.lock=true"],
         ),
         "remove": cmd("/bin/true", []),
         "stop": cmd("/bin/true", []),
@@ -277,6 +277,31 @@ def cmd_fake_definition(real_def, out_def, fake_script, spool_abs, advertise, mo
     }
     Path(out_def).write_text(json.dumps(definition, indent=2) + "\n", encoding="utf-8")
     print(f"PASS fake container definition written mode={mode}")
+    return 0
+
+
+def cmd_strip_proxy_env(def_file, advertise):
+    definition = load_json(def_file)
+    args = definition["commands"]["start"]["args"]
+    proxy_keys = {"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"}
+    kept = []
+    i = 0
+    while i < len(args):
+        if (
+            args[i] == "--env"
+            and i + 1 < len(args)
+            and "=" in args[i + 1]
+            and args[i + 1].split("=", 1)[0] in proxy_keys
+        ):
+            i += 2
+            continue
+        kept.append(args[i])
+        i += 1
+    image = kept[-1]
+    kept = kept[:-1] + ["--env", f"WEBMOAT_ADVERTISE={advertise}", image]
+    definition["commands"]["start"]["args"] = kept
+    Path(def_file).write_text(json.dumps(definition, indent=2) + "\n", encoding="utf-8")
+    print("PASS proxy env stripped from harness definition (test page fetched direct)")
     return 0
 
 
@@ -302,6 +327,8 @@ def main(argv):
             return cmd_edit_config(argv[2])
         if cmd == "fake-definition":
             return cmd_fake_definition(argv[2], argv[3], argv[4], argv[5], argv[6], argv[7])
+        if cmd == "strip-proxy-env":
+            return cmd_strip_proxy_env(argv[2], argv[3])
     except IndexError:
         print(f"FAIL setup missing arguments for {cmd}")
         return 2

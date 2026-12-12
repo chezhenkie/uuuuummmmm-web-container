@@ -1,2 +1,10 @@
 #!/bin/sh
+# Load the container environment s6-overlay recorded, then run
+# init-proxy. Oneshots do not inherit it on their own.
+if [ -d /run/s6/container_environment ]; then
+  for f in /run/s6/container_environment/*; do
+    [ -f "$f" ] || continue
+    export "$(basename "$f")=$(cat "$f")"
+  done
+fi
 exec node /usr/local/bin/init-proxy.mjs

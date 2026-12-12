@@ -148,6 +148,11 @@ pub async fn run_install(
             eprintln!("FAIL install: cannot write {}: {e}", display(&path));
             return 2;
         }
+        #[cfg(unix)]
+        if path.extension().map(|e| e == "sh").unwrap_or(false) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+        }
         println!("definition {}", display(&path));
     }
     // Validate the written config with the same validation as check.
