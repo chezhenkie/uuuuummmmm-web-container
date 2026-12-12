@@ -65,7 +65,7 @@ Evidence: a versioned fixture set and baseline record exist, the screen crate te
 
 ## Phase 5: end-to-end smoke
 
-In `e2e-smoke-tests/`, entered through `run-windows.ps1` and `run-linux.sh` once the runners exist: container smoke, spool round-trip, egress-only (direct 80 and 443 dropped, no resolver, fetches only through webmoat's listener), the standalone MCP-to-record round-trip, and the screen-fixtures check invoking the runner from `prompt-injection-defense/`. Exit 0 pass, 1 check failed, 2 setup wrong, as in ntfy.
+In `e2e-smoke-tests/`, entered through `run-windows.ps1` and `run-linux.sh`: container smoke, spool round-trip, egress-only (direct 80 and 443 dropped, no resolver, fetches only through webmoat's listener), the standalone MCP-to-record round-trip, and the screen-fixtures check invoking the runner from `prompt-injection-defense/`. Exit 0 pass, 1 check failed, 2 setup wrong, as in ntfy.
 
 Evidence: every check passes against the built image and binaries on Windows; Linux entry points exist for the layers that run there.
 
