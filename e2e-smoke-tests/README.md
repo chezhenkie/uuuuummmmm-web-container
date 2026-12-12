@@ -2,14 +2,14 @@
 
 This folder holds the end-to-end smoke runners and the tools each runner needs, following the ntfy layout. Build and check utilities stay in `tools/` (for example `tools/check-docs.py`); anything that exercises the built stack end to end, and any experiment harness run against it, lives here instead.
 
-The `container-smoke` runner and its tools live here now, entered through `run-windows.ps1` and `run-linux.sh` at this folder root, as in ntfy. The remaining runners arrive in Phase 5.
+The `container-smoke` and `spool-roundtrip` runners and their tools live here now, entered through `run-windows.ps1` and `run-linux.sh` at this folder root, as in ntfy. Usage is `run-windows.ps1 [check]` and `run-linux.sh [check]`, with `container-smoke` the default. The remaining runners arrive in Phase 5.
 
 ## Planned checks
 
 | check | proves |
 |---|---|
 | `container-smoke` | The image builds from `container/`, its healthcheck reports healthy, and both engines (ungoogled Chromium and Firefox) render the test page inside the ready timeout. The build smoke test writes one PNG per engine; the runtime captures no screenshots. |
-| `spool-roundtrip` | A task file written to `spool/in/` is read by the container entrypoint and a result file appears in `spool/out/` by `.part` rename, within the spool caps, with malformed and oversized results rejected. |
+| `spool-roundtrip` | webmoat writes the batch and task files to `spool/in/` before the start, the real image entrypoint reads them and a complete result file appears in `spool/out/` by `.part` rename within the spool caps, webmoat reads and screens it to the model stage and sweeps the spool, and malformed and oversize results from a fake container definition complete `failed` with reasons `spool` and `oversize`. Shipped as `spool-roundtrip.sh` with `smoke/spool-check.py`, `smoke/serve-spool-page.mjs` and `smoke/fake-container.sh`; the test page is served inside the container under `NO_PROXY` and the egress listener binds loopback only. |
 | `egress-only` | Direct port 80 and 443 from the container are dropped, the container has no resolver, and page fetches succeed only through webmoat's egress listener. |
 | `standalone-roundtrip` | `gatehouse` admits a task over MCP, forwards it over loopback to webmoat, and returns the screened `record-v1` to the client, with a running task polled until its record is cached. |
 | `screen-fixtures` | The fixture set of spec 06 runs against the screen: per class, hits, misses and false positives against the versioned baseline. The fixtures, experiment tools and results live in `prompt-injection-defense/` at the repository root; this check invokes that runner. |

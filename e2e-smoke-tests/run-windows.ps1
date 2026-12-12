@@ -1,7 +1,10 @@
 # Windows entry point for the end-to-end smoke runners (see
 # README.md in this folder). Runs the Linux entry point under WSL
 # bash, with the Windows Podman binary when one is installed.
+# Usage: run-windows.ps1 [container-smoke|spool-roundtrip]
 # Exit 0 pass, 1 check failed, 2 setup wrong.
+
+param([string]$Check = "")
 
 function ConvertTo-WslPath([string]$Path) {
   $drive = $Path.Substring(0, 1).ToLowerInvariant()
@@ -25,5 +28,7 @@ if (-not $podmanExe) {
 
 $wslRoot = ConvertTo-WslPath $root
 $wslPodman = ConvertTo-WslPath $podmanExe
-& wsl --setenv "PODMAN=$wslPodman" -- bash "$wslRoot/e2e-smoke-tests/run-linux.sh"
+$linuxCmd = "PODMAN='$wslPodman' bash '$wslRoot/e2e-smoke-tests/run-linux.sh'"
+if ($Check) { $linuxCmd += " '$Check'" }
+& wsl -- bash -c $linuxCmd
 exit $LASTEXITCODE
