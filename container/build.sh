@@ -8,7 +8,9 @@ cd "$(dirname "$0")"
 # Preflight: the image build writes several GiB of layers (engine
 # storage plus the machine or distro virtual disk behind it). Fail
 # before building when the build host disk is short instead of
-# dying mid-build on a full disk.
+# dying mid-build on a full disk. Measured peak host use for two
+# builds from an empty machine was 5470948 KiB; the threshold is
+# about twice the one-build peak.
 avail_kb=$(df -k "$PWD" | tail -n 1 | awk '{print $4}')
 case "$avail_kb" in
   ''|*[!0-9]*)
@@ -16,8 +18,8 @@ case "$avail_kb" in
     exit 2
     ;;
 esac
-if [ "$avail_kb" -lt 20971520 ]; then
-  echo "FAIL free disk space ${avail_kb} KiB on $PWD is under the 20 GiB build preflight; free host disk first" >&2
+if [ "$avail_kb" -lt 10485760 ]; then
+  echo "FAIL free disk space ${avail_kb} KiB on $PWD is under the 10 GiB build preflight; free host disk first" >&2
   exit 2
 fi
 PODMAN=${PODMAN:-podman}

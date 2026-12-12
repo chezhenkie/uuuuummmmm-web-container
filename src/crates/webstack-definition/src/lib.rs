@@ -5,8 +5,8 @@
 //! host list, or task data. The container definition carries the full
 //! Docker or Podman argv; the bridge runs it unchanged.
 //!
-//! The image reference is digest-pinned to the Phase 3 build: two
-//! builds from container/build.lock gave this one digest.
+//! The image reference is digest-pinned: two builds from
+//! container/build.lock gave this one digest.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use webstack_core::FieldError;
 /// Digest-pinned image reference written into the container
 /// definition. Rebuilds from container/build.lock reproduce it.
 pub const CONTAINER_IMAGE: &str =
-    "webmoat-firecrawl@sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419";
+    "webmoat-firecrawl@sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987";
 pub const CONTAINER_NAME: &str = "webmoat-container";
 pub const CONTAINER_NETWORK: &str = "webmoat-net";
 

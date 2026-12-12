@@ -2,7 +2,7 @@
 
 Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building started at Phase 1 in BUILD-PLAN.md.
 
-Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12; the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: `sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419` at 1678916067 bytes. Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
+Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12; the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: `sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987` at 1679430692 bytes. Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
 
 ## How we use this document
 
