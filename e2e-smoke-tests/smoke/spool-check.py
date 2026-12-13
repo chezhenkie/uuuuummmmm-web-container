@@ -256,7 +256,20 @@ def cmd_fake_definition(real_def, out_def, fake_script, spool_abs, advertise, mo
     definition["commands"] = {
         "start": cmd(
             fake_script,
-            [mode, in_dir, out_dir, advertise, "--memory", "4096m", "--annotation", "webmoat.egress.lock=true"],
+            [
+                mode,
+                in_dir,
+                out_dir,
+                advertise,
+                "--memory",
+                "4096m",
+                "--dns",
+                "127.0.0.1",
+                "--network",
+                "webmoat-net",
+                "--add-host",
+                "host.docker.internal:host-gateway",
+            ],
         ),
         "remove": cmd("/bin/true", []),
         "stop": cmd("/bin/true", []),

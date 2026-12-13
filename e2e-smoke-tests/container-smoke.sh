@@ -8,15 +8,15 @@ set -eu
 cd "$(dirname "$0")/.."
 REPO=$PWD
 SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
-PODMAN=${PODMAN:-podman}
-IMAGE=${IMAGE:-webmoat-firecrawl@sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987}
+DOCKER=${DOCKER:-docker}
+IMAGE=${IMAGE:-webmoat-firecrawl@sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb}
 NAME=webmoat-smoke
 WORK=$(mktemp -d "$REPO/scratch/smoke.XXXXXX")
 echo "smoke workdir $WORK"
 mkdir -p "$WORK/in" "$WORK/out"
 
 cleanup() {
-  "$PODMAN" rm -f "$NAME" >/dev/null 2>&1 || true
+  "$DOCKER" rm -f "$NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -28,27 +28,29 @@ for engine in chromium firefox; do
 done
 
 start_ts=$(date +%s)
-case "$PODMAN" in
-  *docker*) DNS_ARGS="--dns=127.0.0.1" ;;
-  *) DNS_ARGS="--dns=none" ;;
-esac
-"$PODMAN" run -d --name "$NAME" \
+host_path() {
+  case "$DOCKER" in
+    *.exe) wslpath -w "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+"$DOCKER" run -d --name "$NAME" \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
-  $DNS_ARGS \
-  --mount "type=bind,src=$WORK/in,dst=/spool/in,readonly" \
-  --mount "type=bind,src=$WORK/out,dst=/spool/out" \
-  --mount "type=bind,src=$SMOKE_DIR,dst=/smoke-test,readonly" \
-  --tmpfs /run --tmpfs /tmp \
+  --dns=127.0.0.1 \
+  --mount "type=bind,src=$(host_path "$WORK/in"),dst=/spool/in,readonly" \
+  --mount "type=bind,src=$(host_path "$WORK/out"),dst=/spool/out" \
+  --mount "type=bind,src=$(host_path "$SMOKE_DIR"),dst=/smoke-test,readonly" \
+  --tmpfs /run:exec --tmpfs /tmp:exec \
   --env NO_PROXY=localhost,127.0.0.1 --env no_proxy=localhost,127.0.0.1 \
   "$IMAGE"
 echo "container $NAME started"
 
-"$PODMAN" exec -d "$NAME" node /smoke-test/serve-test.mjs
-"$PODMAN" exec "$NAME" node /smoke-test/wait-test.mjs
+"$DOCKER" exec -d "$NAME" node /smoke-test/serve-test.mjs
+"$DOCKER" exec "$NAME" node /smoke-test/wait-test.mjs
 
 healthy=""
 for _ in $(seq 1 90); do
-  status=$("$PODMAN" inspect --format '{{.State.Health.Status}}' "$NAME" 2>/dev/null || echo missing)
+  status=$("$DOCKER" inspect --format '{{.State.Health.Status}}' "$NAME" 2>/dev/null || echo missing)
   if [ "$status" = "healthy" ]; then
     healthy=1
     break
@@ -58,7 +60,7 @@ done
 healthy_seconds=$(( $(date +%s) - start_ts ))
 if [ -z "$healthy" ]; then
   echo "FAIL container never healthy (last status $status)"
-  "$PODMAN" logs "$NAME" 2>&1 | tail -n 60 || true
+  "$DOCKER" logs "$NAME" 2>&1 | tail -n 60 || true
   exit 1
 fi
 echo "PASS healthy in ${healthy_seconds}s (ready timeout 15s)"
@@ -74,31 +76,31 @@ for _ in $(seq 1 120); do
 done
 if [ ! -f "$WORK/out/smoke-chromium.json" ] || [ ! -f "$WORK/out/smoke-firefox.json" ]; then
   echo "FAIL spool results missing after 120 s"
-  "$PODMAN" logs "$NAME" 2>&1 | tail -n 80 || true
+  "$DOCKER" logs "$NAME" 2>&1 | tail -n 80 || true
   exit 1
 fi
 echo "PASS both spool results written"
 
-"$PODMAN" exec "$NAME" node /smoke-test/check-results.mjs
-"$PODMAN" exec "$NAME" node /smoke-test/png-check.mjs
+"$DOCKER" exec "$NAME" node /smoke-test/check-results.mjs
+"$DOCKER" exec "$NAME" node /smoke-test/png-check.mjs
 
 echo "resolv.conf begin"
-"$PODMAN" exec "$NAME" cat /etc/resolv.conf || true
+"$DOCKER" exec "$NAME" cat /etc/resolv.conf || true
 echo "resolv.conf end"
-if "$PODMAN" exec "$NAME" sh -c 'grep -E "^nameserver[[:space:]]+[0-9]+\." /etc/resolv.conf | grep -v "127\.0\.0\.1" | grep -q .'; then
+if "$DOCKER" exec "$NAME" sh -c 'grep -E "^nameserver[[:space:]]+[0-9]+\." /etc/resolv.conf | grep -v "127\.0\.0\.1" | grep -q .'; then
   echo "FAIL resolv.conf lists a usable nameserver"
   exit 1
 fi
 echo "PASS resolv.conf lists no usable nameserver"
-"$PODMAN" exec "$NAME" sh -c 'ldd /opt/ungoogled-chromium/chrome 2>/dev/null | grep "not found" || echo "PASS chromium libs resolved"' || true
+"$DOCKER" exec "$NAME" sh -c 'ldd /opt/ungoogled-chromium/chrome 2>/dev/null | grep "not found" || echo "PASS chromium libs resolved"' || true
 echo "stats begin"
-"$PODMAN" stats --no-stream "$NAME" || true
+"$DOCKER" stats --no-stream "$NAME" || true
 echo "stats end"
 
 : > "$WORK/in/end"
 state=""
 for _ in $(seq 1 30); do
-  state=$("$PODMAN" inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$NAME" 2>/dev/null || echo missing)
+  state=$("$DOCKER" inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$NAME" 2>/dev/null || echo missing)
   case "$state" in
     exited\ *) break ;;
   esac
@@ -107,7 +109,7 @@ done
 echo "container end state: $state"
 if [ "$state" != "exited 0" ]; then
   echo "FAIL container did not exit 0 on the end marker"
-  "$PODMAN" logs "$NAME" 2>&1 | tail -n 80 || true
+  "$DOCKER" logs "$NAME" 2>&1 | tail -n 80 || true
   exit 1
 fi
 echo "PASS container exited 0 on end marker"

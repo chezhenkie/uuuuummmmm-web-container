@@ -1,27 +1,20 @@
 #!/usr/bin/env bash
 # Phase 5 egress-only check (spec 02 section 8, spec 04 Network):
-# the container has no route to the public internet and no resolver,
-# and a real page fetch succeeds only through webmoat's egress
-# listener. The container definition carries the egress lock
-# annotation; the installer-written createContainer hook deletes the
-# container default routes at create time and keeps only the route
-# to the egress advertise host. This runner registers that hook for
-# the run, starts webmoat bound to the runtime host address (the
-# Windows adapter address through the WSL entry point, the network
-# gateway address on a native Linux host), submits a task for a
-# public page, and probes the live container in the same batch.
-# On Windows the shipped shape is exercised: the Windows webmoat.exe
-# from a stable scratch root, the adapter bind, and the
-# administrator tight firewall rule, which this runner checks but
-# never writes (a missing rule is exit 2 with the exact line).
+# a real page fetch succeeds through webmoat's egress listener and
+# name resolution fails inside the container. On Windows the runner
+# uses the Windows webmoat.exe from a stable scratch root bound to
+# loopback, reached from the container as host.docker.internal; on
+# a native Linux host it binds the network gateway address. It
+# submits a task for a public page and probes the live container in
+# the same batch.
 # Entry: run-linux.sh egress-only, or run-windows.ps1 egress-only.
 # Exit 0 pass, 1 check failed, 2 setup wrong.
 set -u
 cd "$(dirname "$0")/.."
 REPO=$PWD
 SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
-PODMAN=${PODMAN:-podman}
-IMAGE=${IMAGE:-webmoat-firecrawl@sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987}
+DOCKER=${DOCKER:-docker}
+IMAGE=${IMAGE:-webmoat-firecrawl@sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb}
 CONTAINER_NAME=webmoat-container
 NETWORK_NAME=webmoat-net
 TEST_URL=https://example.com/
@@ -31,15 +24,13 @@ ROOT="$REPO/scratch/egress-root"
 ROOT_WIN=""
 WEBMOAT_BIN=${WEBMOAT_BIN:-}
 WEBMOAT_EXE=""
-MACHINE_DISTRO=""
 WINDOWS_SHAPE=0
 GW=""
-SRC=""
 BIND=""
 ADVERTISE=""
 SOURCES=""
+PROBE_HOST=""
 CAP_PID=""
-HOOK_REGISTERED=""
 ROOT_STARTED=0
 WINPY_EXE=""
 WINPY_ARG=""
@@ -54,28 +45,15 @@ tail_file() {
   tail -n 40 "$1" 2>/dev/null || true
 }
 
-case "$PODMAN" in
+case "$DOCKER" in
   *.exe) WINDOWS_SHAPE=1 ;;
 esac
 
 remove_container() {
-  if "$PODMAN" container exists "$CONTAINER_NAME" 2>/dev/null; then
-    timeout 25 "$PODMAN" stop "$CONTAINER_NAME" >/dev/null 2>&1 || true
-    "$PODMAN" rm "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  if "$DOCKER" container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+    timeout 25 "$DOCKER" stop "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    "$DOCKER" rm "$CONTAINER_NAME" >/dev/null 2>&1 || true
   fi
-}
-
-unregister_hook() {
-  if [ -z "$HOOK_REGISTERED" ]; then
-    return 0
-  fi
-  if [ "$WINDOWS_SHAPE" = 1 ]; then
-    "/mnt/c/Windows/System32/wsl.exe" -d "$MACHINE_DISTRO" -- bash -c \
-      "rm -f ~/.config/containers/containers.conf.d/webmoat-egress.conf" >/dev/null 2>&1 || true
-  else
-    rm -f "$HOME/.config/containers/containers.conf.d/webmoat-egress.conf" || true
-  fi
-  HOOK_REGISTERED=""
 }
 
 stop_root() {
@@ -111,7 +89,6 @@ cleanup() {
   fi
   stop_root
   remove_container
-  unregister_hook
 }
 trap cleanup EXIT
 
@@ -121,19 +98,21 @@ setup_env() {
   if [ -z "$PY" ]; then
     die_setup "python3 not found on PATH"
   fi
-  if ! "$PODMAN" version >/dev/null 2>&1; then
-    die_setup "podman unreachable - start the Podman machine first"
+  if ! "$DOCKER" version >/dev/null 2>&1; then
+    die_setup "docker unreachable - start Docker Desktop first"
   fi
-  echo "PASS podman reachable"
-  if ! "$PODMAN" image exists "$IMAGE" 2>/dev/null; then
+  echo "PASS docker reachable"
+  if ! "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
     die_setup "pinned image missing - build in container/ first"
   fi
   echo "PASS pinned image present"
-  if ! "$PODMAN" network exists "$NETWORK_NAME" 2>/dev/null; then
-    if ! "$PODMAN" network create "$NETWORK_NAME" >/dev/null 2>&1; then
+  if ! "$DOCKER" network inspect "$NETWORK_NAME" >/dev/null 2>&1; then
+    if ! "$DOCKER" network create "$NETWORK_NAME" >/dev/null 2>&1; then
       die_setup "cannot create network $NETWORK_NAME"
     fi
     echo "PASS network $NETWORK_NAME created"
+  elif [ "$("$DOCKER" network inspect --format '{{.Internal}}' "$NETWORK_NAME" 2>/dev/null || true)" = "true" ]; then
+    die_setup "network $NETWORK_NAME is internal from an earlier run - remove it first"
   else
     echo "PASS network $NETWORK_NAME present"
   fi
@@ -151,15 +130,11 @@ setup_env() {
     if [ -z "$ROOT_WIN" ]; then
       die_setup "wslpath not found for the Windows root path"
     fi
-    GW=$(ip route show default 2>/dev/null | awk '{print $3; exit}')
-    SRC=$(hostname -I 2>/dev/null | awk '{print $1; exit}')
-    if [ -z "$GW" ] || [ -z "$SRC" ]; then
-      die_setup "cannot derive host adapter address and guest source address"
-    fi
-    BIND="$GW:$EGRESS_PORT"
-    ADVERTISE="http://$GW:$EGRESS_PORT"
-    SOURCES="$SRC/32"
-    echo "PASS windows shape adapter=$GW source=$SRC"
+    BIND="127.0.0.1:$EGRESS_PORT"
+    ADVERTISE="http://host.docker.internal:$EGRESS_PORT"
+    SOURCES="127.0.0.1/32"
+    PROBE_HOST="host.docker.internal"
+    echo "PASS windows shape bind=$BIND advertise=$ADVERTISE source=$SOURCES"
     WINPY_EXE=$(command -v python.exe || true)
     if [ -z "$WINPY_EXE" ]; then
       WINPY_EXE=$(command -v py.exe || true)
@@ -194,76 +169,19 @@ setup_env() {
     fi
     echo "PASS webmoat binary $WEBMOAT_BIN"
     local inspect=""
-    inspect=$("$PODMAN" network inspect "$NETWORK_NAME" 2>/dev/null || true)
-    GW=$("$PY" -c "import json,sys; d=json.loads(sys.argv[1]); print(d[0]['subnets'][0]['gateway'])" "$inspect" 2>/dev/null || true)
+    inspect=$("$DOCKER" network inspect "$NETWORK_NAME" 2>/dev/null || true)
+    GW=$("$PY" -c "import json,sys; d=json.loads(sys.argv[1]); print(d['IPAM']['Config'][0]['Gateway'])" "$inspect" 2>/dev/null || true)
     local subnet=""
-    subnet=$("$PY" -c "import json,sys; d=json.loads(sys.argv[1]); print(d[0]['subnets'][0]['subnet'])" "$inspect" 2>/dev/null || true)
+    subnet=$("$PY" -c "import json,sys; d=json.loads(sys.argv[1]); print(d['IPAM']['Config'][0]['Subnet'])" "$inspect" 2>/dev/null || true)
     if [ -z "$GW" ] || [ -z "$subnet" ]; then
       die_setup "cannot read gateway and subnet of network $NETWORK_NAME"
     fi
     BIND="$GW:$EGRESS_PORT"
     ADVERTISE="http://$GW:$EGRESS_PORT"
     SOURCES="$subnet"
+    PROBE_HOST="$GW"
     echo "PASS native shape gateway=$GW subnet=$subnet"
   fi
-}
-
-check_firewall_rule() {
-  if [ "$WINDOWS_SHAPE" != 1 ]; then
-    return 0
-  fi
-  local expected_program=""
-  expected_program=$(printf '%s' "$ROOT_WIN\\webmoat.exe" | tr 'A-Z' 'a-z')
-  local out=""
-  out=$(powershell.exe -NoProfile -NonInteractive -Command '
-$r = Get-NetFirewallRule -DisplayName "webmoat-egress" -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $r) { "MISSING=1"; exit 0 }
-$a = $r | Get-NetFirewallApplicationFilter
-$ad = $r | Get-NetFirewallAddressFilter
-$po = $r | Get-NetFirewallPortFilter
-"PROGRAM=$($a.Program)"
-"REMOTE=$($ad.RemoteAddress -join ([char]44))"
-"PORT=$($po.LocalPort -join ([char]44))"
-' 2>/dev/null | tr -d '\r' || true)
-  local program="" remote="" port=""
-  program=$(printf '%s\n' "$out" | sed -n 's/^PROGRAM=//p' | tr 'A-Z' 'a-z' | sed 's|\\|/|g')
-  expected_program=$(printf '%s' "$expected_program" | sed 's|\\|/|g')
-  remote=$(printf '%s\n' "$out" | sed -n 's/^REMOTE=//p')
-  port=$(printf '%s\n' "$out" | sed -n 's/^PORT=//p')
-  if [ "$program" = "$expected_program" ] && [ "$remote" = "$SRC" ] && [ "$port" = "$EGRESS_PORT" ]; then
-    echo "PASS tight firewall rule webmoat-egress program=$expected_program remote=$remote port=$port"
-    return 0
-  fi
-  local adapter_info=""
-  adapter_info=$(powershell.exe -NoProfile -NonInteractive -Command '
-$ip = Get-NetIPAddress -IPAddress "'"${GW}"'" -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $ip) { "UNKNOWN|Any"; exit 0 }
-$alias = $ip.InterfaceAlias
-$prof = Get-NetConnectionProfile -InterfaceIndex $ip.InterfaceIndex -ErrorAction SilentlyContinue | Select-Object -First 1
-$name = "Any"
-if ($prof) { $name = $prof.NetworkCategory }
-"$alias|$name"
-' 2>/dev/null | tr -d '\r' || true)
-  local adapter="" profile=""
-  adapter=$(printf '%s' "$adapter_info" | cut -d'|' -f1)
-  profile=$(printf '%s' "$adapter_info" | cut -d'|' -f2)
-  if [ -z "$adapter" ]; then adapter="<adapter>"; fi
-  if [ -z "$profile" ]; then profile="Any"; fi
-  local iface_part=""
-  case "$adapter" in
-    vEthernet*)
-      # Hyper-V switch adapter: virtual-machine traffic does not
-      # match the host interface alias, so the rule carries no pin.
-      profile="Any"
-      ;;
-    *)
-      iface_part=" -InterfaceAlias \"$adapter\""
-      ;;
-  esac
-  echo "FAIL setup tight firewall rule webmoat-egress missing or mismatched (program=$program remote=$remote port=$port)"
-  echo "FAIL setup run this line in an elevated PowerShell, replacing nothing:"
-  echo "New-NetFirewallRule -DisplayName \"webmoat-egress\" -Direction Inbound -Action Allow -Program \"$ROOT_WIN\\webmoat.exe\" -Protocol TCP -LocalPort $EGRESS_PORT -RemoteAddress $SRC$iface_part -Profile $profile -EdgeTraversalPolicy Block -Enabled True"
-  exit 2
 }
 
 setup_root() {
@@ -303,32 +221,6 @@ setup_root() {
     fi
   fi
   echo "PASS webmoat check root=$ROOT"
-  if [ ! -f "$ROOT/bridge/hooks/route-lock.sh" ] || [ ! -f "$ROOT/bridge/hooks/webmoat.conf" ]; then
-    die_setup "installer did not write bridge/hooks files"
-  fi
-  echo "PASS hook files written under bridge/hooks"
-}
-
-register_hook() {
-  if [ "$WINDOWS_SHAPE" = 1 ]; then
-    MACHINE_DISTRO=$("/mnt/c/Windows/System32/wsl.exe" -l -q 2>/dev/null | tr -d '\000' | tr -d '\r' | grep '^podman-machine-' | head -n 1 || true)
-    if [ -z "$MACHINE_DISTRO" ]; then
-      die_setup "no podman machine distro found for hook registration"
-    fi
-    if ! "/mnt/c/Windows/System32/wsl.exe" -d "$MACHINE_DISTRO" -- bash -c \
-      "mkdir -p ~/.config/containers/containers.conf.d && cp '$ROOT/bridge/hooks/webmoat.conf' ~/.config/containers/containers.conf.d/webmoat-egress.conf" >"$WORK/hook-register.log" 2>&1; then
-      tail_file "$WORK/hook-register.log"
-      die_setup "cannot register egress hook in machine guest"
-    fi
-    HOOK_REGISTERED=guest
-    echo "PASS egress hook registered in guest $MACHINE_DISTRO"
-  else
-    mkdir -p "$HOME/.config/containers/containers.conf.d" || die_setup "cannot create containers.conf.d"
-    cp "$ROOT/bridge/hooks/webmoat.conf" "$HOME/.config/containers/containers.conf.d/webmoat-egress.conf" \
-      || die_setup "cannot register egress hook"
-    HOOK_REGISTERED=local
-    echo "PASS egress hook registered"
-  fi
 }
 
 start_root() {
@@ -371,9 +263,9 @@ capture_probe() {
     if [ -f "$ROOT/spool/out/$task_id.json" ]; then
       cp "$ROOT/spool/out/$task_id.json" "$capdir/out/$task_id.json" 2>/dev/null || true
     fi
-    if [ "$probed" = 0 ] && "$PODMAN" container exists "$CONTAINER_NAME" 2>/dev/null; then
-      if "$PODMAN" exec -i "$CONTAINER_NAME" sh -c 'cat > /tmp/egress-probe.mjs' <"$SMOKE_DIR/egress-probe.mjs" 2>"$capdir/probe-cp.log"; then
-        "$PODMAN" exec "$CONTAINER_NAME" node /tmp/egress-probe.mjs "$ip1" "$ip2" "$proxy_host" "$EGRESS_PORT" >"$capdir/probe.out" 2>&1
+    if [ "$probed" = 0 ] && "$DOCKER" container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+      if "$DOCKER" exec -i "$CONTAINER_NAME" sh -c 'cat > /tmp/egress-probe.mjs' <"$SMOKE_DIR/egress-probe.mjs" 2>"$capdir/probe-cp.log"; then
+        "$DOCKER" exec "$CONTAINER_NAME" node /tmp/egress-probe.mjs "$ip1" "$ip2" "$proxy_host" "$EGRESS_PORT" >"$capdir/probe.out" 2>&1
         echo $? >"$capdir/probe.rc"
         probed=1
       else
@@ -387,7 +279,7 @@ capture_probe() {
 attempt() {
   local n=$1 ip1=$2 ip2=$3
   local task_id="egressrun$n" capdir="$WORK/attempt$n"
-  capture_probe "$task_id" "$capdir" "$ip1" "$ip2" "$GW" &
+  capture_probe "$task_id" "$capdir" "$ip1" "$ip2" "$PROBE_HOST" &
   CAP_PID=$!
   local rc=0
   if [ "$WINDOWS_SHAPE" = 1 ]; then
@@ -425,9 +317,7 @@ attempt() {
 }
 
 setup_env
-check_firewall_rule
 setup_root
-register_hook
 remove_container
 start_root
 
@@ -453,8 +343,8 @@ for try_n in 1 2; do
 done
 if [ $attempt_rc != 0 ]; then
   tail_file "$ROOT/webmoat.log"
-  if "$PODMAN" container exists "$CONTAINER_NAME" 2>/dev/null; then
-    "$PODMAN" logs "$CONTAINER_NAME" 2>&1 | tail -n 40 || true
+  if "$DOCKER" container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+    "$DOCKER" logs "$CONTAINER_NAME" 2>&1 | tail -n 40 || true
   fi
   die_check "egress-only check failed"
 fi

@@ -2,7 +2,7 @@
 
 Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building started at Phase 1 in BUILD-PLAN.md.
 
-Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12 under the previous runtime (superseded by the Docker-only change since; the Docker rebuild and gate are pending); the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: pending the Docker rebuild (no digest pinned until the Docker builds give one).
+Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12 under the previous runtime (superseded by the Docker-only change since; the Docker rebuild and gate are done); the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: `sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb` from the Docker builds.
 Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
 
 ## How we use this document
@@ -308,7 +308,7 @@ Step 5 status: all twelve items are decided and integrated into spec 02, the age
 
 ## Step 6: The container interface and image
 
-Superseded note added 2026-12-12 (decisions below unchanged): Phase 3 trimming superseded the full-service parts of 6.1, 6.2, 6.4, 6.5 and 6.10 - no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis; both Playwright services are called direct on ports 3000 and 3001 and the healthcheck checks those two ports only. The `--host-resolver-rules` clause in 6.9 is superseded (no such rule; empty `resolv.conf` plus proxy context). Direct-route denial is now the internal container network with no external route, not only the definition network.
+Superseded note added 2026-12-12 (decisions below unchanged): Phase 3 trimming superseded the full-service parts of 6.1, 6.2, 6.4, 6.5 and 6.10 - no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis; both Playwright services are called direct on ports 3000 and 3001 and the healthcheck checks those two ports only. The `--host-resolver-rules` clause in 6.9 is superseded (no such rule; empty `resolv.conf` plus proxy context). Direct-route handling is now proxy-only configuration on a regular container network (see spec 02 section 8), not an internal-network route lock.
 
 ### 6.1 Image and pins
 

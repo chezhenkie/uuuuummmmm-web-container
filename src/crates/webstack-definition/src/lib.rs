@@ -3,7 +3,7 @@
 //! `webmoat-container`, `gatehouse`) with resolved absolute paths under
 //! each root's `bridge/` directory. No definition carries a secret, a
 //! host list, or task data. The container definition carries the full
-//! Docker or Podman argv; the bridge runs it unchanged.
+//! Docker argv; the bridge runs it unchanged.
 //!
 //! The image reference is digest-pinned: two builds from
 //! container/build.lock gave this one digest.
@@ -16,7 +16,7 @@ use webstack_core::FieldError;
 /// Digest-pinned image reference written into the container
 /// definition. Rebuilds from container/build.lock reproduce it.
 pub const CONTAINER_IMAGE: &str =
-    "webmoat-firecrawl@sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987";
+    "webmoat-firecrawl@sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb";
 pub const CONTAINER_NAME: &str = "webmoat-container";
 pub const CONTAINER_NETWORK: &str = "webmoat-net";
 
@@ -97,19 +97,13 @@ pub fn gatehouse_definition(root: &Path) -> Value {
     })
 }
 
-/// The delegated container definition. `runtime` is `podman` or `docker`
-/// as written by the installer. The start argv carries the spool mounts,
-/// the container network, the proxy environment from the advertise value,
-/// and the runtime isolation flags. It is proved at the Phase 3 build.
+/// The delegated container definition. The start argv carries the
+/// spool mounts, the container network, the proxy environment from
+/// the advertise value, and the runtime isolation flags.
 /// `memory_mib` is the operator's configured container memory limit
 /// from webmoat config `container.memoryMiB`; this builder holds no
 /// value of its own and no fallback.
-pub fn container_definition(
-    spool_abs: &Path,
-    advertise: &str,
-    runtime: &str,
-    memory_mib: u64,
-) -> Value {
+pub fn container_definition(spool_abs: &Path, advertise: &str, memory_mib: u64) -> Value {
     let in_mount = format!(
         "type=bind,src={},dst=/spool/in,readonly",
         spool_abs.join("in").display()
@@ -119,29 +113,28 @@ pub fn container_definition(
         spool_abs.join("out").display()
     );
     // No usable nameserver in the container: the image ships an
-    // empty resolv.conf (spec 04) and the runtime must not write
-    // host nameservers into it. Podman accepts a none dns value;
-    // Docker gets the loopback address, where nothing listens.
-    let dns_value = if runtime == "docker" { "127.0.0.1" } else { "none" };
+    // empty resolv.conf (spec 04) and Docker must not write host
+    // nameservers into it, so dns is the loopback address, where
+    // nothing listens.
     json!({
         "v": 1,
         "id": "webmoat-container",
         "kind": "delegated",
         "commands": {
             "start": {
-                "program": runtime,
+                "program": "docker",
                 "args": [
                     "run", "-d", "--name", CONTAINER_NAME,
                     "--network", CONTAINER_NETWORK,
-                    "--annotation", EGRESS_LOCK_ANNOTATION,
-                    "--dns", dns_value,
+                    "--add-host", "host.docker.internal:host-gateway",
+                    "--dns", "127.0.0.1",
                     "--read-only",
                     "--cap-drop", "ALL",
                     "--security-opt", "no-new-privileges",
                     "--mount", in_mount,
                     "--mount", out_mount,
-                    "--tmpfs", "/run",
-                    "--tmpfs", "/tmp",
+                    "--tmpfs", "/run:exec",
+                    "--tmpfs", "/tmp:exec",
                     "--env", format!("HTTP_PROXY={advertise}"),
                     "--env", format!("HTTPS_PROXY={advertise}"),
                     "--env", format!("http_proxy={advertise}"),
@@ -149,33 +142,21 @@ pub fn container_definition(
                     "--env", "NO_PROXY=localhost,127.0.0.1",
                     "--env", "no_proxy=localhost,127.0.0.1",
                     "--memory", format!("{memory_mib}m"),
-                    "--cpus", "4",
+                    "--cpus", "2",
                     "--pids-limit", "512",
                     CONTAINER_IMAGE,
                 ],
                 "timeoutMs": 30000,
             },
-            "remove": {"program": runtime, "args": ["rm", "--ignore", CONTAINER_NAME], "timeoutMs": 30000},
-            "stop": {"program": runtime, "args": ["rm", "--force", "--ignore", CONTAINER_NAME], "timeoutMs": 30000},
-            "repair": {"program": runtime, "args": ["stop", CONTAINER_NAME], "timeoutMs": 30000},
+            "remove": {"program": "docker", "args": ["rm", CONTAINER_NAME], "timeoutMs": 30000},
+            "stop": {"program": "docker", "args": ["rm", "--force", CONTAINER_NAME], "timeoutMs": 30000},
+            "repair": {"program": "docker", "args": ["stop", CONTAINER_NAME], "timeoutMs": 30000},
         },
-        "probe": {"program": runtime, "args": ["inspect", "--format", "{{.State.Health.Status}}", CONTAINER_NAME], "timeoutMs": 2000, "expectExit": 0, "expectOutput": "healthy"},
-        "state": {"program": runtime, "args": ["inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", CONTAINER_NAME], "timeoutMs": 2000, "format": ["status", "exitCode"]},
+        "probe": {"program": "docker", "args": ["inspect", "--format", "{{.State.Health.Status}}", CONTAINER_NAME], "timeoutMs": 2000, "expectExit": 0, "expectOutput": "healthy"},
+        "state": {"program": "docker", "args": ["inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", CONTAINER_NAME], "timeoutMs": 2000, "format": ["status", "exitCode"]},
         "dependencies": [],
         "policy": policy(15000, 10000, 0, Some(900000), None),
     })
-}
-
-/// Choose the runtime program name for a fresh definition: podman when
-/// found on PATH, else docker when found, else podman as the default
-/// with `found` false so the installer can warn.
-pub fn detect_runtime() -> (String, bool) {
-    for candidate in ["podman", "docker"] {
-        if on_path(candidate) {
-            return (candidate.to_string(), true);
-        }
-    }
-    ("podman".to_string(), false)
 }
 
 fn on_path(program: &str) -> bool {
@@ -192,14 +173,15 @@ fn on_path(program: &str) -> bool {
 }
 
 pub fn runtime_present() -> bool {
-    on_path("podman") || on_path("docker")
+    on_path("docker")
 }
 
 /// Load and check the container definition for webmoat config load:
 /// id `webmoat-container`, kind delegated, commands start, remove, stop
 /// and repair, top-level probe and state, policy.maxLifetimeMs 900000,
 /// and a start argv carrying both spool volume sources, the advertise
-/// host and port, and the configured `--memory` limit. Failures name
+/// host and port, the configured `--memory` limit, a dns setting with
+/// no usable server, and the container network name. Failures name
 /// the container.definition field, or the specific missing piece
 /// beside it.
 pub fn validate_container_definition(
@@ -292,70 +274,18 @@ pub fn validate_container_definition(
         ),
     )?;
     check(
-        joined.contains(EGRESS_LOCK_ANNOTATION),
-        "container start argv lacks the egress lock annotation",
+        joined.contains("--dns 127.0.0.1"),
+        "container start argv lacks the dns setting with no usable server",
+    )?;
+    check(
+        joined.contains(&format!("--network {CONTAINER_NETWORK}")),
+        "container start argv lacks the container network name",
+    )?;
+    check(
+        joined.contains("--add-host host.docker.internal:host-gateway"),
+        "container start argv lacks the host.docker.internal add-host",
     )?;
     Ok(())
-}
-
-/// The annotation value the egress route-lock hook matches on.
-pub const EGRESS_LOCK_ANNOTATION: &str = "webmoat.egress.lock=true";
-
-/// Path form a container runtime inside a virtual machine sees for a
-/// host root path. A Windows drive path maps to its /mnt/<drive>
-/// mount; any other path is returned with forward slashes.
-pub fn guest_visible_path(path: &Path) -> String {
-    let text = path.display().to_string().replace('\\', "/");
-    let bytes = text.as_bytes();
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        let drive = (bytes[0] as char).to_ascii_lowercase();
-        return format!("/mnt/{}{}", drive, &text[2..]);
-    }
-    text
-}
-
-/// The egress route-lock hook script with the proxy host baked in.
-/// It runs in the container network namespace at createContainer,
-/// before container processes start. It deletes the default routes
-/// and keeps only a route to the proxy host, so direct egress has
-/// no route; the container runs cap-dropped and cannot restore one.
-pub fn egress_hook_script(proxy_host: &str) -> String {
-    let host: String = proxy_host.chars().filter(|c| *c != '\'').collect();
-    format!(
-        "#!/bin/sh\n\
-         # Egress route lock. Deletes the default routes and keeps only\n\
-         # the proxy host route, so direct egress has no route.\n\
-         proxy_host='{host}'\n\
-         gw4=$(ip route show default 2>/dev/null | awk '{{print $3; exit}}')\n\
-         gw6=$(ip -6 route show default 2>/dev/null | awk '{{print $3; exit}}')\n\
-         sysctl -w net.ipv6.conf.all.accept_ra=0 >/dev/null 2>&1 || true\n\
-         if [ -z \"$gw4\" ] && [ -z \"$gw6\" ]; then exit 1; fi\n\
-         if [ -n \"$gw4\" ]; then ip route del default || exit 1; fi\n\
-         if [ -n \"$gw6\" ]; then ip -6 route del default || exit 1; fi\n\
-         case \"$proxy_host\" in\n\
-         *:*) if [ -n \"$gw6\" ]; then ip -6 route add \"$proxy_host\" via \"$gw6\" 2>/dev/null || true; fi ;;\n\
-         *) if [ -n \"$gw4\" ]; then ip route add \"$proxy_host\" via \"$gw4\" 2>/dev/null || true; fi ;;\n\
-         esac\n\
-         exit 0\n"
-    )
-}
-
-/// The OCI hook configuration for the egress route lock. It fires at
-/// createContainer on containers carrying the lock annotation.
-pub fn egress_hook_json(script_path: &str) -> String {
-    let value = json!({
-        "version": "1.0.0",
-        "hook": {"path": script_path},
-        "when": {"annotations": {"^webmoat\\.egress\\.lock$": ".+"}},
-        "stages": ["createContainer"],
-    });
-    format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
-}
-
-/// The containers.conf.d snippet that registers the hooks directory
-/// holding the egress route-lock hook configuration.
-pub fn egress_hooks_conf(hooks_dir: &str) -> String {
-    format!("[engine]\nhooks_dir=[\"{hooks_dir}\"]\n")
 }
 
 pub fn definition_path(root: &Path, file: &str) -> PathBuf {
@@ -371,7 +301,8 @@ mod tests {
         let root = Path::new("/tmp/webstack-test-root");
         let spool = root.join("spool");
         let advertise = "http://127.0.0.1:8899";
-        let def = container_definition(&spool, advertise, "podman", 4096);
+        let def = container_definition(&spool, advertise, 4096);
+        assert_eq!(def["commands"]["start"]["program"], "docker");
         let dir = std::env::temp_dir().join(format!("webstack-def-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("webmoat-container.json");
@@ -383,18 +314,21 @@ mod tests {
             .iter()
             .map(|a| a.as_str().unwrap().to_string())
             .collect();
-        assert!(start_args.windows(2).any(|w| w[0] == "--dns" && w[1] == "none"));
+        assert!(start_args.windows(2).any(|w| w[0] == "--dns" && w[1] == "127.0.0.1"));
         assert!(start_args
             .windows(2)
-            .any(|w| w[0] == "--annotation" && w[1] == EGRESS_LOCK_ANNOTATION));
+            .any(|w| w[0] == "--network" && w[1] == CONTAINER_NETWORK));
+        assert!(start_args
+            .windows(2)
+            .any(|w| w[0] == "--add-host" && w[1] == "host.docker.internal:host-gateway"));
         // A different spool path must fail with the field name.
         let err = validate_container_definition(&path, &root.join("elsewhere"), advertise, 4096)
             .unwrap_err();
         assert_eq!(err.field, "container.definition");
-        // A missing egress lock annotation must fail the same way.
+        // A missing dns setting must fail the same way.
         let mut stripped = def.clone();
         let args = stripped["commands"]["start"]["args"].as_array_mut().unwrap();
-        args.retain(|a| a.as_str() != Some(EGRESS_LOCK_ANNOTATION));
+        args.retain(|a| a.as_str() != Some("--dns"));
         std::fs::write(&path, serde_json::to_string_pretty(&stripped).unwrap()).unwrap();
         let err = validate_container_definition(&path, &spool, advertise, 4096).unwrap_err();
         assert_eq!(err.field, "container.definition");
@@ -414,42 +348,4 @@ mod tests {
         assert_eq!(g["dependencies"].as_array().unwrap().len(), 0);
     }
 
-    #[test]
-    fn egress_hook_files_carry_proxy_and_annotation() {
-        let script = egress_hook_script("172.27.128.1");
-        assert!(script.starts_with("#!/bin/sh"));
-        assert!(script.contains("proxy_host='172.27.128.1'"));
-        assert!(script.contains("ip route del default"));
-        assert!(script.contains("accept_ra=0"));
-        let hook: Value =
-            serde_json::from_str(&egress_hook_json("/mnt/c/root/bridge/hooks/route-lock.sh"))
-                .unwrap();
-        assert_eq!(hook["hook"]["path"], "/mnt/c/root/bridge/hooks/route-lock.sh");
-        assert_eq!(hook["stages"][0], "createContainer");
-        let annotations = hook["when"]["annotations"].as_object().unwrap();
-        assert!(annotations.contains_key("^webmoat\\.egress\\.lock$"));
-        assert_eq!(
-            egress_hooks_conf("/mnt/c/root/bridge/hooks"),
-            "[engine]\nhooks_dir=[\"/mnt/c/root/bridge/hooks\"]\n"
-        );
-    }
-
-    #[test]
-    fn guest_visible_path_maps_windows_drives_only() {
-        if cfg!(windows) {
-            assert_eq!(
-                guest_visible_path(Path::new("C:\\roots\\webmoat")),
-                "/mnt/c/roots/webmoat"
-            );
-        } else {
-            assert_eq!(
-                guest_visible_path(Path::new("/mnt/c/roots/webmoat")),
-                "/mnt/c/roots/webmoat"
-            );
-            assert_eq!(
-                guest_visible_path(Path::new("/srv/webmoat")),
-                "/srv/webmoat"
-            );
-        }
-    }
 }

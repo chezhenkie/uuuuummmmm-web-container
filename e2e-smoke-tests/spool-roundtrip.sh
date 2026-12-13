@@ -20,8 +20,8 @@ set -u
 cd "$(dirname "$0")/.."
 REPO=$PWD
 SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
-PODMAN=${PODMAN:-podman}
-IMAGE=${IMAGE:-webmoat-firecrawl@sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987}
+DOCKER=${DOCKER:-docker}
+IMAGE=${IMAGE:-webmoat-firecrawl@sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb}
 CONTAINER_NAME=webmoat-container
 NETWORK_NAME=webmoat-net
 TEST_URL=http://127.0.0.1:8099/test.html
@@ -44,9 +44,9 @@ tail_file() {
 }
 
 remove_container() {
-  if "$PODMAN" container exists "$CONTAINER_NAME" 2>/dev/null; then
-    timeout 25 "$PODMAN" stop "$CONTAINER_NAME" >/dev/null 2>&1 || true
-    "$PODMAN" rm "$CONTAINER_NAME" >/dev/null 2>&1 || true
+  if "$DOCKER" container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+    timeout 25 "$DOCKER" stop "$CONTAINER_NAME" >/dev/null 2>&1 || true
+    "$DOCKER" rm "$CONTAINER_NAME" >/dev/null 2>&1 || true
   fi
 }
 
@@ -84,19 +84,21 @@ setup_env() {
   if [ -z "$PY" ]; then
     die_setup "python3 not found on PATH"
   fi
-  if ! "$PODMAN" version >/dev/null 2>&1; then
-    die_setup "podman unreachable - start the Podman machine first"
+  if ! "$DOCKER" version >/dev/null 2>&1; then
+    die_setup "docker unreachable - start Docker Desktop first"
   fi
-  echo "PASS podman reachable"
-  if ! "$PODMAN" image exists "$IMAGE" 2>/dev/null; then
+  echo "PASS docker reachable"
+  if ! "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
     die_setup "pinned image missing - build in container/ first"
   fi
   echo "PASS pinned image present"
-  if ! "$PODMAN" network exists "$NETWORK_NAME" 2>/dev/null; then
-    if ! "$PODMAN" network create "$NETWORK_NAME" >/dev/null 2>&1; then
+  if ! "$DOCKER" network inspect "$NETWORK_NAME" >/dev/null 2>&1; then
+    if ! "$DOCKER" network create "$NETWORK_NAME" >/dev/null 2>&1; then
       die_setup "cannot create network $NETWORK_NAME"
     fi
     echo "PASS network $NETWORK_NAME created"
+  elif [ "$("$DOCKER" network inspect --format '{{.Internal}}' "$NETWORK_NAME" 2>/dev/null || true)" = "true" ]; then
+    die_setup "network $NETWORK_NAME is internal from an earlier run - remove it first"
   else
     echo "PASS network $NETWORK_NAME present"
   fi
@@ -120,8 +122,36 @@ setup_env() {
     die_setup "webmoat binary not executable at $WEBMOAT_BIN"
   fi
   echo "PASS webmoat binary $WEBMOAT_BIN"
-  printf '#!/bin/sh\nexec "%s" "$@"\n' "$PODMAN" >"$SHIM_DIR/podman"
-  chmod +x "$SHIM_DIR/podman"
+  case "$DOCKER" in
+    *.exe)
+      # The Windows docker binary needs Windows-form mount sources;
+      # the definition file keeps the WSL form webmoat validates.
+      cat >"$SHIM_DIR/docker" <<EOF
+#!/usr/bin/env bash
+args=()
+for a in "\$@"; do
+  case "\$a" in
+    type=bind,src=/mnt/?/*)
+      tmp=\${a#type=bind,src=/mnt/}
+      drive=\${tmp%%/*}
+      srcpart=\${tmp%%,*}
+      rest=\${srcpart#*/}
+      tail=\${tmp#*,}
+      drive=\$(printf '%s' "\$drive" | tr 'a-z' 'A-Z')
+      rest=\$(printf '%s' "\$rest" | tr '/' '\\\\')
+      a="type=bind,src=\${drive}:\\\\\${rest},\${tail}"
+      ;;
+  esac
+  args+=("\$a")
+done
+exec "$DOCKER" "\${args[@]}"
+EOF
+      ;;
+    *)
+      printf '#!/bin/sh\nexec "%s" "$@"\n' "$DOCKER" >"$SHIM_DIR/docker"
+      ;;
+  esac
+  chmod +x "$SHIM_DIR/docker"
 }
 
 setup_root() {
@@ -199,10 +229,10 @@ capture_happy() {
     if [ -f "$root/spool/out/$task_id.json" ]; then
       cp "$root/spool/out/$task_id.json" "$capdir/out/$task_id.json" 2>/dev/null || true
     fi
-    if [ "$server_started" = 0 ] && "$PODMAN" container exists "$CONTAINER_NAME" 2>/dev/null; then
-      if "$PODMAN" exec -i "$CONTAINER_NAME" sh -c 'cat > /tmp/serve-spool-page.mjs' <"$SMOKE_DIR/serve-spool-page.mjs" 2>"$capdir/server-attempt.log" \
-        && "$PODMAN" exec -i "$CONTAINER_NAME" sh -c 'cat > /tmp/test.html' <"$SMOKE_DIR/test.html" 2>>"$capdir/server-attempt.log" \
-        && "$PODMAN" exec -d "$CONTAINER_NAME" node /tmp/serve-spool-page.mjs 2>>"$capdir/server-attempt.log"; then
+    if [ "$server_started" = 0 ] && "$DOCKER" container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+      if "$DOCKER" exec -i "$CONTAINER_NAME" sh -c 'cat > /tmp/serve-spool-page.mjs' <"$SMOKE_DIR/serve-spool-page.mjs" 2>"$capdir/server-attempt.log" \
+        && "$DOCKER" exec -i "$CONTAINER_NAME" sh -c 'cat > /tmp/test.html' <"$SMOKE_DIR/test.html" 2>>"$capdir/server-attempt.log" \
+        && "$DOCKER" exec -d "$CONTAINER_NAME" node /tmp/serve-spool-page.mjs 2>>"$capdir/server-attempt.log"; then
         server_started=1
         echo "PASS container test server started" >"$capdir/server.log"
       fi
@@ -287,8 +317,8 @@ for attempt in 1 2; do
 done
 if [ $attempt_rc != 0 ]; then
   tail_file "$REAL_ROOT/webmoat.log"
-  if "$PODMAN" container exists "$CONTAINER_NAME" 2>/dev/null; then
-    "$PODMAN" logs "$CONTAINER_NAME" 2>&1 | tail -n 40 || true
+  if "$DOCKER" container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+    "$DOCKER" logs "$CONTAINER_NAME" 2>&1 | tail -n 40 || true
   fi
   die_check "real-image spool round-trip failed"
 fi

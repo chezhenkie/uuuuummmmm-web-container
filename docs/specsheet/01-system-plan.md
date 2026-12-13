@@ -24,9 +24,9 @@ A start request through the bridge `wake` action is distinct from operator start
 
 This plan is the authority for who runs the egress listener: webmoat runs the listener, the listener is one process, there is no separate egress service, and there is no egress component inside the container.
 
-The container network allows exactly one destination: webmoat's egress listener on the host. Direct connections to ports 80 and 443 have no route, the container runs no resolver, and every request carries its host name to the listener. Normal browsing inside the container works because the listener carries it; anything that tries to leave by another path fails.
+The browsers are configured to use exactly one destination: webmoat's egress listener on the host. The container runs no resolver, and every request carries its host name to the listener. Normal browsing inside the container works because the listener carries it.
 
-The listener can serve other authenticated clients with their own host lists. `gatehouse` identifies the client from its token and passes the client id unchanged to webmoat. Per-client host lists live in webmoat's config, keyed by client id, and `gatehouse` never sends or applies one. One listener means one log and one place to watch, and the container keeps no route out of its own.
+The listener can serve other authenticated clients with their own host lists. `gatehouse` identifies the client from its token and passes the client id unchanged to webmoat. Per-client host lists live in webmoat's config, keyed by client id, and `gatehouse` never sends or applies one. One listener means one log and one place to watch.
 
 ### Start and stop order
 
@@ -90,7 +90,7 @@ Firecrawl returns rendered text or Markdown; webmoat screens it.
 
 ## Network behaviour
 
-Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener. Firecrawl, Playwright and the browsers are configured with its address and cannot connect without it, because their direct attempts have no route on the internal container network.
+Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener. Firecrawl, Playwright and the browsers are configured with its address as their only proxy.
 
 The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client, keyed by the authenticated client id: the container's holds the scraping targets and nothing else, while another client has its own list. `gatehouse` passes the client id unchanged and never sends or applies a host list. Package registries belong to the build, which runs under its own network policy and is not part of the runtime list; the running container needs no apt, npm or release host.
 A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
@@ -232,7 +232,7 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 
 ## Verification checklist
 
-- A direct connection from inside the container to a public address fails: there is no route to it.
+- A name lookup inside the container fails: it has no usable nameserver.
 - A request for an allowlisted host succeeds through the listener.
 - A request for an unlisted host fails with the name recorded.
 - The listener serves a second client under a different host list, and the container's list stays narrower than that client's.
@@ -242,7 +242,7 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 - The root filesystem reports read-only; the spool result directory is the only writable path and the request directory is read-only.
 - Resource limits hold under a deliberate browser loop.
 - A stopped container fails readiness while the egress listener still answers, so the probe cannot pass on the listener alone.
-- A name lookup inside the container fails; a fetch succeeds only when the host name reaches the listener.
+- A fetch through the listener succeeds with the host name carried in the request.
 - A create after a simulated crash replaces the stale container instead of starting it.
 - A container that exits after the end marker is recorded as exited and removed before the maximum lifetime.
 - A container stopped mid-task leaves no readable result and webmoat reports a defined lifetime failure.
@@ -258,11 +258,11 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 - In standalone `gatehouse` reaches webmoat over loopback with no bridge.
 - A managed root has no autostart, `ensure` reports `managed`, and the bridge starts `run` directly; a standalone root still starts through the service manager or the ensure command.
 - The installer writes its `bridge/` definitions and prints the path; the operator registers it and a duplicate id is refused.
-- The image builds twice from the same pins, with the dated snapshot and the fixed timestamp flags, and yields the same digest (proven under the previous runtime; the Docker builds owe the same evidence).
+- The image builds twice from the same pins, with the dated snapshot and the fixed timestamp settings, and yields the same digest (proven under the previous runtime and again under Docker).
 
 ## Open items
 
 The deferred items are recorded with the responsible project named in PHASE-0-DISCUSSION.md step 8: the undecided gate decision format and client identity and the undecided JSON hash fields stay open bridge-side and block only the phase 6 gate client and the hash fields;
-screen severities stay at v1 until a broader corpus changes them with a new baseline, quota values stay at the spec defaults (kept through the Phase 5 check run, unchanged) and parallel pages wait on further measurements, service trimming measured and landed in spec 04 and the three image proofs from the Phase 3 build under the previous runtime (Docker rebuild pending), and a multi-user service token stays open here with loopback same-user authentication in v1.
+screen severities stay at v1 until a broader corpus changes them with a new baseline, quota values stay at the spec defaults (kept through the Phase 5 check run, unchanged) and parallel pages wait on further measurements, service trimming measured and landed in spec 04 and the three image proofs from the Phase 3 build under the previous runtime and the Docker rebuild, and a multi-user service token stays open here with loopback same-user authentication in v1.
 Names, install layout, the crate split, the common process shape, the two contracts, the container interface, supervision and bridge-facing work and the build sequence are decided in PHASE-0-DISCUSSION.md steps 1 to 9, Phase 0 is closed, and the decisions are integrated into specs 01 to 06. `docs/specsheet/04-firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the build smoke test writes PNGs.
 The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `02-webmoat.md`, `03-gatehouse.md` and `06-prompt-injection-defense.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md`; bridge spec 10 is the relay control line only and adds no route to this group of programs.

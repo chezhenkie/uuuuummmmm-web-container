@@ -477,7 +477,6 @@ fn installer_spec() -> InstallerSpec {
         config_template: Box::new(|_root| template_config()),
         definitions: Box::new(|root| {
             let (spool_abs, advertise, memory_mib) = existing_definition_inputs(root);
-            let (runtime, _found) = webstack_definition::detect_runtime();
             vec![
                 (
                     PathBuf::from("bridge/webmoat.json"),
@@ -489,28 +488,9 @@ fn installer_spec() -> InstallerSpec {
                     serde_json::to_string_pretty(&webstack_definition::container_definition(
                         &spool_abs,
                         &advertise,
-                        &runtime,
                         memory_mib,
                     ))
                     .unwrap_or_default(),
-                ),
-                (
-                    PathBuf::from("bridge/hooks/route-lock.sh"),
-                    webstack_definition::egress_hook_script(&advertise_host(&advertise)),
-                ),
-                (
-                    PathBuf::from("bridge/hooks/webmoat-egress.json"),
-                    webstack_definition::egress_hook_json(&format!(
-                        "{}/bridge/hooks/route-lock.sh",
-                        webstack_definition::guest_visible_path(root)
-                    )),
-                ),
-                (
-                    PathBuf::from("bridge/hooks/webmoat.conf"),
-                    webstack_definition::egress_hooks_conf(&format!(
-                        "{}/bridge/hooks",
-                        webstack_definition::guest_visible_path(root)
-                    )),
                 ),
             ]
         }),
@@ -521,19 +501,8 @@ fn installer_spec() -> InstallerSpec {
         }),
         notes: vec![
             "note set egress.advertise and egress.allowedSources for the container network before the first batch".to_string(),
-            "note register bridge/hooks/webmoat.conf in the container runtime containers.conf.d before the first batch".to_string(),
         ],
     }
-}
-
-/// Host part of an `http://host:port` advertise value, brackets
-/// stripped from an IPv6 literal.
-fn advertise_host(advertise: &str) -> String {
-    let rest = advertise.strip_prefix("http://").unwrap_or(advertise);
-    if let Some(bracketed) = rest.strip_prefix('[') {
-        return bracketed.split(']').next().unwrap_or(bracketed).to_string();
-    }
-    rest.split(':').next().unwrap_or(rest).to_string()
 }
 
 fn template_config() -> String {

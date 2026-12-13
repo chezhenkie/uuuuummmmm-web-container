@@ -5,23 +5,23 @@
 set -u
 cd "$(dirname "$0")/.."
 CHECK=${1:-container-smoke}
-PODMAN_BIN=${PODMAN:-podman}
-if [ "$CHECK" != "screen-fixtures" ] && ! command -v "$PODMAN_BIN" >/dev/null 2>&1; then
-  echo "FAIL setup no container runtime found at PODMAN=$PODMAN_BIN"
+DOCKER_BIN=${DOCKER:-docker}
+if [ "$CHECK" != "screen-fixtures" ] && ! command -v "$DOCKER_BIN" >/dev/null 2>&1; then
+  echo "FAIL setup no container runtime found at DOCKER=$DOCKER_BIN"
   exit 2
 fi
 case "$CHECK" in
   container-smoke)
-    PODMAN=$PODMAN_BIN bash e2e-smoke-tests/container-smoke.sh
+    DOCKER=$DOCKER_BIN bash e2e-smoke-tests/container-smoke.sh
     ;;
   spool-roundtrip)
-    PODMAN=$PODMAN_BIN bash e2e-smoke-tests/spool-roundtrip.sh
+    DOCKER=$DOCKER_BIN bash e2e-smoke-tests/spool-roundtrip.sh
     ;;
   egress-only)
-    PODMAN=$PODMAN_BIN bash e2e-smoke-tests/egress-only.sh
+    DOCKER=$DOCKER_BIN bash e2e-smoke-tests/egress-only.sh
     ;;
   standalone-roundtrip)
-    PODMAN=$PODMAN_BIN bash e2e-smoke-tests/standalone-roundtrip.sh
+    DOCKER=$DOCKER_BIN bash e2e-smoke-tests/standalone-roundtrip.sh
     ;;
   screen-fixtures)
     bash e2e-smoke-tests/screen-fixtures.sh

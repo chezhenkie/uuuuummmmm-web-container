@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build the webmoat Firecrawl image (spec 04) with podman or docker.
+# Build the webmoat Firecrawl image (spec 04) with docker.
 # The build runs detached with logs by the caller when it exceeds a
 # minute, for example from the repo root:
-#   PODMAN=podman bash container/build.sh
+#   DOCKER=docker bash container/build.sh
 set -eu
 cd "$(dirname "$0")"
 # Preflight: the image build writes several GiB of layers (engine
@@ -22,9 +22,9 @@ if [ "$avail_kb" -lt 10485760 ]; then
   echo "FAIL free disk space ${avail_kb} KiB on $PWD is under the 10 GiB build preflight; free host disk first" >&2
   exit 2
 fi
-PODMAN=${PODMAN:-podman}
-command -v "$PODMAN" >/dev/null 2>&1 || {
-  echo "FAIL no container binary found at PODMAN=$PODMAN" >&2
+DOCKER=${DOCKER:-docker}
+command -v "$DOCKER" >/dev/null 2>&1 || {
+  echo "FAIL no container binary found at DOCKER=$DOCKER" >&2
   exit 2
 }
 for k in UBUNTU_IMAGE UBUNTU_SNAPSHOT SOURCE_DATE_EPOCH IMAGE_TAG NODE_VERSION NODE_TARBALL NODE_SHA256 PNPM_VERSION PNPM_SHA256 FIRECRAWL_VERSION FIRECRAWL_SHA256 PLAYWRIGHT_VERSION UNGOOGLED_VERSION UNGOOGLED_SHA256 S6_VERSION S6_NOARCH_SHA256 S6_X86_64_SHA256 S6_SYMLINKS_NOARCH_SHA256 S6_SYMLINKS_ARCH_SHA256 CHEERIO_VERSION APT_BUILD_PINS APT_RUNTIME_PINS; do
@@ -40,18 +40,13 @@ grep -q "^ARG UBUNTU_IMAGE=${UBUNTU_IMAGE}\$" Containerfile || {
 }
 echo "building $IMAGE_TAG"
 echo "base $UBUNTU_IMAGE snapshot $UBUNTU_SNAPSHOT epoch $SOURCE_DATE_EPOCH"
-# Docker format keeps the HEALTHCHECK instruction in the image config.
-# Podman defaults to OCI format, which drops it, and the declared
-# probe reads the health status the HEALTHCHECK produces (spec 04).
-case "$PODMAN" in
-  *podman*|*podman.exe)
-    "$PODMAN" build --format docker --no-cache --source-date-epoch "$SOURCE_DATE_EPOCH" --rewrite-timestamp --tag "$IMAGE_TAG" --file Containerfile .
-    ;;
-  *)
-    "$PODMAN" build --no-cache --source-date-epoch "$SOURCE_DATE_EPOCH" --rewrite-timestamp --tag "$IMAGE_TAG" --file Containerfile .
-    ;;
-esac
-echo "IMAGE_ID=$("$PODMAN" image inspect --format '{{.Id}}' "$IMAGE_TAG")"
-echo "IMAGE_DIGEST=$("$PODMAN" image inspect --format '{{.Digest}}' "$IMAGE_TAG")"
-echo "IMAGE_SIZE=$("$PODMAN" image inspect --format '{{.Size}}' "$IMAGE_TAG")"
+# The Docker build keeps the HEALTHCHECK instruction in the image
+# config, and the declared probe reads the health status it
+# produces (spec 04). BuildKit takes the pinned epoch as the
+# SOURCE_DATE_EPOCH build argument and rewrites layer timestamps
+# from it through the image exporter.
+export SOURCE_DATE_EPOCH
+"$DOCKER" buildx build --no-cache --provenance=false --sbom=false --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" --output "type=image,name=$IMAGE_TAG,rewrite-timestamp=true" --file Containerfile .
+echo "IMAGE_ID=$("$DOCKER" image inspect --format '{{.Id}}' "$IMAGE_TAG")"
+echo "IMAGE_SIZE=$("$DOCKER" image inspect --format '{{.Size}}' "$IMAGE_TAG")"
 echo "PASS build $IMAGE_TAG"
