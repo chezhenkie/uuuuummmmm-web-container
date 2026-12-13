@@ -60,6 +60,28 @@ fn raw_get(port: u16, path: &str) -> String {
     buf
 }
 
+fn endpoint_token(root: &Path) -> String {
+    let text = std::fs::read_to_string(root.join("endpoint.json")).expect("endpoint file");
+    let marker = "\"token\":\"";
+    let start = text.find(marker).expect("token field") + marker.len();
+    text[start..].chars().take_while(|c| c.is_ascii_hexdigit()).collect()
+}
+
+fn raw_get_auth(port: u16, path: &str, token: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect control");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("read timeout");
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+    )
+    .expect("write request");
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    buf
+}
+
 fn endpoint_port(root: &Path) -> u16 {
     let text = std::fs::read_to_string(root.join("endpoint.json")).expect("endpoint file");
     let marker = "\"port\":";
@@ -116,6 +138,12 @@ fn process_form_install_run_status_stop() {
     let port = endpoint_port(&root);
     let response = raw_get(port, "/v1/status");
     assert!(response.contains("401"), "no-token status must be 401: {response}");
+    let token = endpoint_token(&root);
+    let authed = raw_get_auth(port, "/v1/status", &token);
+    assert!(
+        authed.contains("\"code\":null"),
+        "status container code null without a batch: {authed}"
+    );
 
     let status = run_output(
         &installed,
@@ -386,6 +414,20 @@ async fn bridged_run_held_demand_maps_to_busy_record() {
     assert!(final_resp.contains("\"busy\""), "resp: {final_resp}");
     assert!(final_resp.contains("bridge_held"), "resp: {final_resp}");
     assert!(fake.demand_count() >= 1, "fake saw no demand");
+
+    // Plain status polls the bridge for the webmoat entry row. The
+    // fake holds no webmoat entry while idle, so the row prints
+    // none values instead of the old path-only row.
+    let status = run_output(
+        &installed,
+        &["status", "--config", config.to_str().unwrap()],
+    );
+    assert!(status.status.success(), "status must exit 0");
+    let text = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        text.contains("phase=none reason=none retries=none"),
+        "bridge row must come from the poll: {text}"
+    );
 
     let stop = run_output(
         &installed,

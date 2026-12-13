@@ -25,6 +25,7 @@ webmoat-egress = { path = "../../crates/webmoat-egress" }
 webmoat-intake = { path = "../../crates/webmoat-intake" }
 webmoat-queue = { path = "../../crates/webmoat-queue" }
 webmoat-runner = { path = "../../crates/webmoat-runner" }
+webmoat-bridge = { path = "../../crates/webmoat-bridge" }
 webmoat-model = { path = "../../crates/webmoat-model" }
 webmoat-blocklist = { path = "../../crates/webmoat-blocklist" }
 

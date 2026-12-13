@@ -404,11 +404,12 @@ async fn handle_status(
                 "present": snapshot.container_present,
                 "health": snapshot.container_health,
                 "state": snapshot.container_state,
+                "code": snapshot.container_code,
             }),
         ),
         None => (
             Value::Null,
-            json!({"present": false, "health": "unknown", "state": "unknown"}),
+            json!({"present": false, "health": "unknown", "state": "unknown", "code": Value::Null}),
         ),
     };
     Ok(json_ok(json!({

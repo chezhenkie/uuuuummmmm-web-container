@@ -243,6 +243,40 @@ fn root_outside_localappdata(root: &Path) -> bool {
     !root_s.starts_with(&local.to_lowercase())
 }
 
+fn bridge_row(path: &str, entry: Option<&webmoat_bridge::ServiceEntry>, timed_out: bool) -> String {
+    if timed_out {
+        return format!("bridge {path} phase=timeout reason=timeout retries=timeout");
+    }
+    match entry {
+        Some(entry) => format!(
+            "bridge {path} phase={} reason={} retries={}",
+            entry.phase,
+            entry.reason.as_deref().unwrap_or("none"),
+            entry
+                .retries
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "none".to_string())
+        ),
+        None => format!("bridge {path} phase=none reason=none retries=none"),
+    }
+}
+
+async fn poll_bridge_row(path: &str) -> String {
+    let client = match webmoat_bridge::BridgeClient::new(PathBuf::from(path)) {
+        Ok(client) => client,
+        Err(_) => return bridge_row(path, None, true),
+    };
+    let polled = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        client.status_entry("webmoat"),
+    )
+    .await;
+    match polled {
+        Ok(Ok(entry)) => bridge_row(path, entry.as_ref(), false),
+        _ => bridge_row(path, None, true),
+    }
+}
+
 async fn print_status(root: &Path, config_path: &Path) -> i32 {
     let mut resolved = true;
     let mut rows: Vec<String> = Vec::new();
@@ -387,7 +421,12 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
         if present {
             let health = s.pointer("/container/health")?.as_str().unwrap_or("unknown");
             let state = s.pointer("/container/state")?.as_str().unwrap_or("unknown");
-            Some(format!("container present health={health} state={state}"))
+            let code = s
+                .pointer("/container/code")
+                .and_then(serde_json::Value::as_i64)
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "null".to_string());
+            Some(format!("container present health={health} state={state} code={code}"))
         } else {
             Some("container absent".to_string())
         }
@@ -400,7 +439,7 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
         .and_then(|s| s.get("bridgeEndpoint"))
         .and_then(serde_json::Value::as_str);
     match bridge {
-        Some(p) => rows.push(format!("bridge {p} present")),
+        Some(p) => rows.push(poll_bridge_row(p).await),
         None => rows.push("bridge none".to_string()),
     }
 
@@ -575,4 +614,48 @@ fn existing_definition_inputs(root: &Path) -> (PathBuf, String, u64) {
         }
     }
     (root.join("spool"), "http://host.docker.internal:8899".to_string(), template_memory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bridge_row;
+
+    fn entry(phase: &str, reason: Option<&str>, retries: Option<u64>) -> webmoat_bridge::ServiceEntry {
+        webmoat_bridge::ServiceEntry {
+            id: "webmoat".to_string(),
+            phase: phase.to_string(),
+            reason: reason.map(str::to_string),
+            expires_at: None,
+            retries,
+            instance: None,
+            forced: false,
+            probe: None,
+            observed_state: None,
+            exit_code: None,
+        }
+    }
+
+    #[test]
+    fn bridge_row_shows_phase_reason_and_retries() {
+        let row = bridge_row("state/endpoint", Some(&entry("ready", Some("launch"), Some(2))), false);
+        assert_eq!(row, "bridge state/endpoint phase=ready reason=launch retries=2");
+    }
+
+    #[test]
+    fn bridge_row_missing_values_print_none() {
+        let row = bridge_row("state/endpoint", Some(&entry("ready", None, None)), false);
+        assert_eq!(row, "bridge state/endpoint phase=ready reason=none retries=none");
+        assert_eq!(
+            bridge_row("state/endpoint", None, false),
+            "bridge state/endpoint phase=none reason=none retries=none"
+        );
+    }
+
+    #[test]
+    fn bridge_row_timeout_prints_timeout_thrice() {
+        assert_eq!(
+            bridge_row("state/endpoint", None, true),
+            "bridge state/endpoint phase=timeout reason=timeout retries=timeout"
+        );
+    }
 }
