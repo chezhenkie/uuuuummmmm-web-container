@@ -81,9 +81,9 @@ Endpoint body:
   "v": 1,
   "spool": { "path": "spool", "perFileBytes": 16777216 },
   "egress": {
-    "bind": "0.0.0.0:8899",
-    "advertise": "http://192.168.127.1:8899",
-    "allowedSources": ["127.0.0.1/32", "192.168.127.0/24"],
+    "bind": "127.0.0.1:8899",
+    "advertise": "http://host.docker.internal:8899",
+    "allowedSources": ["127.0.0.1/32"],
     "maxTunnels": 64,
     "connectTimeoutMs": 10000,
     "idleTimeoutMs": 60000
@@ -467,7 +467,7 @@ The listener is part of the webmoat process. It is the container's only route ou
 - Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind. On Docker Desktop the bind is `127.0.0.1` and `egress.advertise` is `http://host.docker.internal:<port>`: the container reaches the listener through the Docker Desktop forwarder, which connects from host loopback. On a native Linux Docker host the bind is the container network gateway address in the host kernel and `egress.advertise` names that address. A wildcard bind is allowed where the source check is the boundary; the listener is never the browser-reachable listener. `egress.advertise` is never the source address `egress.allowedSources` should expect.
 - Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list is `127.0.0.1/32` on the Docker Desktop shape (the forwarder connects from loopback) and the container subnet range on a native Linux Docker host.
 - Proxy-only browsing: the browsers and the Playwright services reach the internet only through this listener (definition proxy environment and the Playwright service proxy context), and the container has no usable nameserver (`--dns=127.0.0.1`, empty `/etc/resolv.conf`), so name resolution inside the container fails. The container network (`webmoat-net`) is a regular Docker network created before the first batch as a runtime prerequisite; the project writes no runtime configuration beyond the definition argv. The definition adds `host.docker.internal:host-gateway` so the advertise name resolves in the container on Docker Desktop.
-- Host firewall: the project writes no rule, requests none and never elevates (spec 01 Host network). The Docker Desktop loopback bind raises no prompt and needs no rule. A non-loopback bind raises the Windows per-program prompt for `webmoat.exe`; do not answer it, and remove any prompt-created set elevated with `netsh advfirewall firewall delete rule name="webmoat.exe"`. For a non-loopback bind the only accepted rule is administrator-owned: the installed `webmoat.exe`, TCP only, the egress port, the exact observed source address, edge traversal blocked, with the adapter pin and profile on a physical adapter (no adapter field and profile Any on a Hyper-V switch adapter). The top README carries the operator lines.
+- Host firewall: the project writes no rule, requests none and never elevates (spec 01 Host network). The Docker Desktop loopback bind raises no prompt and needs no rule. A non-loopback bind raises the Windows per-program prompt for `webmoat.exe`; do not answer it, and remove any prompt-created set elevated with `netsh advfirewall firewall delete rule name="webmoat.exe"`. For a non-loopback bind the only accepted rule is administrator-owned: the installed `webmoat.exe`, TCP only, the egress port, the exact observed source address, edge traversal blocked, with the adapter pin on a physical adapter. The top README carries the operator lines.
 - Protocol: HTTP forward proxy. `CONNECT host:port` for HTTPS and absolute-form `GET http://host/path` for plain HTTP. Only ports 80 and 443 and only the `http` and `https` schemes. Anything else is `deny_port` or `deny_scheme`.
 - Batch check: a request without `Proxy-Authorization: Basic base64("batch:<tag>")` is challenged with `407` and `Proxy-Authenticate: Basic realm="webmoat"`; the browser retries with the credentials from the batch file. A wrong batch password value is logged `deny_auth`. The batch password value is compared in constant time against the active batch. When no batch is active, every request is denied.
 - Host check: normalize the requested host (lowercase, strip a trailing dot, punycode), match it against the active batch client's list. Exact entry or `*.suffix` for a subdomain. A miss is `403` and `deny_host`. The host list is the batch client's, never the container's claim and never another client's.
@@ -630,7 +630,7 @@ root C:\Users\user\AppData\Local\webmoat
 config C:\Users\user\AppData\Local\webmoat\config.json ok
 lock C:\Users\user\AppData\Local\webmoat\webmoat.lock pid=1234 alive phase=ready
 endpoint C:\Users\user\AppData\Local\webmoat\endpoint.json port=51234 listening
-listener 0.0.0.0:8899 bound
+listener 127.0.0.1:8899 bound
 spool C:\Users\user\AppData\Local\webmoat\spool in=0 out=0 writable
 queue pending=0 clients=0 batch=none
 container absent

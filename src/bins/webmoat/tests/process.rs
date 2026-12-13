@@ -208,7 +208,7 @@ fn task_admission_and_container_start_failure() {
         "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
     );
     text = text.replace(
-        "\"bind\": \"0.0.0.0:8899\"",
+        "\"bind\": \"127.0.0.1:8899\"",
         &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
     );
     std::fs::write(&config, text).expect("write config");
@@ -334,7 +334,7 @@ async fn bridged_run_held_demand_maps_to_busy_record() {
         "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
     );
     text = text.replace(
-        "\"bind\": \"0.0.0.0:8899\"",
+        "\"bind\": \"127.0.0.1:8899\"",
         &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
     );
     std::fs::write(&config, text).expect("write config");

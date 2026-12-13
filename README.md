@@ -22,16 +22,13 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 
 ## Firewall rule for the egress listener
 
-### *This rule is not an internet inbound rule. This rule is a local container-network inbound rule.*
+On Docker Desktop the egress listener binds loopback: set `egress.bind` to `127.0.0.1:8899` and `egress.advertise` to `http://host.docker.internal:8899`. The container reaches it through the Docker Desktop forwarder, which connects from host loopback, so `egress.allowedSources` is `["127.0.0.1/32"]`, no prompt is raised and no firewall rule is needed. Create the network before the first batch with `docker network create webmoat-net`. The browsers reach the internet only through the listener proxy configuration, and the container has no usable nameserver. The project writes no runtime configuration itself.
 
-webmoat runs the egress listener, and the listener is the container's only route out. Its only intended inbound source is the one container-network source address the host observes, after any guest network address translation. That source is not the host part of `egress.advertise`: `egress.advertise` is the listener address the container dials. `egress.allowedSources` admits only that observed source, so webmoat closes any other source even when a firewall rule passes it.
+The rest of this section is for a non-loopback bind only. webmoat writes no firewall rule, requests none and never elevates. For a non-loopback bind the administrator adds one narrow rule: the installed `webmoat.exe` (Windows) or the container bridge interface (Linux), TCP only, the egress port, the exact observed source address (never the advertise host and never a whole subnet), edge traversal blocked, with the adapter pin on a physical adapter.
 
-Create the egress network before the first batch. The container definition carries `--network webmoat-net` under the webmoat root. Create that network before the first batch with `docker network create webmoat-net`. The browsers reach the internet only through the egress listener proxy configuration, and the container has no usable nameserver. The project writes no runtime configuration itself; creating the network is an operator step.
-No public address is a remote source in this rule, the rule creates no port forward, and edge traversal stays blocked. webmoat writes no firewall rule, requests none and never elevates. On Docker Desktop the listener binds loopback and needs no rule. For a non-loopback bind the administrator adds the one narrow rule in this section, in the same shape as the ntfy tight rule: one program, TCP only, one port, one source address, and edge traversal blocked (with the adapter pin and profile where the adapter carries them; see the Hyper-V switch adapter note below).
+### Linux (non-loopback bind, default-deny firewall only)
 
-### Linux: add the narrow rule only on a host with an active firewall
-
-Linux raises no Windows-style prompt. Many Linux installs run no active host firewall, and on such a host you add nothing. A host that runs ufw, nftables, iptables or firewalld with a default deny on input is different, and the administrator adds the same narrow shape there, with sudo or as root: the container bridge or runtime interface, the exact observed container-network source address as the source, TCP, and the egress port (8899 in the shipped template). The project writes none of these rules on Linux either.
+Many Linux hosts run no active firewall and need nothing. On a host that does, run only the line for its firewall:
 
 ```bash
 nft insert rule inet filter input iifname "<container-interface>" ip saddr <observed-source> tcp dport 8899 accept
@@ -41,35 +38,16 @@ firewall-cmd --permanent --zone=<zone> --add-rich-rule='rule family="ipv4" sourc
 firewall-cmd --reload
 ```
 
-Run only the line for the firewall the host actually runs. nftables and iptables rules are lost on reboot unless the host saves them with its own mechanism, and ufw and firewalld rules persist. Remove a rule with the matching delete command for that firewall and keep the default policy.
+### Windows (non-loopback bind): do not answer the prompt
 
-### Windows: do not answer the prompt
-
-Windows raises its prompt when webmoat listens on a non-loopback address and no inbound rule names `webmoat.exe`. On Docker Desktop bind `127.0.0.1:8899` and set `egress.advertise` to `http://host.docker.internal:8899`; that loopback shape raises no prompt and needs no rule. The shipped template binds `0.0.0.0:8899`, so a non-loopback Windows install can raise the prompt on the first bind.
-
-Do not choose Allow in that prompt. Allow writes broad rules named `webmoat.exe` for TCP and UDP, any local port and any remote address, on the profiles checked in the dialog, and that allow is too broad to leave in place. Do not choose Cancel or Block in that prompt. Cancel or close writes block rules with the same broad scope, and those block rules cut the container path to the egress listener. Leave the prompt unanswered instead, because an unanswered prompt writes no rules, and add the narrow rule below yourself in an elevated shell.
-
-Expect a click either way, because the dialog invites an answer and a user can miss this warning. Allow stores a broad allow set named `webmoat.exe`, and Cancel, Block or the close button stores a broad block set with the same name and scope, and both sets persist across a reboot. When either answer happens, remove the broad allow set or the broad block set in an elevated shell before you add the narrow rule:
+Do not choose Allow, Cancel, Block or close: each writes a broad any-remote rule set named `webmoat.exe` that persists. Leave the prompt unanswered (that writes nothing), remove any prompt-created set in an elevated shell, then add the narrow rule:
 
 ```powershell
 netsh advfirewall firewall delete rule name="webmoat.exe"
-```
-
-Run that delete line even when webmoat never showed a prompt to you. Windows answers `No rules match the specified criteria.` when no broad set exists, and that answer means the machine is already clean.
-
-Run this one line in an elevated PowerShell:
-
-```powershell
 New-NetFirewallRule -DisplayName "webmoat-egress" -Direction Inbound -Action Allow -Program "<webmoat-root>\webmoat.exe" -Protocol TCP -LocalPort 8899 -RemoteAddress <observed-source> -InterfaceAlias "<adapter>" -Profile <adapter-profile> -EdgeTraversalPolicy Block -Enabled True
 ```
 
-Replace each placeholder before you run the line. `<webmoat-root>` is the installed webmoat root folder, so `<webmoat-root>\webmoat.exe` is the installed webmoat program. `<observed-source>` is the exact source address the host observes from the container network; it is not the advertise host and never the container subnet. On Docker Desktop the forwarder connects from host loopback, so the observed source is `127.0.0.1` and that loopback shape needs no rule; this line is for non-loopback binds. `<adapter>` is the Windows adapter that the advertise host belongs to.
-`<adapter-profile>` is the network profile that the adapter is in, and `Get-NetConnectionProfile -InterfaceAlias "<adapter>"` reports it. A Hyper-V switch adapter such as `vEthernet (WSL (Hyper-V firewall))` carries no connection profile, and traffic from the virtual machine does not match the host interface alias there: on such an adapter omit `-InterfaceAlias` entirely and use `-Profile Any`. The program, port and source pins still scope the rule. On a physical adapter keep `-InterfaceAlias "<adapter>"` and that adapter's profile. Port 8899 is the shipped template port, so use the `egress.advertise` port from the config when the config changes it.
-A wrong profile or a wrong adapter means the rule does not match, so the prompt can return and the container still cannot connect. Never replace `<observed-source>` with any address, a public address or a whole public range.
-
-Run the delete line above after any Allow, Cancel, Block or close-button answer. Rely on the narrow rule only after that delete line has run, because the broad set and the narrow rule must never stand together.
-
-Verify the narrow rule with `Get-NetFirewallRule -DisplayName "webmoat-egress"`, and remove it with `Remove-NetFirewallRule -DisplayName "webmoat-egress"` in an elevated shell.
+`<observed-source>` is the exact source address the host observes from the container network; `<adapter>` is the adapter the advertise host belongs to and `<adapter-profile>` its network profile. On a Hyper-V switch adapter omit `-InterfaceAlias` and use `-Profile Any`. Use the `egress.advertise` port from the config when it is not 8899. Verify with `Get-NetFirewallRule -DisplayName "webmoat-egress"` and remove it with `Remove-NetFirewallRule -DisplayName "webmoat-egress"`.
 
 ## Checks
 

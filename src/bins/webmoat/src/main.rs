@@ -510,8 +510,8 @@ fn template_config() -> String {
         "v": 1,
         "spool": {"path": "spool", "perFileBytes": 16777216},
         "egress": {
-            "bind": "0.0.0.0:8899",
-            "advertise": "http://127.0.0.1:8899",
+            "bind": "127.0.0.1:8899",
+            "advertise": "http://host.docker.internal:8899",
             "allowedSources": ["127.0.0.1/32"],
             "maxTunnels": 64,
             "connectTimeoutMs": 10000,
@@ -566,7 +566,7 @@ fn existing_definition_inputs(root: &Path) -> (PathBuf, String, u64) {
             let advertise = value
                 .pointer("/egress/advertise")
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or("http://127.0.0.1:8899");
+                .unwrap_or("http://host.docker.internal:8899");
             let memory_mib = value
                 .pointer("/container/memoryMiB")
                 .and_then(serde_json::Value::as_u64)
@@ -574,5 +574,5 @@ fn existing_definition_inputs(root: &Path) -> (PathBuf, String, u64) {
             return (root.join(spool_rel), advertise.to_string(), memory_mib);
         }
     }
-    (root.join("spool"), "http://127.0.0.1:8899".to_string(), template_memory)
+    (root.join("spool"), "http://host.docker.internal:8899".to_string(), template_memory)
 }
