@@ -79,7 +79,7 @@ mini list carries a smaller feed set.
 Measured in this repo on 2026-12-12 copies, one-core, 300000
 lookups: medium parses 262,879 accepted rules to 262,879 domains
 in 86.9 ms at 121.7 ns per lookup; mini parses 128,509 to 128,509
-in 38.9 ms at 131.8 ns. Full rows are in PERF.md for the medium
+in 38.9 ms at 131.8 ns. Full rows are in `src/crates/webmoat-blocklist/PERF.md` for the medium
 entry that ships.
 
 ## Verdicts

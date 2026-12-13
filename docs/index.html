@@ -467,7 +467,7 @@
       <h2>supervision: bridged mode</h2>
     </div>
     <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay. Before webmoat starts the bridge decides allow or forbid for the webmoat container; the gate form is open bridge-side and no gate client exists here. The Docker host prerequisite runs as bridge configuration before the first container dependent, and a repeated demand while a batch is active returns the current phase without rerunning the start.
-    Status at 2026-12-12: the webmoat bridge line client is built fake-first; the real-bridge run is pending the bridge loader, and no gate client exists here.</p>
+    Status at 2026-12-12: the webmoat bridge line client is built fake-first; the real-bridge run is pending the bridge loader, and no gate client exists here. The Docker image rebuild and smoke gate are pending; the earlier container evidence ran under the previous runtime.</p>
     <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -651,7 +651,7 @@
     <div class="head">
       <h2>the code</h2>
     </div>
-    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-wire</code> is the contract: the task envelope and record types both sides must read the same way.</p>
+    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-wire</code> is the contract: the task JSON body and record types both sides must read the same way.</p>
     <p><code>webmoat-screen</code> is separate because screening stays deterministic and never calls a model.</p>
   </section>
 
@@ -702,7 +702,7 @@
       <text class="d" x="356" y="244">OpenAI-compatible</text>
 
       <rect class="card" x="40" y="274" width="440" height="40" rx="3"/>
-      <text class="t" x="56" y="298">packet + record</text>
+      <text class="t" x="56" y="298">screened object + record</text>
       <text class="d" x="200" y="298">wire types and caps</text>
 
       <rect class="card" x="560" y="30" width="460" height="300" rx="6"/>
@@ -747,7 +747,7 @@
 
       <rect class="focus" x="540" y="420" width="200" height="56" rx="3"/>
       <text class="t" x="556" y="442">webstack-wire</text>
-      <text class="d" x="556" y="460">envelope, record</text>
+      <text class="d" x="556" y="460">task body, record</text>
 
       <rect class="card" x="760" y="420" width="240" height="56" rx="3"/>
       <text class="t" x="776" y="442">webstack-definition</text>
@@ -795,7 +795,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">gatehouse to webmoat</td>
           <td style="padding:8px 10px 8px 0">loopback JSON</td>
-          <td style="padding:8px 0">Task envelope, task state and record; <code>/v1/tasks</code>.</td>
+          <td style="padding:8px 0">Task JSON body, task state and record; <code>/v1/tasks</code>.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">operator to either binary</td>

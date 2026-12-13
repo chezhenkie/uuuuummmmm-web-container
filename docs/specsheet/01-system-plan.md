@@ -20,11 +20,11 @@ In bridged mode the bridge supervises it as a managed child carrying no expiry o
 The agents sit outside both, behind `gatehouse`. `gatehouse` is the MCP entry: it authenticates each client's bearer token, admits and tracks tasks, and forwards work directly to webmoat over loopback in both modes. Nothing in the request or the reply names a container, a proxy or a bridge.
 
 The bridge supervises webmoat and the container in bridged mode, and owns each process idle stop and the container's maximum lifetime. The batch cap is webmoat's. The bridge starts or replaces the container when webmoat demands one; webmoat itself starts in bridged mode only on the `bridge:web` lane ask, first in the start order in the next section, and no project outside this group of programs sends that ask. Start, health and restart follow the service rules.
-A start request through the bridge `wake` action is distinct from operator start and demand where a start is defined: it starts the service and its dependencies in order, never resets the crash budget, and a held or exhausted service passes back as an MCP error.
+A start request through the bridge `wake` action is distinct from operator start and demand where a start is defined: it starts the service and its dependencies in order, never resets the crash budget, and a held or exhausted wake start passes back as an MCP error to the asking tool, before any task exists; a held or exhausted demand for a batch is different and returns as a done `busy` record (Verification below).
 
 This plan is the authority for who runs the egress listener: webmoat runs the listener, the listener is one process, there is no separate egress service, and there is no egress component inside the container.
 
-The container's network rules allow exactly one destination: webmoat's egress listener on the host. Direct connections to ports 80 and 443 are dropped, the container runs no resolver, and every request carries its host name to the listener. Normal browsing inside the container works because the listener carries it; anything that tries to leave by another path fails.
+The container network allows exactly one destination: webmoat's egress listener on the host. Direct connections to ports 80 and 443 have no route, the container runs no resolver, and every request carries its host name to the listener. Normal browsing inside the container works because the listener carries it; anything that tries to leave by another path fails.
 
 The listener can serve other authenticated clients with their own host lists. `gatehouse` identifies the client from its token and passes the client id unchanged to webmoat. Per-client host lists live in webmoat's config, keyed by client id, and `gatehouse` never sends or applies one. One listener means one log and one place to watch, and the container keeps no route out of its own.
 
@@ -34,7 +34,8 @@ Agents do not call webmoat. The agent reaches `gatehouse`; `gatehouse` calls web
 Webmoat carries no expiry of its own in bridged mode, and `gatehouse` is on-demand only with `idleAfterMs` 900000 as the whole-group idle stop: the bridge starts it on a wake and shuts the container, webmoat and gatehouse down together when the idle stop expires. It retries a refused submit once and polls a running task until its record is cached, so a stop does not lose the result. Its listeners are loopback or the container network, never browser-facing, so no listener rule forces an intermediary.
 
 The bridge is the only boot process in bridged mode: the OS starts the bridge and nothing else. The bridge starts the relay program first, and every other service (container, webmoat, gatehouse) is an on-demand service: stopped by default, started on demand under its definition policy, and shut down by the bridge when its time expires.
-The first web ask starts webmoat, gatehouse and the container and is the initial web ask: the agent tool posts a `bridge:web` request through the relay sending paths, the bridge polls the queue of asks inside the relay program and decides, then starts webmoat, gatehouse and the container, telling the agent to hold on while it starts (these programs on a sleeping peer add Wake-on-LAN and a peer-bridge start, and the agent is told it will take a while) before the final answer saying both programs are ready on the relay sending path; the task itself then runs agent to `gatehouse` to webmoat directly. The queue entry for an ask itself starts webmoat, gatehouse and the container and no relay wake is recorded for it.
+The first web ask starts webmoat, gatehouse and the container and is the initial web ask: the agent tool posts a `bridge:web` request through the relay sending paths, the bridge polls the queue of asks inside the relay program and decides, then starts webmoat, gatehouse and the container, telling the agent to hold on while it starts (these programs on a sleeping peer add Wake-on-LAN and a peer-bridge start, and the agent is told it will take a while) before the final answer saying both programs are ready on the relay sending path; the task itself then runs agent to `gatehouse` to webmoat directly.
+The queue entry for an ask itself starts webmoat, gatehouse and the container and no relay wake is recorded for it.
 Interim progress answers are repeated answer JSON objects carrying the spontaneous request id in `reply` with status-only args (no ETA in the sleeping-peer case), throttled by the bridge because each arrives as a prompt delivery; only the final answer saying both programs are ready, or a refusal answer releases the agent, the queue entry for an ask is acked only after that final answer is successfully delivered, and a bridge refusal starts nothing. The bridge starts webmoat first, waits for lock phase `ready`, then starts gatehouse and waits for lock phase `ready`, before the final answer saying both programs are ready.
 The whole-group idle stop is gatehouse `idleAfterMs` 900000 counting from the last bridge-visible activity (bridge starting webmoat and gatehouse, webmoat demand, release or status line); webmoat has no expiry of its own, and after expiry the next episode starts again with a `bridge:web` ask. A child may start its own subprocess only as a declared exception (the relay starts its native ntfy child; webmoat drives the container commands; a client spawns the stdio shim), never as a second boot path. Start order where a start is defined: webmoat starts before gatehouse, webmoat starts before the container, and the container starts only at the demand edge after webmoat's listener is bound.
 Stop runs in reverse: the container is released first, then webmoat stops, then gatehouse.
@@ -89,14 +90,14 @@ Firecrawl returns rendered text or Markdown; webmoat screens it.
 
 ## Network behaviour
 
-Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener. Firecrawl, Playwright and the browsers are configured with its address and cannot connect without it, because the container's network rules drop their direct attempts.
+Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener. Firecrawl, Playwright and the browsers are configured with its address and cannot connect without it, because their direct attempts have no route on the internal container network.
 
 The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client, keyed by the authenticated client id: the container's holds the scraping targets and nothing else, while another client has its own list. `gatehouse` passes the client id unchanged and never sends or applies a host list. Package registries belong to the build, which runs under its own network policy and is not part of the runtime list; the running container needs no apt, npm or release host.
 A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
 
 Name resolution: the container has no local resolver and no usable nameserver. Its `/etc/resolv.conf` lists none (the definition dns setting keeps host nameservers out), Chromium runs with DNS over HTTPS disabled and no host-resolver rule (the pinned build fails IP-literal resolution under that rule), and both engines run only with the Playwright service proxy context. Names therefore travel in the request to the listener, which resolves them on the host. A program that insists on resolving locally fails, and nothing falls back to a second path.
 
-For this container the listener applies destination policy and nothing more. It does not read page bodies; the screen that reads them runs in webmoat on the returned bytes, where it can attach warnings to a packet.
+For this container the listener applies destination policy and nothing more. It does not read page bodies; the screen that reads them runs in webmoat on the returned bytes, where it can attach warnings to the screened JSON object.
 
 No TLS interception. The listener tunnels HTTPS after checking the target host name, so it sees names and byte counts, not page content. Screening happens on the returned bytes inside webmoat. Terminating TLS would break certificate pinning and place the listener inside the trust boundary of every site, which is a poor trade for content it already receives in clear form.
 
@@ -107,14 +108,15 @@ Inbound traffic: nothing is published from the container. It reaches out through
 This group of programs owns no browser-facing endpoint. webmoat does not own a host-facing listener: its task and control endpoints are loopback, and its egress listener belongs to the container network. The Firecrawl container publishes nothing. `gatehouse`'s MCP listener is local by default; a remote bind is an agent-facing option, not reachable from a browser.
 
 Host network switching follows the ntfy standard for whichever project owns a browser-facing listener; this group of programs owns none and performs no switch. One profile record holds `active` and a list of `direct` or `proxy` profiles. A switch writes only `active` in that record; the owning project rebinds and its application does not restart. A direct profile binds every usable address of the interface, IPv4 first then IPv6; a proxy profile leaves the public listener to the VPN client and forwards to the loopback listener. This project writes no route, portproxy row, firewall rule, task or service, and never elevates.
-A failed profile is reported unhealthy and never falls back. The host firewall follows ntfy spec 14: this project writes no rule, requests none and depends on none. The Windows per-program prompt belongs to the binary that owns a non-loopback listener: in this group of programs `gatehouse` under a non-loopback MCP bind, and webmoat under a Windows adapter egress bind. The operator leaves the prompt unanswered and deletes any prompt-created set elevated with `netsh advfirewall firewall delete rule name="<binary>"`, never leaving a prompt-created set in place, because Allow writes wide any-remote rules and Cancel, Block or close writes block rules that override the peer allowance and cut the path.
+A failed profile is reported unhealthy and never falls back. The host firewall follows ntfy spec 14: this project writes no rule, requests none and depends on none. The Windows per-program prompt belongs to the binary that owns a non-loopback listener: in this group of programs `gatehouse` under a non-loopback MCP bind, and webmoat under a Windows adapter egress bind.
+The operator leaves the prompt unanswered and deletes any prompt-created set elevated with `netsh advfirewall firewall delete rule name="<binary>"`, never leaving a prompt-created set in place, because Allow writes wide any-remote rules and Cancel, Block or close writes block rules that override the peer allowance and cut the path.
 The only accepted rule is administrator-owned and never applied by the project: program, TCP, the listener port, the exact peer address or the exact observed container-network source address, the adapter pin and profile on a physical adapter (no adapter field and profile Any on a Hyper-V switch adapter, where virtual-machine traffic does not match the host interface alias), with no edge traversal. A LAN direct profile is blocked on a Public profile without an allow and admits every LAN peer that can reach the host with one, so the default record is VPN-only, LAN is opt-in and a proxy profile is the guaranteed path.
 
 The full standards are `ntfy-proj/docs/specsheet/13-network-vpn-switching.md` and `14-security-firewall.md`.
 
 ## Content pipeline
 
-Firecrawl fetches the page inside the container and writes its content to the spool. webmoat cleans, screens and packages that content into a packet. The packet stays internal to webmoat; the agent receives a short answer record, never a page. Screening is deterministic and never makes a model call.
+Firecrawl fetches the page inside the container and writes its content to the spool. webmoat cleans, screens and packages that content into the screened JSON object. The screened JSON object stays internal to webmoat; the agent receives a short answer record, never a page. Screening is deterministic and never makes a model call.
 
 Screening, in order:
 
@@ -146,10 +148,10 @@ The agent-facing result is separate. `gatehouse` holds it in memory until read, 
 No screen detects every injected instruction. The design assumes some hostile text arrives and limits what it can do.
 
 1. No agent sits inside the container, so fetched text cannot issue an instruction to anything with tools.
-2. The screen marks suspicious content and keeps its flags attached to the packet through the whole pipeline, so webmoat can withhold or downgrade a result whose source carried warnings.
+2. The screen marks suspicious content and keeps its flags attached to the screened JSON object through the whole pipeline, so webmoat can withhold or downgrade a result whose source carried warnings.
 3. The screen is a filter with a measured miss rate, not a certificate. The fixture set in the verification section exists to keep that rate visible.
 4. The listener bounds destinations, which makes exfiltration a matter of reaching an allowlisted host rather than any host.
-5. The agent's prompt marks fetched text as data, and the record keeps the answer, quotations and warnings apart, so an instruction cannot masquerade as metadata. The packet itself stays inside webmoat.
+5. The agent's prompt marks fetched text as data, and the record keeps the answer, quotations and warnings apart, so an instruction cannot masquerade as metadata. The screened JSON object itself stays inside webmoat.
 
 ## Runtime isolation
 
@@ -230,7 +232,7 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 
 ## Verification checklist
 
-- A direct connection from inside the container to a public address fails, and the log shows the drop.
+- A direct connection from inside the container to a public address fails: there is no route to it.
 - A request for an allowlisted host succeeds through the listener.
 - A request for an unlisted host fails with the name recorded.
 - The listener serves a second client under a different host list, and the container's list stays narrower than that client's.
@@ -256,10 +258,11 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 - In standalone `gatehouse` reaches webmoat over loopback with no bridge.
 - A managed root has no autostart, `ensure` reports `managed`, and the bridge starts `run` directly; a standalone root still starts through the service manager or the ensure command.
 - The installer writes its `bridge/` definitions and prints the path; the operator registers it and a duplicate id is refused.
-- The image builds twice from the same pins, with the dated snapshot and the fixed timestamp flags, and yields the same digest.
+- The image builds twice from the same pins, with the dated snapshot and the fixed timestamp flags, and yields the same digest (proven under the previous runtime; the Docker builds owe the same evidence).
 
 ## Open items
 
-The deferred items are recorded with the responsible project named in PHASE-0-DISCUSSION.md step 8: the undecided gate decision format and client identity and the undecided JSON hash fields stay open bridge-side and block only the phase 6 gate client and the hash fields; screen severities stay at v1 until a broader corpus changes them with a new baseline, quota values stay at the spec defaults (kept through the Phase 5 check run, unchanged) and parallel pages wait on further measurements, service trimming measured and landed in spec 04 and the three image proofs proven at the Phase 3 build, and a multi-user service token stays open here with loopback same-user authentication in v1.
+The deferred items are recorded with the responsible project named in PHASE-0-DISCUSSION.md step 8: the undecided gate decision format and client identity and the undecided JSON hash fields stay open bridge-side and block only the phase 6 gate client and the hash fields;
+screen severities stay at v1 until a broader corpus changes them with a new baseline, quota values stay at the spec defaults (kept through the Phase 5 check run, unchanged) and parallel pages wait on further measurements, service trimming measured and landed in spec 04 and the three image proofs from the Phase 3 build under the previous runtime (Docker rebuild pending), and a multi-user service token stays open here with loopback same-user authentication in v1.
 Names, install layout, the crate split, the common process shape, the two contracts, the container interface, supervision and bridge-facing work and the build sequence are decided in PHASE-0-DISCUSSION.md steps 1 to 9, Phase 0 is closed, and the decisions are integrated into specs 01 to 06. `docs/specsheet/04-firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the build smoke test writes PNGs.
 The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `02-webmoat.md`, `03-gatehouse.md` and `06-prompt-injection-defense.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md`; bridge spec 10 is the relay control line only and adds no route to this group of programs.

@@ -1,6 +1,6 @@
 # 03-gatehouse.md - gatehouse specification
 
-Status: design specification. Phase 1 startup commands and lock and endpoint handling and the gatehouse half of Phase 2 are built (root, lock, endpoint, strict config, status, stop, ensure, installer, token store and token CLI, MCP ask and result over rmcp in stateless JSON mode, the forward client, task records and the read-once result cache, admission mapping, quotas, cancel, and the stdio shim), and the Phase 5 standalone-roundtrip runner proves the MCP chain end to end on the real image. This document is the normative home for gatehouse.
+Status: design specification. Phase 1 startup commands and lock and endpoint handling and the gatehouse half of Phase 2 are built (root, lock, endpoint, strict config, status, stop, ensure, installer, token store and token CLI, MCP ask and result over rmcp in stateless JSON mode, the forward client, task records and the read-once result cache, admission mapping, quotas, cancel, and the stdio shim), and the Phase 5 standalone-roundtrip runner proved the MCP chain end to end on the real image under the previous runtime (Docker gate pending). This document is the normative home for gatehouse.
 `01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task JSON body, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
 `gatehouse` is the decided name. The bridge spec 02 definition carries the same name.
 
@@ -256,7 +256,7 @@ The MCP listener is a fixed port from `config.mcp`, separate from the control en
 - The listener binds `mcp.bind`. Remote clients need `0.0.0.0` and a private link or a TLS terminator; gatehouse terminates no TLS and sets no CORS headers. It is an agent-facing listener, not a browser-facing one.
 - Gatehouse-mcp uses the rmcp SDK streamable HTTP server transport in stateless JSON response mode. Bearer token check, body cap, connection cap, and rate limits run before the SDK handler. The protocol negotiation rows in the table below are amended only where rmcp negotiation differs, proven by interop tests against agent clients in phase 2. Tool names and schemas do not change.
   Phase 2 interop evidence (raw JSON-RPC probes in the gatehouse-mcp and gatehouse process tests): the server supports protocol versions up to 2025-06-18 and answers an unsupported requested version with 2025-06-18; no session id is issued; GET and DELETE answer 405; an unknown method answers -32601 and an unknown tool answers -32602; a tool/schema failure answers a tool error with `invalid`. RMCP answers 406 when no Accept header arrives, so the gate defaults a missing Accept to `application/json, text/event-stream` before the SDK handler and gatehouse answers JSON.
-  A live chain of both real binaries over raw JSON-RPC returned a record in the webmoat Phase 2 evidence run; the Phase 5 standalone-roundtrip runner drives both real binaries on the real container image over HTTP with a minted bearer token and through a spawned `gatehouse mcp` stdio shim (initialize, tools/list, ask returning the running task id, result polling to the record, read-once), the spawned-client path agent clients use.
+  A live chain of both real binaries over raw JSON-RPC returned a record in the webmoat Phase 2 evidence run; the Phase 5 standalone-roundtrip runner drove both real binaries on the real container image under the previous runtime over HTTP (Docker gate pending) with a minted bearer token and through a spawned `gatehouse mcp` stdio shim (initialize, tools/list, ask returning the running task id, result polling to the record, read-once), the spawned-client path agent clients use.
 - Rate limit: `mcp.requestsPerMinutePerClient` and `mcp.maxInFlightPerClient` per client; over the limit returns 429 with `Retry-After: 1`. The connection cap is `mcp.maxConnections`; above it the listener refuses the connection.
 - Timeouts: request read 10 s; `ask` handler up to `task.askWaitMs` plus 5 s; other tool calls 10 s. The client's own execution timeout is not the queue budget; the task id path removes that dependency.
 
@@ -323,7 +323,7 @@ Tools:
 1. Authenticate the token and map it to the client id.
 2. Validate `query`, `urls` and `engine` against the tool schema and gatehouse caps. A bad shape is a tool error `invalid`.
 3. Mint a task id: 16 lowercase hex from OS randomness, checked against the metadata for a collision.
-4. Build the webmoat envelope: `v 1`, `taskId`, `client`, `query`, `urls`, `engine`, `budget` from `task.bodyBytes` and `task.answerTokens`, `deadlineMs` from `task.deadlineMs`, `schema: "record-v1"`, `createdAt` now.
+4. Build the webmoat task JSON body: `v 1`, `taskId`, `client`, `query`, `urls`, `engine`, `budget` from `task.bodyBytes` and `task.answerTokens`, `deadlineMs` from `task.deadlineMs`, `schema: "record-v1"`, `createdAt` now.
 5. Persist metadata `queued`, then POST `/v1/tasks` to the forward target with a 5000 ms timeout.
 6. On 202, persist metadata `running` and poll `GET /v1/tasks/{id}` every `task.pollMs` up to `task.askWaitMs`.
 7. On a done record, fetch it, cache it, mark metadata `done` with the outcome and `read: true`, and return it. The record is consumed.
@@ -352,7 +352,7 @@ Tools:
 | 401 | tool error `internal` | `lost`, reason `auth` |
 | 5xx, refused connection, timeout | tool error `unavailable` | `lost`, reason `forward` |
 
-A 400 means gatehouse built an envelope webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. webmoat's 429 `busy` is an MCP error, because the task never entered the queue. A held or exhausted bridge demand in bridged mode arrives instead as a done `busy` record (spec 02 outcome codes) and returns as a record, never as an admission refusal.
+A 400 means gatehouse built a task JSON body webmoat rejected; it is a contract error, not a client error, and the task is marked `lost` with reason `forward`. webmoat's 429 `busy` is an MCP error, because the task never entered the queue. A held or exhausted bridge demand in bridged mode arrives instead as a done `busy` record (spec 02 outcome codes) and returns as a record, never as an admission refusal.
 A refused admission from the client's side has no record; the metadata is marked `done` with `read: true`, so `result` reports `consumed` rather than a loss.
 
 ### Forward client
@@ -360,7 +360,7 @@ A refused admission from the client's side has no record; the metadata is marked
 - Read `forward.webmoatEndpoint` (webmoat's `endpoint.json`) for `pid` and `port`, use `http://127.0.0.1:<port>`, in both modes. The task routes are loopback-trusted; gatehouse reads only the port and never the control token.
 - Response bodies are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection, a timeout, or a missing endpoint re-reads the endpoint file and retries once. The pid is read with the port, but no pid comparison is made; no generation is present on these files.
-- Gatehouse passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token. Gatehouse validates task JSON body fields and types and caps only; URL normalization and host rejection are webmoat task-receiving rules settled in step 5.
+- Gatehouse passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token. Gatehouse validates task JSON body fields and types and caps only; URL normalization and host rejection are webmoat receiving-task rules settled in spec 02 section 5.
 - No other project implements any part of this client: there is no forwarding endpoint, task-id pass-through duty or start-request trigger outside webmoat and gatehouse, in either mode.
 
 ### cancel
@@ -508,7 +508,7 @@ The bridge-to-sibling operating-data exchange (systems, GPU, provider, token and
 - A valid token maps to its client; a missing, wrong, revoked or malformed token gets 401; a second client cannot read the first client's task.
 - `initialize` returns the server info and tools capability; `tools/list` returns `ask` and `result`; `ping` answers; an unknown method is `-32601`; a malformed `tools/call` envelope is `-32602` and an argument that fails the tool schema is a tool result with `invalid`.
 - The MCP body cap, connection cap and per-client rate limit hold; the control endpoint and the MCP port are separate; the bridge never reads the control token.
-- `ask` validates and clamps, mints one task id, persists metadata, forwards the envelope, polls to the wait, and returns the record or the id and state.
+- `ask` validates and clamps, mints one task id, persists metadata, forwards the task JSON body, polls to the wait, and returns the record or the id and state.
 - `result` returns a fetched record once, then `not_found` `consumed`; a running task returns its state; an unknown id is `not_found`.
 - A webmoat `host_denied` is a tool error with `deniedHosts`; a `busy` is a tool error with `retryAfterMs`; a webmoat record with `refused_screen` or `failed` is a successful tool result.
 - Forwarding reaches webmoat over loopback in both modes; gatehouse never calls the bridge or a container runtime.
@@ -532,6 +532,6 @@ The bridge-to-sibling operating-data exchange (systems, GPU, provider, token and
 - How webmoat starts in bridged mode is decided in step 7 (PHASE-0-DISCUSSION.md): the bridge starts webmoat first on a `bridge:web` ask, waits for lock phase `ready`, then starts gatehouse, with no dependencies field on either definition. This gatehouse is not a start requester and reads no bridge endpoint.
 - Rate-limit and in-flight values: 60 requests per minute and 4 in flight are the initial values built in Phase 2 and kept since; fixing them by spec change waits on measured evidence (step 8.4).
 - Per-client budget and deadline overrides. v1 uses one global task budget; webmoat clamps.
-- MCP protocol negotiation follows the rmcp SDK versions gatehouse-mcp supports (up to 2025-06-18 in the Phase 2 build, proven by raw JSON-RPC interop probes and by the Phase 5 standalone runner's spawned-shim drive against the real image), and remote TLS. Gatehouse answers plain HTTP behind a private link or a terminator.
+- MCP protocol negotiation follows the rmcp SDK versions gatehouse-mcp supports (up to 2025-06-18 in the Phase 2 build, proven by raw JSON-RPC interop probes and by the Phase 5 standalone runner's spawned-shim drive against the real image under the previous runtime, Docker gate pending), and remote TLS. Gatehouse answers plain HTTP behind a private link or a terminator.
 - A daily quota. Task queue quotas stay in webmoat; no daily counter is defined here.
 - The `local` client's host list in webmoat's config, settled with the webmoat contract in step 5. Shim token provisioning is decided in step 4: mint or rotate the shim client with `--out` to the shim file, and the shim re-reads it on every `tools/call`.

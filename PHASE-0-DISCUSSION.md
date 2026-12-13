@@ -2,7 +2,8 @@
 
 Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building started at Phase 1 in BUILD-PLAN.md.
 
-Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12; the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: pending the Docker rebuild (no digest pinned until the Docker builds give one). Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
+Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built and the Phase 5 gate passed on 2026-12-12 under the previous runtime (superseded by the Docker-only change since; the Docker rebuild and gate are pending); the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run is pending the bridge loader (task 12), and the gate client (task 13) and hash fields (task 14) remain blocked bridge-side. Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: pending the Docker rebuild (no digest pinned until the Docker builds give one).
+Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
 
 ## How we use this document
 

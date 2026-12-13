@@ -6,7 +6,7 @@ Phase 2 implementation note: the crate uses the unicode-normalization crate (ver
 
 ## Screening
 
-Screening is deterministic code in its own crate. The crate uses scraper on html5ever for the rendered DOM, unicode-normalization for the NFKC and marks-removed copies, a finite hand-built confusable table for the skeleton copy (generated property and skeleton tables pinned to one named Unicode version are Phase 4 precision work), and the regex crate with one compiled set per class. No backtracking regex engine is used. It never calls a model, never fetches and never writes the packet to disk. Any internal screen error completes the task `failed` with reason `screen`; unscreened text is never passed onward.
+Screening is deterministic code in its own crate. The crate uses scraper on html5ever for the rendered DOM, unicode-normalization for the NFKC and marks-removed copies, a finite hand-built confusable table for the skeleton copy (generated property and skeleton tables pinned to one named Unicode version are Phase 4 precision work), and the regex crate with one compiled set per class. No backtracking regex engine is used. It never calls a model, never fetches and never writes the screened JSON object to disk. Any internal screen error completes the task `failed` with reason `screen`; unscreened text is never passed onward.
 
 Stages, in order:
 
