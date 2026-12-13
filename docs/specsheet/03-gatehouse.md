@@ -1,7 +1,7 @@
 # 03-gatehouse.md - gatehouse specification
 
-Status: design specification. Phase 1 process form and the gatehouse half of Phase 2 are built (root, lock, endpoint, strict config, status, stop, ensure, installer, token store and token CLI, MCP ask and result over rmcp in stateless JSON mode, the forward client, task records and the read-once result cache, admission mapping, quotas, cancel, and the stdio shim), and the Phase 5 standalone-roundtrip runner proves the MCP chain end to end on the real image. This document is the normative home for gatehouse.
-`01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task envelope, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
+Status: design specification. Phase 1 startup commands and lock and endpoint handling and the gatehouse half of Phase 2 are built (root, lock, endpoint, strict config, status, stop, ensure, installer, token store and token CLI, MCP ask and result over rmcp in stateless JSON mode, the forward client, task records and the read-once result cache, admission mapping, quotas, cancel, and the stdio shim), and the Phase 5 standalone-roundtrip runner proves the MCP chain end to end on the real image. This document is the normative home for gatehouse.
+`01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task JSON body, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
 `gatehouse` is the decided name. The bridge spec 02 definition carries the same name.
 
 ## 1. Place in the stack
@@ -17,10 +17,10 @@ Gatehouse is the MCP entry above webmoat. It authenticates each client's bearer 
 | result cache and read-once delivery | browser-facing services of any sibling project |
 | lock, status, local control endpoint | the MCP model keys |
 
-The chain in both modes is agent to gatehouse (MCP) to webmoat over loopback, then to the Firecrawl container, which runs on Docker. Gatehouse never calls the bridge, never runs a container runtime and never reads webmoat's control token. No project outside this stack sits in the chain or sends start requests for it; webmoat starts in bridged mode only on the `bridge:web` lane ask, first in the start order, and gatehouse reads no bridge endpoint and is not a start requester.
+The chain in both modes is agent to gatehouse (MCP) to webmoat over loopback, then to the Firecrawl container, which runs on Docker. Gatehouse never calls the bridge, never runs a container runtime and never reads webmoat's control token. No project outside this group of programs sits in the chain or sends start requests for it; webmoat starts in bridged mode only on the `bridge:web` lane ask, first in the start order, and gatehouse reads no bridge endpoint and is not a start requester.
 
-In bridged mode the bridge is the only boot process and parent of the environment, and gatehouse is an on-demand TTL service exactly like webmoat and the container: stopped by default, started on demand under its definition policy, and shut down by the bridge when its time expires. The first web ask starts the whole stack and is not gatehouse's doing: the agent's initial web ask reaches the bridge through the relay lane (`bridge:web`), the bridge starts webmoat first, waits for its lock phase `ready`, then starts gatehouse and waits for lock phase `ready`, before answering on the lane, and the task then arrives here over MCP.
-This gatehouse itself never calls the bridge and reads no bridge endpoint. Gatehouse `idleAfterMs` is 900000, the whole-stack TTL counting from the last bridge-visible activity (stack start, webmoat demand, release or status line): at expiry the bridge shuts down the container, webmoat and gatehouse alike, and the next episode starts again with a `bridge:web` lane ask. Webmoat carries no expiry of its own. It has no dependency on webmoat readiness: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` command starts it.
+In bridged mode the bridge is the only boot process and parent of the environment, and gatehouse is an on-demand service exactly like webmoat and the container: stopped by default, started on demand under its definition policy, and shut down by the bridge when its time expires. The first web ask starts webmoat, gatehouse and the container and is not gatehouse's doing: the agent's initial web ask reaches the bridge through the relay sending paths (`bridge:web`), the bridge starts webmoat first, waits for its lock phase `ready`, then starts gatehouse and waits for lock phase `ready`, before answering on the lane, and the task then arrives here over MCP.
+This gatehouse itself never calls the bridge and reads no bridge endpoint. Gatehouse `idleAfterMs` is 900000, the whole-group idle stop counting from the last bridge-visible activity (bridge starting webmoat and gatehouse, webmoat demand, release or status line): at expiry the bridge shuts down the container, webmoat and gatehouse alike, and the next episode starts again with a `bridge:web` lane ask. Webmoat carries no expiry of its own. It has no dependency on webmoat readiness: it retries the submit once on a refused connection. In standalone the OS service manager or the five-minute `ensure` command starts it.
 
 ## 2. Root and files
 
@@ -29,7 +29,7 @@ Root resolution: `GATEHOUSE_HOME`, else `%LOCALAPPDATA%\gatehouse` on Windows an
 | path | purpose |
 |---|---|
 | `config.json` | strict config; installer writes once |
-| `tokens.json` | hashed client tokens, `0600`, owner-only |
+| `tokens.json` | hashed client tokens, `0600`, user-only |
 | `tokens/local.token` | raw token for the stdio shim, `0600`; optional |
 | `tasks.json` | task metadata only, capped; no content |
 | `gatehouse.lock` | lock JSON, readiness source for the bridge |
@@ -190,7 +190,7 @@ Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absol
 Cross-checks at load:
 
 - `forward.webmoatEndpoint` is set. A missing endpoint fails.
-- The token store, when present, is valid JSON and is owner-only on Unix. A missing store starts empty; the first `token mint` creates it. An invalid store is a startup failure.
+- The token store, when present, is valid JSON and is user-only on Unix. A missing store starts empty; the first `token mint` creates it. An invalid store is a startup failure.
 - The records file may be absent and is created on first write; its directory must exist and be writable.
 - The shim file is optional; a missing file is reported by `status` and `check` but does not stop gatehouse.
 - The MCP port is not the bridge's, not webmoat's control port and not gatehouse's control port. A bind failure exits 3.
@@ -218,7 +218,7 @@ Format: `gh_` plus 32 lowercase hex characters from OS randomness, 128 bits. One
 ```
 
 - `hash` is SHA-256 over the 16 salt bytes followed by the UTF-8 token string, hex. The token is high entropy, so a fast hash is sufficient; the salt prevents a precomputed table. Compare in constant time.
-- The store is `0600` on Unix, owner-only under the root ACL on Windows, written through a temp sibling and a rename. Unknown fields and duplicate client ids fail.
+- The store is `0600` on Unix, user-only under the root ACL on Windows, written through a temp sibling and a rename. Unknown fields and duplicate client ids fail.
 - `lastUsedAt` is updated in memory and flushed at most once per minute and on stop; a stale value is acceptable.
 - The token is never written to `tokens.json`, a log, argv or the MCP result. `list`, `status` and errors print the client, label and prefix only.
 - One client per entry. `mint` refuses an existing client; `rotate` replaces it and invalidates the old token immediately; `revoke` deletes it. A missing store is created by the first `mint`; gatehouse starts with an empty store and refuses every token until one exists.
@@ -244,7 +244,7 @@ Token CLI rules:
 
 A client id is `^[a-z0-9][a-z0-9_-]{0,63}$`. The id must also exist in webmoat's `clients` map; gatehouse does not read that map. A token for a client webmoat does not know yields a 403 `unknown_client` at the first task, which gatehouse reports as an internal error and logs as a configuration mismatch.
 
-## 6. MCP surface
+## 6. MCP endpoint
 
 The MCP listener is a fixed port from `config.mcp`, separate from the control endpoint. It speaks MCP Streamable HTTP:
 
@@ -358,9 +358,9 @@ A refused admission from the client's side has no record; the metadata is marked
 ### Forward client
 
 - Read `forward.webmoatEndpoint` (webmoat's `endpoint.json`) for `pid` and `port`, use `http://127.0.0.1:<port>`, in both modes. The task routes are loopback-trusted; gatehouse reads only the port and never the control token.
-- Envelopes are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
+- Response bodies are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection, a timeout, or a missing endpoint re-reads the endpoint file and retries once. The pid is read with the port, but no pid comparison is made; no generation is present on these files.
-- Gatehouse passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token. Gatehouse validates envelope shape and caps only; URL normalization and host rejection are webmoat intake rules settled in step 5.
+- Gatehouse passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token. Gatehouse validates task JSON body fields and types and caps only; URL normalization and host rejection are webmoat task-receiving rules settled in step 5.
 - No other project implements any part of this client: there is no forwarding endpoint, task-id pass-through duty or start-request trigger outside webmoat and gatehouse, in either mode.
 
 ### cancel
@@ -440,7 +440,7 @@ result: ok
 - `tasks` counts `queued` and `running` as pending, `done` and `lost` separately.
 - `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale`). The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
 - `root clean` or `residue=N` counts temp files and stray files in the root; it does not judge task state.
-- The internal bound is 1800 ms; each external probe gets 500 ms, and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
+- The internal limit is 1800 ms; each external probe gets 500 ms, and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
 - Ready is the MCP listener bound and the lock phase `ready`; the forward endpoint is not required. The bridge reads the lock for readiness and runs `status` off the supervisor loop for display.
 
 ## 11. Stdio shim
@@ -467,7 +467,7 @@ Never logged: query, URLs with paths or queries, answer, quotations, page text, 
 | MCP bind fails or port is in use | exit 3, remove the lock and endpoint |
 | token store invalid | exit 3; `check` names the file |
 | token store missing | starts empty; `status` shows absent; the first `token mint` creates it |
-| token store not owner-only on Unix | exit 3; `check` names the mode |
+| token store not user-only on Unix | exit 3; `check` names the mode |
 | records file unwritable | log; keep the in-memory map; a later write retries |
 | unknown or revoked token | 401; log the client id when known, never the token |
 | rate or in-flight limit | 429 with `Retry-After: 1`; the task is not created |
@@ -491,14 +491,14 @@ The `gatehouse` definition in `foton-api-bridge-proj/docs/specsheet/02-service-d
 }
 ```
 
-Everything else matches: managed launch `gatehouse run --config <root>/config.json`, lock readiness with `staleAfterMs` 5000, status timeout 2000, `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `idleAfterMs` 900000 as the whole-stack TTL expiry (webmoat carries `idleAfterMs` null; the container keeps `maxLifetimeMs` 900000 per batch), and no dependencies because gatehouse calls webmoat over loopback at task time and its readiness does not depend on webmoat being ready first. The MCP port and the token store stay in gatehouse's config and are not in the definition. No definition in this stack belongs to any sibling project.
+Everything else matches: managed launch `gatehouse run --config <root>/config.json`, lock readiness with `staleAfterMs` 5000, status timeout 2000, `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `idleAfterMs` 900000 as the whole-group idle stop (webmoat carries `idleAfterMs` null; the container keeps `maxLifetimeMs` 900000 per batch), and no dependencies because gatehouse calls webmoat over loopback at task time and its readiness does not depend on webmoat being ready first. The MCP port and the token store stay in gatehouse's config and are not in the definition. No definition in this group of programs belongs to any sibling project.
 
-The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage, 3 startup failure, 4 a live foreign instance holds the lock. Exit 4 is unowned, not a crash: the bridge reports it, holds, and neither retries nor kills. Exit 0 while the bridge is not stopping is reported and restarted under the budget.
+The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage, 3 startup failure, 4 a live lock held by a different executable copy. Exit 4 is unowned, not a crash: the bridge reports it, holds, and neither retries nor kills. Exit 0 while the bridge is not stopping is reported and restarted under the budget.
 
 No wake poll or ack endpoint is added to gatehouse control endpoint. Gatehouse never calls the bridge and reads no bridge endpoint; a relay-style pulled wake would duplicate the demand path webmoat itself drives. A fresh root reaches ready with an empty token store; the first `token mint` creates the store and best-effort reloads the running gatehouse.
 
-The bridge lane carries bridge-to-agent traffic over the relay endpoint; no lane envelope enters gatehouse, webmoat, the spool or the container, and agents still reach gatehouse over MCP exactly as section 7 specifies. Resource leases sit outside gatehouse: the bridge leases two capacity-1 toolchain slots (one on the OpenCode host, one on a peer) and the installed Firefox and ungoogled Chromium on dedicated profiles, each lease carrying an owner, endpoint and expiry, and the next agent gets `busy`. Gatehouse gets no Docker socket under any lease, and no lease client is defined here.
-The bridge-to-sibling operational snapshot (systems, GPU, provider, token and queue data) is undefined in payload, port, cadence and authentication and wholly outside this stack (bridge spec 09); no snapshot client is defined in gatehouse or in webmoat, and the bridge endpoint file is the local control discovery file and carries no snapshot.
+Traffic between bridge and agent travels over the relay endpoint on the bridge sending paths; no bridge answer JSON object enters gatehouse, webmoat, the spool or the container, and agents still reach gatehouse over MCP exactly as section 7 specifies. Resource leases sit outside gatehouse: the bridge leases two capacity-1 toolchain slots (one on the OpenCode host, one on a peer) and the installed Firefox and ungoogled Chromium on dedicated profiles, each lease carrying the holding user, an endpoint and an expiry, and the next agent gets `busy`. Gatehouse gets no Docker socket under any lease, and no lease client is defined here.
+The bridge-to-sibling operating-data exchange (systems, GPU, provider, token and queue data) is undefined in payload, port, cadence and authentication and wholly outside this group of programs (bridge spec 09); no client for undefined bridge-to-sibling operating data is defined in gatehouse or in webmoat, and the bridge endpoint file is the local control discovery file and carries no snapshot.
 
 ## 14. Verification checklist
 

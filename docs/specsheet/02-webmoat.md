@@ -1,17 +1,17 @@
 # 02-webmoat.md - webmoat specification
 
-Status: design specification. Phase 1 process form is built (root, lock, endpoint, strict config, status, stop, ensure, installer) and Phase 2 is built (task intake, queue and batches, spool, standalone container lifecycle, egress protocol with the operator blocklist, screen per spec 06, model call and record); the Phase 3 container image is built per spec 04 and the Phase 5 end-to-end smoke passes on it; the bridged line client is built fake-first in Phase 6. This document is the normative home for webmoat's behaviour. `01-system-plan.md` remains the authority for the zones and for egress ownership, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions.
+Status: design specification. Phase 1 startup commands and lock and endpoint handling is built (root, lock, endpoint, strict config, status, stop, ensure, installer) and Phase 2 is built (receiving task submissions, queue and batches, spool, standalone container lifecycle, egress protocol with the operator blocklist, screen per spec 06, model call and record); the Phase 3 container image is built per spec 04 and the Phase 5 end-to-end smoke passes on it; the bridged line client is built fake-first in Phase 6. This document is the normative home for webmoat's behaviour. `01-system-plan.md` remains the authority for the zones and for who runs the egress listener, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions.
 The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
 
-## 1. Place in the stack
+## 1. Place in the group of programs
 
-webmoat is one Rust binary in the trusted zone, outside the Firecrawl container. It holds the model keys and the only route out of the container. It admits no agent, holds no MCP surface, holds no per-client bearer token and runs no browser.
+webmoat is one Rust binary in the trusted zone, outside the Firecrawl container. It holds the model keys and the only route out of the container. It admits no agent, holds no MCP endpoint, holds no per-client bearer token and runs no browser.
 
 | webmoat owns | webmoat does not own |
 |---|---|
 | config, client host lists, quotas | MCP entry, client tokens, client authentication |
 | per-process control token | browser authentication |
-| task intake and queue | container start, stop and probe in bridged mode |
+| receiving task submissions and queue | container start, stop and probe in bridged mode |
 | spool and end marker | task metadata persistence |
 | egress listener | unread result storage in gatehouse |
 | screen and warnings | image build |
@@ -120,7 +120,7 @@ Endpoint body:
 
 | block | rules |
 |---|---|
-| `spool` | `path` is the host parent of `in/` and `out/`; `perFileBytes` 1 to 64 MiB, at least the largest body plus the result envelope |
+| `spool` | `path` is the host parent of `in/` and `out/`; `perFileBytes` 1 to 64 MiB, at least the largest body plus the result JSON body |
 | `egress.bind` | `host:port`; IPv4 or IPv6 literal or a name that resolves locally |
 | `egress.advertise` | `http://host:port` the container uses; no path, no credentials |
 | `egress.allowedSources` | 1 to 8 CIDRs; a source outside all of them is closed |
@@ -181,7 +181,7 @@ One loopback listener on `127.0.0.1:0`. The endpoint file carries the port. Two 
 | `/v1/tasks/{id}` | GET | none, loopback | read state or record |
 | `/v1/tasks/{id}/cancel` | POST | none, loopback | cancel a task |
 
-- Control routes require `Authorization: Bearer <token>`. A missing or wrong token is `401` with the error envelope and no detail.
+- Control routes require `Authorization: Bearer <token>`. A missing or wrong token is `401` with the error response body and no detail.
 - Task routes are local. `gatehouse` runs as the same user, and the root ACL protects files. The socket is open to local processes on the same host, and the random task id is the only correlation. A multi-user host needs a service token, which this design does not provide.
 - One request per connection, `Connection: close`. Head cap 8 KiB, body cap 32 KiB for task submit and 4 KiB for the other routes. A request deadline of 5 s.
 - Every response is JSON: `{"ok":true,"data":{...}}` or `{"ok":false,"error":{"code":"...","message":"...","details":{...}}}`. `details` is optional and carries a field name, denied hosts or a retry hint; it never carries task content.
@@ -230,18 +230,18 @@ webmoat version
 
 `/v1/stop`, SIGTERM and Ctrl+C run one sequence:
 
-1. Close task intake. New submissions get 503 `internal` with `stopping`.
+1. Close receiving task submissions. New submissions get 503 `internal` with `stopping`.
 2. Queued tasks are removed and dropped; gatehouse sees the loss. A running task is marked `cancelled` with reason `stopped`; its result is discarded and no fetch is interrupted.
 3. Write the end marker and release the container. In bridged mode this is `release`; in standalone the declared remove then stop on timeout. A container that does not end is forced.
-4. Sweep the spool, remove the endpoint file, set phase `draining`, remove the lock, exit 0.
+4. Deletion the spool, remove the endpoint file, set phase `draining`, remove the lock, exit 0.
 
 The whole sequence completes within the bridge's 10 s `stopGraceMs`. The container's own exit wait is the bridge's or the standalone state poll; webmoat does not extend the process stop for it.
 
 The bridge's `stopGraceMs` is 10000 and its declared stop command is `webmoat stop` with a 20000 ms timeout. Exit 0 is a clean reap; exit 1 means still running after the CLI budget, and the bridge terminates its job object or cgroup and records forced; exit 3 means no instance, and the bridge does not kill a pid named only by a stale endpoint file.
 
-## 5. Task intake
+## 5. Receiving task submissions
 
-The envelope gatehouse sends:
+The task JSON body gatehouse sends:
 
 ```json
 {
@@ -274,7 +274,7 @@ The agent sets the query, the URLs and the engine through gatehouse. Gatehouse s
 | `schema` | `record-v1` | required; anything else is `invalid` |
 | `createdAt` | ISO UTC | required; used only for logs and correlation |
 
-Unknown fields are rejected with `invalid`; gatehouse owns the envelope. A missing `engine` takes `chromium`; any other engine value is `invalid`. Out-of-range `budget` and `deadlineMs` numbers clamp into the table ranges; a wrong type or a missing required field is `invalid`.
+Unknown fields are rejected with `invalid`; gatehouse builds the task JSON body. A missing `engine` takes `chromium`; any other engine value is `invalid`. Out-of-range `budget` and `deadlineMs` numbers clamp into the table ranges; a wrong type or a missing required field is `invalid`.
 
 Admission, in order:
 
@@ -283,7 +283,7 @@ Admission, in order:
 3. Normalize each URL: lowercase scheme and host, strip a default port and the fragment, convert an IDN host to punycode, reject userinfo. A non-http(s) scheme is `invalid`. A query without URLs is `invalid`: the service fetches named pages and does not search.
 4. Check every URL host against the client's list. A denied host returns 403 `host_denied` with `error.details.deniedHosts`; nothing is queued.
 5. Fill and clamp `budget` and `deadlineMs`, compute `deadlineAt = now + deadlineMs`.
-6. A repeated `taskId` whose canonical body (the normalized and clamped envelope) equals the first is idempotent and returns the current state. A different canonical body is 409 `conflict`.
+6. A repeated `taskId` whose canonical body (the normalized and clamped task JSON body) equals the first is idempotent and returns the current state. A different canonical body is 409 `conflict`.
 7. If the client has `pendingMax` queued or running tasks, or the global `queue.maxPending` is reached, return 429 `busy` with `error.details.reason` `client_pending` or `queue_full` and `retryAfterMs` 5000.
 8. Enqueue in the client's lane and return 202 with `{"taskId","state":"queued","queuedAt"}`.
 
@@ -297,14 +297,14 @@ Queue and fairness:
 - A task whose `deadlineAt` has passed while queued completes as `expired` with reason `queued_deadline`; the scheduler skips it and a read returns the record.
 - A batch takes only tasks whose `deadlineAt` is at or before the batch deadline; the rest wait for the next batch.
 
-Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode webmoat has no expiry of its own; the bridge stops it with the whole stack at gatehouse `idleAfterMs` 900000 counted from the last bridge-visible activity (PHASE-0-DISCUSSION.md step 7, TTL duration and activity). Gatehouse fetches a done record as soon as it completes, so the retention mainly bounds a direct caller.
+Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode webmoat has no expiry of its own; the bridge stops it with the whole group at gatehouse `idleAfterMs` 900000 counted from the last bridge-visible activity (PHASE-0-DISCUSSION.md step 7, idle stop duration and activity). Gatehouse fetches a done record as soon as it completes, so the retention mainly bounds a user posting task submissions directly.
 A read after retention returns 404; `gatehouse` marks that as lost. A restart drops every record and every queued task.
 
 Read and cancel:
 
 - `GET /v1/tasks/{id}` returns 200 with `{"taskId","state","record":null|{...}}`. A queued or running task has `record: null`. An unknown or expired id is 404.
 - `POST /v1/tasks/{id}/cancel` on a queued task removes it and completes it `cancelled`. A running task is marked; its result is discarded and the record is `cancelled` with reason `cancelled_running` when the page finishes or its deadline passes. A done task returns 409 with its state. An unknown id is 404.
-- Cancellation is a task route, not a control route, because the caller is `gatehouse` and it holds no control token. The CLI uses the same route; `gatehouse cancel <task-id>` on gatehouse control endpoint forwards to the same task route.
+- Cancellation is a task route, not a control route, because the sender is `gatehouse` and it holds no control token. The CLI uses the same route; `gatehouse cancel <task-id>` on gatehouse control endpoint forwards to the same task route.
 
 ## 6. Batching and container lifecycle
 
@@ -327,7 +327,7 @@ The batch record in memory: `batchId` (`b-` plus 16 random hex), client, state, 
 
 ### Files before the start
 
-1. Sweep `in/` and `out/`: delete every file and `.part`.
+1. Delete every file in `in/` and `out/` and `.part`.
 2. Write `in/batch.json` atomically.
 3. Write one `in/<task-id>.json` per selected task atomically, in execution order.
 4. Only then demand or start the container. The entrypoint can therefore read a complete batch immediately.
@@ -348,7 +348,7 @@ The bridge client:
 - Version mismatch, malformed JSON or an unknown error is a typed failure; it is logged with the service id and never retried blindly.
 - The process instance is 16 random hex characters made at start. Every demand and release carries it; a restart makes a new one, and the bridge marks the old record unowned once the old pid and start are dead.
 - Demand and release lines carry only the verb, the service id and the process instance; the status line carries only the verb. No content, URL, query, host list, model key or control token is sent to the bridge.
-- Activity for the whole-stack TTL is bridge-visible only: the stack start, a demand, a release, or a status line from this client renews gatehouse `idleAfterMs` 900000. Webmoat itself carries no expiry; at TTL expiry the bridge stops the container, webmoat and gatehouse alike. On the first web ask through the relay lane (`bridge:web`) the bridge starts webmoat first, waits for lock phase `ready`, then starts gatehouse and waits for lock phase `ready`, before the final lane answer.
+- Activity for the whole-group idle stop is bridge-visible only: the stack start, a demand, a release, or a status line from this client renews gatehouse `idleAfterMs` 900000. Webmoat itself carries no expiry; at the idle stop the bridge stops the container, webmoat and gatehouse alike. On the first web ask through the relay sending paths (`bridge:web`) the bridge starts webmoat first, waits for lock phase `ready`, then starts gatehouse and waits for lock phase `ready`, before the final answer on the relay sending path.
 - The last-resort repair is a direct stop of the definition's container name through the declared `repair` command when the bridge is unreachable while a container is known to be running. It happens once, is logged, and the next demand is preceded by a release attempt.
 - A repeated demand while a batch is active returns the current phase and never reruns the declared start command, because that command replaces a leftover container and would kill a live batch. The Docker host prerequisite (the Docker Desktop setup on Windows) is bridge configuration run before the first container dependent in bridged mode; in standalone mode the same step belongs to this process's own start path.
 
@@ -390,7 +390,7 @@ spool/
 
 Caps: request file 32 KiB, batch file 1 KiB, result file `spool.perFileBytes` (16 MiB default), rendered body `budget.bodyBytes` (4 MiB default). The entrypoint enforces the body cap and the result cap; webmoat enforces the request cap and rejects an oversized result. A rejected result completes the task `failed` with reason `oversize`.
 
-Writes are always `.part` then rename, so a reader never sees a partial file. webmoat ignores and deletes a `.part` it finds. The entrypoint writes `out/<task-id>.json.part` and renames within the same directory.
+Writes are always `.part` then rename, so webmoat never sees a part-finished file. webmoat ignores and deletes a `.part` it finds. The entrypoint writes `out/<task-id>.json.part` and renames within the same directory.
 
 `in/batch.json`:
 
@@ -414,7 +414,7 @@ The tag is a per-batch selector for the egress listener, not a credential. It is
 }
 ```
 
-No client id, no host list, no model key, no budget tokens. The client id is not needed inside the container; the batch tag binds the listener policy.
+No client id, no host list, no model key, no budget tokens. The client id is not needed inside the container; the batch password value binds the listener policy.
 
 `out/<task-id>.json`:
 
@@ -444,7 +444,7 @@ No client id, no host list, no model key, no budget tokens. The client id is not
 
 One `pages` entry per requested URL, in the order `urls` are written in the task file. The entrypoint fetches the URLs serially and writes the one result file atomically when the task finishes. On a page failure that entry has `"status":"error"`, `"body":null`, `"hidden":[]`, `"error":{"code":"timeout"|"nav"|"blocked"|"engine"|"oversize"|"expired","message":"short reason"}`. The message is at most 200 characters and names no page text. `blocked` means the main frame was refused by the proxy; a subresource refusal is logged and does not fail the page.
 
-Webmoat builds the packet sources from the ok pages only. A failed page sets `partial: true` and does not fail the task while another page succeeds. When every page fails, the task completes `failed` with the first failed page's error code as its reason, except expired pages, which give `expired` with reason `task_deadline`. A result file over `spool.perFileBytes` at webmoat read still fails the whole task `failed` with reason `oversize`.
+Webmoat builds the screened JSON object sources from the ok pages only. A failed page sets `partial: true` and does not fail the task while another page succeeds. When every page fails, the task completes `failed` with the first failed page's error code as its reason, except expired pages, which give `expired` with reason `task_deadline`. A result file over `spool.perFileBytes` at webmoat read still fails the whole task `failed` with reason `oversize`.
 
 The entrypoint:
 
@@ -457,19 +457,19 @@ The entrypoint:
 
 The heartbeat lives in tmpfs, not the spool. The image `HEALTHCHECK` runs `/usr/local/bin/healthcheck` every 5 s (timeout 2 s, start period 10 s, retries 3; spec 04 Readiness) and passes only when the heartbeat is at most 15 s old and `/spool/in` exists and is readable.
 
-webmoat sweeps `in/` and `out/` on every start and at the end of every batch. A request or result left by a stopped task is deleted; the spool never carries content across a restart.
+webmoat deletes every file in `in/` and `out/` on every start and at the end of every batch. A request or result left by a stopped task is deleted; the spool never carries content across a restart.
 
 ## 8. Egress listener
 
-The listener is part of the webmoat process. It is the container's only route out, not the host-facing edge: it serves the container network, accepts only the configured container sources, and writes no host network state. No TLS interception, no separate proxy service and no proxy component in the container. This listener is never a browser-facing edge.
+The listener is part of the webmoat process. It is the container's only route out, not the browser-reachable listener: it serves the container network, accepts only the configured container sources, and writes no host network state. No TLS interception, no separate proxy service and no proxy component in the container. This listener is never a browser-reachable listener.
 
-- Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind. A wildcard bind is allowed here because the source check is the boundary; the listener is never the browser-facing edge. On Windows the bind must be an address the container network can dial (the shipped template binds `0.0.0.0:8899` and the operator sets `egress.advertise` to the runtime host address); on a native runtime the bind is the container network gateway address in the host kernel. `egress.advertise` names the listener address the container dials.
+- Bind `egress.bind`. `egress.advertise` is the URL the container is configured with; the installer writes it into the container definition's proxy environment and keeps it consistent with the bind. A wildcard bind is allowed here because the source check is the boundary; the listener is never the browser-reachable listener. On Windows the bind must be an address the container network can dial (the shipped template binds `0.0.0.0:8899` and the operator sets `egress.advertise` to the runtime host address); on a native runtime the bind is the container network gateway address in the host kernel. `egress.advertise` names the listener address the container dials.
   It is never the source address a firewall rule or `egress.allowedSources` should expect.
 - Source check: a connection from outside `egress.allowedSources` is closed without a response and logged `deny_source`. The list covers loopback plus the source addresses the host observes from the container network: the container subnet range on a native runtime, or the host address after guest network address translation on a Windows Docker Desktop VM (the VM guest address, never the advertise host).
 - Direct egress lock: the container network is an internal Docker network with no external route and no NAT. The container keeps only the local subnet route to the bridge gateway, where the `egress.advertise` host sits, so direct port 80 and 443 have no route from the container (spec 04 Network). The container runs with all capabilities dropped (`--cap-drop=ALL`) and no network-admin capability, so container processes cannot add a route.
   The internal network is created before the first batch as a runtime prerequisite; the project writes no runtime configuration. A batch started on a non-internal network runs with a default route and only the egress probe convention catches it, so shipped installs must create the network internal before the first batch.
 - Host firewall: the project writes no rule, requests none and never elevates (spec 01 Host network). A non-loopback bind raises the Windows per-program prompt for `webmoat.exe`. The operator does not answer Allow, Cancel, Block or close in that prompt, because each answer writes a broad any-remote set named `webmoat.exe` (TCP and UDP, any local port, any remote); an unanswered prompt writes nothing. A prompt-created set is removed elevated with `netsh advfirewall firewall delete rule name="webmoat.exe"` before the narrow rule is relied on.
-  The only accepted rule is administrator-owned: the installed `webmoat.exe`, TCP only, the egress port, the exact source address observed from the container network, and edge traversal blocked, with the adapter pin and that adapter's profile on a physical adapter. On a Hyper-V switch adapter (a Windows Docker Desktop VM or Windows Subsystem for Linux guest) no interface pin is set and the profile is Any: traffic from the virtual machine does not match the host interface alias, and the pin drops the container connects there. On Linux the same fields are added only on a host running a default-deny firewall; a host with no active firewall needs no rule.
+  The only accepted rule is administrator-owned: the installed `webmoat.exe`, TCP only, the egress port, the exact source address observed from the container network, and edge traversal blocked, with the adapter pin and that adapter's profile on a physical adapter. On a Hyper-V switch adapter (a Windows Docker Desktop VM or Windows Subsystem for Linux guest) no adapter field is set and the profile is Any: traffic from the virtual machine does not match the host interface alias, and the pin drops the container connects there. On Linux the same fields are added only on a host running a default-deny firewall; a host with no active firewall needs no rule.
   The top README carries the operator lines.
 - Protocol: HTTP forward proxy. `CONNECT host:port` for HTTPS and absolute-form `GET http://host/path` for plain HTTP. Only ports 80 and 443 and only the `http` and `https` schemes. Anything else is `deny_port` or `deny_scheme`.
 - Batch check: a request without `Proxy-Authorization: Basic base64("batch:<tag>")` is challenged with `407` and `Proxy-Authenticate: Basic realm="webmoat"`; the browser retries with the credentials from the batch file. A wrong tag is logged `deny_auth`. The tag is compared in constant time against the active batch. When no batch is active, every request is denied.
@@ -495,11 +495,11 @@ Status: built with the egress work in Phase 2. The matcher crate at `src/crates/
 
 ## 9. Screening
 
-Screening is deterministic code in the `webmoat-screen` crate and never makes a model call. The normative rules - the stages, the matching mechanism, rule classes S1 to S11, severities and actions, the pattern basis, the unicode tiers and the fixture baseline - live in `docs/specsheet/06-prompt-injection-defense.md`. Webmoat owns the seam here: it validates each result, screens every byte the container returns, and refuses, warns or drops overlapping quotations per spec 06. Warnings carry rule, class, severity, count and sources, never matched text, and hidden text never reaches the model. Outcome mapping stays in section 10.
+Screening is deterministic code in the `webmoat-screen` crate and never makes a model call. The normative rules - the stages, the matching mechanism, rule classes S1 to S11, severities and actions, the pattern basis, the unicode tiers and the fixture baseline - live in `docs/specsheet/06-prompt-injection-defense.md`. Webmoat owns the screen call and outcome mapping here: it validates each result, screens every byte the container returns, and refuses, warns or drops overlapping quotations per spec 06. Warnings carry rule, class, severity, count and sources, never matched text, and hidden text never reaches the model. Outcome mapping stays in section 10.
 
-## 10. Packet, model call and record
+## 10. Screened JSON object, model call and record
 
-The packet is internal to webmoat and lives in memory only:
+The screened JSON object is internal to webmoat and lives in memory only:
 
 ```json
 {
@@ -531,7 +531,7 @@ The packet is internal to webmoat and lives in memory only:
 }
 ```
 
-The packet is never returned to gatehouse and never written to a log or the spool.
+The screened JSON object is never returned to gatehouse and never written to a log or the spool.
 
 Model call:
 
@@ -609,7 +609,7 @@ Outcome codes:
 | `cancelled` | the client cancelled before the record was read | `queued`, `cancelled_running`, `stopped` |
 | `failed` | a model, spool, container or internal failure | `timeout`, `nav`, `blocked`, `no_model_key`, `model_http`, `model_output`, `unsupported_type`, `oversize`, `spool`, `screen`, `container_start`, `container_ready`, `engine`, `internal` |
 
-`client_pending` and `queue_full` are 429 admission refusals with no record; they appear in `error.details.reason`, not in a record outcome. `invalid` is a 400 admission refusal and never a record outcome; a direct caller that fails validation receives the error envelope and no task.
+`client_pending` and `queue_full` are 429 admission refusals with no record; they appear in `error.details.reason`, not in a record outcome. `invalid` is a 400 admission refusal and never a record outcome; a direct caller that fails validation receives the error response body and no task.
 
 Gatehouse maps these codes to its MCP result; it does not re-screen and does not apply a host list.
 
@@ -621,7 +621,7 @@ Ready means all of:
 - egress listener bound on `egress.bind`;
 - control and task listener bound on `127.0.0.1`;
 - spool `in/` and `out/` exist and are writable;
-- task intake open and the queue accepting.
+- receiving task submissions open and the queue accepting.
 
 The model key is not part of readiness. A missing key is a task failure and a status row, so the bridge can start webmoat before the operator adds the key. The phase moves `starting` to `ready` once, and to `draining` at stop; it is not reset by a task failure.
 
@@ -649,7 +649,7 @@ result: ok
 - Container rows: `present` with `health=healthy|starting|unhealthy|unknown`, `state=running|exited|dead|unknown`, `code=N|null` (the container exit code, null while running), or `absent`.
 - Bridge row: `bridge <path> phase=<phase> reason=<reason> retries=<n>` from a bridge status poll of the webmoat entry in bridged mode; a missing reason or retries value prints `none`, and a poll timeout prints `timeout` for phase, reason and retries.
 - `root clean` or `residue=N` counts `.part` files and files that outlive the batch.
-- The internal bound is 1800 ms: each external probe (the status route, the declared container probe, the bridge status line) gets 500 ms and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
+- The internal limit is 1800 ms: each external probe (the status route, the declared container probe, the bridge status line) gets 500 ms and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
 - The bridge reads the lock for readiness and runs `status` off the supervisor loop for display. The status command is a report, never a readiness gate.
 
 ## 12. Logging and failure modes
@@ -690,18 +690,18 @@ The webmoat definition in `foton-api-bridge-proj/docs/specsheet/02-service-defin
 ```
 
 The stop mapping is in `06-web-stack.md` and matches section 4: exit 0 is a clean reap; exit 1 means still running after the CLI's 10 s wait, and the bridge terminates the process and records forced; exit 3 means no instance; any other non-zero is a command failure, and the bridge waits the grace, terminates and records forced. The launch line, lock readiness, `staleAfterMs` 5000, status timeout 2000 and the demand whitelist match this document.
-The definition policy values are: webmoat `readyTimeoutMs` 10000, `stopGraceMs` 10000, `restartLimit` 2, `maxLifetimeMs` null and `idleAfterMs` null (no expiry of its own); gatehouse `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `maxLifetimeMs` null and `idleAfterMs` 900000 as the whole-stack TTL; webmoat-container `readyTimeoutMs` 15000, `stopGraceMs` 10000, `restartLimit` 0, `maxLifetimeMs` 900000 and `idleAfterMs` null. Gatehouse `idleAfterMs` 900000 counts from the last bridge-visible activity (stack start, webmoat demand, release or status line); at expiry the bridge shuts down the container, webmoat and gatehouse alike.
-On the first web ask through the relay lane (`bridge:web`) the bridge starts webmoat first and waits for lock phase `ready`, then gatehouse and waits for lock phase `ready`; stop runs in reverse (container, webmoat, gatehouse). Neither definition carries dependencies for this order, and no definition carries a secret, host list or task data.
+The definition policy values are: webmoat `readyTimeoutMs` 10000, `stopGraceMs` 10000, `restartLimit` 2, `maxLifetimeMs` null and `idleAfterMs` null (no expiry of its own); gatehouse `readyTimeoutMs` 5000, `stopGraceMs` 10000, `restartLimit` 2, `maxLifetimeMs` null and `idleAfterMs` 900000 as the whole-group idle stop; webmoat-container `readyTimeoutMs` 15000, `stopGraceMs` 10000, `restartLimit` 0, `maxLifetimeMs` 900000 and `idleAfterMs` null. Gatehouse `idleAfterMs` 900000 counts from the last bridge-visible activity (bridge starting webmoat and gatehouse, webmoat demand, release or status line); at expiry the bridge shuts down the container, webmoat and gatehouse alike.
+On the first web ask through the relay sending paths (`bridge:web`) the bridge starts webmoat first and waits for lock phase `ready`, then gatehouse and waits for lock phase `ready`; stop runs in reverse (container, webmoat, gatehouse). Neither definition carries dependencies for this order, and no definition carries a secret, host list or task data.
 The container definition keeps `restartLimit` at the bridge's value; a delegated service is never restarted by the bridge.
 
-The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage, 3 startup failure, 4 a live foreign instance holds the lock. Exit 4 is unowned, not a crash: the bridge reports it, holds, and neither retries nor kills. Exit 0 while the bridge is not stopping is reported and restarted under the budget.
+The `run` exit classification is bridge spec 04: 0 clean stop, 2 config or usage, 3 startup failure, 4 a live lock held by a different executable copy. Exit 4 is unowned, not a crash: the bridge reports it, holds, and neither retries nor kills. Exit 0 while the bridge is not stopping is reported and restarted under the budget.
 
 The bridge calls no webmoat control route and reads no endpoint token. It starts `run`, stops through `webmoat stop`, reads the lock for readiness and runs `status` as a separate display command; the control endpoint serves the CLI only. There is no wake list, poll or ack on the control endpoint: demand and release are pushed by webmoat on the bridge line protocol, so a relay-style wake endpoint would duplicate that line. A fresh root reaches ready with no model key; the key attaches on `reload` and tasks fail `no_model_key` until then.
 
-The bridge decides allow or forbid before webmoat starts and records the owner, decision, time and expiry; it keeps no URL, query or result content and reads no control token for the gate. Webmoat still screens and owns the batch. The gate form is open bridge-side (a static allow list or a per-request grant, and how the bridge sees client identity), so no gate client is built here until it settles; the batch and host-list rules in this document do not change either way, and the gate form blocks only the gate client in phase 6.
+The bridge decides allow or forbid before webmoat starts and records the user, decision, time and expiry; it keeps no URL, query or result content and reads no control token for the gate. Webmoat still screens and owns the batch. The undecided gate decision format is open bridge-side (a static allow list or a per-request grant, and how the bridge sees client identity), so no gate client is built here until it settles; the batch and host-list rules in this document do not change either way, and the undecided gate decision format blocks only the gate client in phase 6.
 
-Traffic-integrity hashing, when its wire pin settles, lives inside this binary as a linked library, never as a separate hasher process. Each proxy surface hashes the exact bytes of the segment it sends and verifies the segment it receives in the same streaming pass as the read, copy and write, before parsing or forwarding; a mismatch fails closed with `hash-mismatch` carrying length and a short hash prefix from each side and no payload bytes. A carried content hash additionally lets the final consumer verify a payload that arrives unchanged. No hash field ships here until the pin settles (algorithm, candidate BLAKE3; field names and tag; keying per hop; stream chunk and trailer shape).
-Additive landing is the design intent on the relay endpoint, but the absent-field enforcement policy is not written yet and neither direction is tested until the pin is implemented, so no compatibility is assumed here in either direction. A hash that arrives from inside the container is untrusted data and is never trusted; any spool manifest is produced and verified inside this binary outside the container. The batch tag is a per-batch selector and proxy password, not a hash key. The egress listener has no verifying peer on the public internet, so hashing tunnel bytes there is telemetry only and never a forwarding gate.
+Hashing of body bytes, when its undecided JSON fields settle, lives inside this binary as a linked library, never as a separate hasher process. Each transfer hashes the exact bytes it sends and verifies the exact bytes it receives in the same streaming pass as the read, copy and write, before parsing or forwarding; a mismatch fails closed with `hash-mismatch` carrying length and a short hash prefix from each side and no body bytes. A carried content hash additionally lets the final consumer verify body bytes that arrive unchanged. No hash field ships here until the undecided JSON hash fields settle (algorithm, candidate BLAKE3; field names and tag; keying per transfer; stream chunk and trailer formatat).
+Adding these JSON fields later as new optional fields that older versions ignore is the design intent on the relay endpoint, but the absent-field enforcement policy is not written yet and neither direction is tested until the pin is implemented, so no compatibility is assumed here in either direction. A hash that arrives from inside the container is untrusted data and is never trusted; any spool manifest is produced and verified inside this binary outside the container. The batch password value is a per-batch selector and proxy password, not a hash key. The egress listener has no verifying peer on the public internet, so hashing tunnel bytes there is telemetry only and never a forwarding gate.
 
 ## 14. Verification checklist
 
@@ -713,7 +713,7 @@ Additive landing is the design intent on the relay endpoint, but the absent-fiel
 - A task with an unknown client is 403 `unknown_client`; a denied host is 403 `host_denied`; an oversized query or too many URLs is 400 `invalid`.
 - A repeated task id with the same body is idempotent; a different body is 409; a full client queue is 429 `busy`.
 - Two clients take batches in turn; a serial batch of 8 tasks runs in order; a batch never mixes clients.
-- The request and batch files exist before the container starts; the batch tag is in the spool and never in the log.
+- The request and batch files exist before the container starts; the batch password value is in the spool and never in the log.
 - A multi-URL task returns one result file with one `pages` entry per URL; a failed page drops out with `partial: true`, and a task whose pages all fail maps per section 7.
 - Process warnings carry the code shape beside the screen warnings under the same 32 entry cap, and no warning carries matched text.
 - A missing or wrong proxy tag gets 407; a source outside the CIDRs is closed; port 25 is denied; a private resolved address is denied; a listed host succeeds and the log carries host and byte counts only.
@@ -722,12 +722,12 @@ Additive landing is the design intent on the relay endpoint, but the absent-fiel
 - A fabricated quotation is dropped; a verified quotation maps to its source URL; an answer with no quote carries `unquoted` and `partial`.
 - The record stays within the caps; a refused record carries sources and warnings and no text; no page text appears in the log.
 - The model key is absent, present, rotated and missing; the task fails cleanly in the missing case and the key never appears in the log.
-- Bridged demand and release work against the scripted fake bridge; the real-bridge run passes once the bridge loader lands; a held, exhausted or stopping bridge maps to `busy`; a start failure maps to `failed` `container_start`; a readiness timeout maps to `failed` `container_ready`.
+- Bridged demand and release work against the scripted fake bridge; the real-bridge run passes once the bridge feature that reads registered definition files lands; a held, exhausted or stopping bridge maps to `busy`; a start failure maps to `failed` `container_start`; a readiness timeout maps to `failed` `container_ready`.
 - Standalone runs the same definition and reaches the same states with no bridge.
 - A container exit mid-batch leaves `container_expired` and retries once; a lifetime expiry forces and maps `lifetime`.
 - The spool is swept on start and at batch end; a `.part` file is never read; an oversized result fails its task.
 - `stop` completes within the 10 s bridge grace; queued and running tasks are lost as `cancelled` `stopped`; the container is released.
-- A restart drops queued tasks and unread records; the next start sweeps the spool and reaches ready without a container.
+- A restart drops queued tasks and unread records; the next start deletes every file in the spool input and output folders and reaches ready without a container.
 - `ensure` reports managed under the marker and starts a standalone instance otherwise.
 - A reinstall with changed bytes keeps one previous copy, a dry run changes nothing, configs survive reinstall and remove, and install and remove exit 0, 2 or 4 as section 4 states.
 - Plain install registers the `webmoat-startup` and `webmoat-ensure` entries running `ensure` only, and a managed install removes them and writes the marker.
@@ -736,10 +736,10 @@ Additive landing is the design intent on the relay endpoint, but the absent-fiel
 
 - The container image, capture settings and healthcheck are in `docs/specsheet/04-firecrawl-container.md`. The record uses the rendered DOM and the computed hidden list; the runtime captures no screenshots, and the container smoke writes one PNG per engine.
 - The screen rule table and the fixture baseline. The v1 severities stand as built; fixture baseline v1 (27 cases, Phase 4) records 0 misses and 0 false positives on the own paraphrased shapes, and severities change only by spec change with a new baseline on a broader corpus.
-- Quota values: `pendingMax` 16, `queue.maxPending` 64, `batch.maxTasks` 8, `batch.maxMs` 600000. These are the Phase 2 build values (config defaults, exercised by the Phase 2 tests and through the Phase 5 evidence gate); no measurement has changed them, and fixing them by spec change waits on later measurements.
+- Quota values: `pendingMax` 16, `queue.maxPending` 64, `batch.maxTasks` 8, `batch.maxMs` 600000. These are the Phase 2 build values (config defaults, exercised by the Phase 2 tests and through the Phase 5 check run); no measurement has changed them, and fixing them by spec change waits on later measurements.
 - More model providers. The model endpoint is one OpenAI-compatible API; another provider needs a small adapter and its own key reference.
 - Parallel pages. The batch is serial in v1; parallelism waits on further memory measurements against the real image (Phase 3 recorded 578293760 bytes current after both-engine scrapes) and a per-batch concurrency cap.
-- Digest reproducibility is proven at the Phase 3 build, again at the Phase 5 rebuild for the init-proxy fix, and again at the css-what 8.1.0 rebuild (two builds, one digest each time; healthy in 7 s inside the 15 s ready timeout; definition user mapping proven by the container smoke reading and writing the spool mounts). The container definition pin moves again when the Docker builds give one digest; that rebuild is pending. A healthy-timing miss on other hardware changes the start period and the definition `readyTimeoutMs` together by spec change.
+- Digest reproducibility is proven at the Phase 3 build, again at the Phase 5 rebuild for the init-proxy fix, and again at the css-what 8.1.0 rebuild (two builds, one digest each time; healthy in 7 s inside the 15 s ready timeout; definition user mapping proven by the container smoke reading and writing the spool mounts). The container image identifier value moves again when the Docker builds give one digest; that rebuild is pending. A healthy-timing miss on other hardware changes the start period and the definition `readyTimeoutMs` together by spec change.
 - Service trimming is measured and landed in spec 04: the synchronous entrypoint path ships without the Firecrawl API, worker, PostgreSQL, RabbitMQ and Redis, with the healthcheck port list updated to the two Playwright services.
-- The traffic-integrity wire pin and the gate form with client identity, both open bridge-side. No hash field ships until the pin settles and no gate client ships until the form settles; they block hash fields and the phase 6 gate client only, and the standalone first build waits on neither. Hash hooks are designed into the spool read and write loops, the egress copy loop and the buffered task and record handlers (built in Phase 2), with no wire fields.
-- The end-to-end path from `gatehouse` through the task envelope to a `record-v1` result is proven against fakes (fake container runtime and model endpoint, scripted webmoat for gatehouse) and live on the real image: the Phase 5 standalone-roundtrip runner drives gatehouse MCP over HTTP and through the spawned stdio shim to a screened record on the built Phase 3 image (evidence gate 2026-12-12).
+- The body-byte hashing undecided JSON fields and the undecided gate decision format with client identity, both open bridge-side. No hash field ships until the undecided JSON hash fields settle and no gate client ships until the form is settled; they block hash fields and the phase 6 gate client only, and the standalone first build waits on neither. Hashing comment points are designed into the spool read and write loops, the egress copy loop and the buffered task and record handlers (built in Phase 2), with no JSON hash fields.
+- The end-to-end path from `gatehouse` through the task JSON body to a `record-v1` result is proven against fakes (fake container runtime and model endpoint, scripted webmoat for gatehouse) and live on the real image: the Phase 5 standalone-roundtrip runner drives gatehouse MCP over HTTP and through the spawned stdio shim to a screened record on the built Phase 3 image (check run 2026-12-12).

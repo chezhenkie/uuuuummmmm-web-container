@@ -32,7 +32,7 @@ s6-overlay supervises the services. Start order: `init-proxy`, both Playwright s
 
 The trimmed list above (no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis) is the Phase 3 measurement outcome, recorded at the first image build: the synchronous entrypoint path needs none of the queue stack, so the first image ships without it.
 Measurements from the Phase 3 build and its smoke (`e2e-smoke-tests/container-smoke.sh`): two builds from `container/build.lock` gave one digest (sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7), the image is 1678916132 bytes at that build, the container reached `healthy` in 7 s against the 15 s ready timeout, memory after both-engine test scrapes was 578293760 bytes current with 632532992 bytes peak since start, and the container exited 0 on the end marker.
-A later rebuild for the init-proxy environment fix (the oneshot loads the container environment s6-overlay recorded, see Entrypoint) again gave one digest from two builds (sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419), at 1678916067 bytes. A later rebuild for css-what 8.1.0 (the entrypoint npm override pin) again gave one digest from two builds (sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987), at 1679430692 bytes; that digest was the reference the container definition pinned, and the pin moves again when the Docker builds give one digest. Queue scaling beyond the one-container batch model would revisit this list by spec change.
+A later rebuild for the init-proxy environment fix (the oneshot loads the container environment s6-overlay recorded, see Entrypoint) again gave one digest from two builds (sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419), at 1678916067 bytes. A later rebuild for css-what 8.1.0 (the entrypoint npm override pin) again gave one digest from two builds (sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987), at 1679430692 bytes; that digest was the reference named in the container definition, and the pin moves again when the Docker builds give one digest. Queue scaling beyond the one-container batch model would revisit this list by spec change.
 
 The Playwright service is Firecrawl's `apps/playwright-service-ts`, patched at the launch call and in the scrape response (`container/patches/playwright-service.patch`): `BROWSER=chromium` launches `CHROMIUM_PATH` with `--disable-features=DnsOverHttps` and no host-resolver rule (that rule breaks IP-literal resolution in the pinned Chromium build; the empty `resolv.conf` and the proxy context keep local name resolution off, see Network); `BROWSER=firefox` launches Playwright's Firefox with the `security.sandbox.content.level` user preference at 0 (creating a page hangs under the definition cap-drop and no-new-privileges flags while the Firefox content sandbox is on,
 and the container is the process boundary); scrape responses gain `finalUrl` and the error message (the direct service returns neither, and the entrypoint mapping needs both); the service registers a SIGTERM shutdown beside its SIGINT one (close the browser, then exit), and both Playwright s6 services carry a 5000 ms `timeout-down`, so the end marker exits the container promptly with code 0. The two instances share the same patched service code.
@@ -40,7 +40,7 @@ and the container is the process boundary); scrape responses gain `finalUrl` and
 ## Entrypoint
 
 1. `init-proxy` reads `in/batch.json` and writes `/run/proxy.env` on tmpfs under `/run`, with `PROXY_SERVER` read from the container environment the definition carries (the advertised egress host and port), loaded from the recorded container environment under `/run/s6/container_environment` because oneshot services do not inherit it, `PROXY_USERNAME=batch` and `PROXY_PASSWORD=<tag>`. The Playwright services read it at start. A missing `in/batch.json` after 15 s is exit 3.
-2. Wait for both Playwright services to answer on their ports. There is no entrypoint-side bound on this wait: the definition's 15 s readiness probe governs, and the owner releases and removes the container on timeout.
+2. Wait for both Playwright services to answer on their ports. There is no entrypoint-side bound on this wait: the definition's 15 s readiness probe governs, and the program in charge releases and removes the container on timeout.
 3. Read the tasks in order. For each task, fetch its URLs serially, one scrape call per URL, each call in a fresh browser context:
    - check the task deadline before the first fetch and again before each URL; a passed deadline gives that URL an `expired` entry and no fetch;
    - `engine: "chromium"` calls `POST http://127.0.0.1:3000/scrape` on the Chromium Playwright service directly;
@@ -85,7 +85,7 @@ Every download is checksum-pinned. The build passes `--source-date-epoch` and `-
 
 ## Verification
 
-- `init-proxy` writes the batch tag before the Playwright services start.
+- `init-proxy` writes the batch password value before the Playwright services start.
 - Both engines return HTML for a listed host; the entrypoint writes a valid result envelope with one `pages` entry per requested URL.
 - Hidden text is present for a page with hidden elements.
 - The healthcheck fails when the heartbeat is stale and passes when the services are up.
