@@ -7,6 +7,7 @@ members = [
     "src/crates/webstack-types",
     "src/crates/webstack-definition",
     "src/crates/webstack-control",
+    "src/crates/webstack-hash",
     "src/crates/webmoat-screen",
     "src/crates/webmoat-blocklist",
     "src/crates/webmoat-intake",
@@ -42,3 +43,4 @@ regex = "1"
 scraper = "0.24"
 unicode-normalization = "0.1"
 html5ever = "0.35"
+blake3 = "1.8.9"

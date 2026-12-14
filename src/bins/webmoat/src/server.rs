@@ -13,6 +13,7 @@
 use crate::config::{cross_check, load_config, resolve_key, validate, WebmoatConfig};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use serde_json::{json, Value};
@@ -530,10 +531,24 @@ async fn handle_reload(
 
 async fn handle_submit(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> (StatusCode, axum::Json<Value>) {
     if state.queue.is_closed() || *state.shutdown.borrow() {
         return stopping_err();
+    }
+    // A carried hash is verified over the exact received bytes before
+    // parsing; absent is accepted in v1, present but wrong fails closed.
+    if let Some(given) = headers.get(webstack_hash::HEADER) {
+        let text = given.to_str().unwrap_or("");
+        if let Err(m) = webstack_hash::verify(&body, text) {
+            return json_err(
+                StatusCode::BAD_REQUEST,
+                "hash-mismatch",
+                "request body does not match its bodyHash",
+                Some(json!({"length": m.body_len, "expected": m.expected, "actual": m.actual})),
+            );
+        }
     }
     let value: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
@@ -619,9 +634,9 @@ async fn handle_submit(
 async fn handle_get(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> (StatusCode, axum::Json<Value>) {
+) -> Response {
     match state.queue.get(&id) {
-        Some(view) => json_ok(json!({
+        Some(view) => hashed_json(json!({
             "taskId": id,
             "state": view.state,
             "record": view.record,
@@ -631,8 +646,29 @@ async fn handle_get(
             "not_found",
             "task not found",
             None,
-        ),
+        )
+        .into_response(),
     }
+}
+
+/// A JSON body with `bodyHash` in the head beside it: serialized once,
+/// hashed as written, sent unchanged, so the receiver verifies the exact
+/// bytes without reserializing them.
+fn hashed_json(data: Value) -> Response {
+    let value = serde_json::to_value(webstack_types::ok(data)).unwrap_or_else(|_| {
+        serde_json::to_value(webstack_types::err_with("internal", "ok envelope", None))
+            .unwrap_or_else(|_| json!({"ok": false}))
+    });
+    let bytes = serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec());
+    let hash = webstack_hash::digest(&bytes);
+    (
+        [
+            (axum::http::header::CONTENT_TYPE.as_str(), "application/json"),
+            (webstack_hash::HEADER, hash.as_str()),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 async fn handle_cancel(

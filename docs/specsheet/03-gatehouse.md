@@ -348,6 +348,7 @@ Tools:
 |---|---|---|
 | 202 accepted | poll and return the record or the task state | `running`, then `done` |
 | 400 `invalid` | tool error `internal` with the field | `lost`, reason `forward` |
+| 400 `hash-mismatch` | tool error `internal`, the reply names lengths and short prefixes | `lost`, reason `forward` |
 | 403 `host_denied` | tool error `host_denied` with `deniedHosts` | `done`, outcome `host_denied`, no record |
 | 403 `unknown_client` | tool error `internal` with `config` | `lost`, reason `auth` |
 | 429 `busy` | tool error `busy` with `retryAfterMs` | `done`, outcome `busy`, no record |
@@ -363,6 +364,7 @@ A refused admission from the client's side has no record; the metadata is marked
 - Response bodies are the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` shape. Timeouts: 5000 ms submit, 2000 ms get and cancel.
 - A refused connection, a timeout, or a missing endpoint re-reads the endpoint file and retries once. The pid is read with the port, but no pid comparison is made; no generation is present on these files.
 - Gatehouse passes the client id unchanged and never sends a host list. It never calls the bridge, never runs a container runtime and never reads webmoat's control token. Gatehouse validates task JSON body fields and types and caps only; URL normalization and host rejection are webmoat receiving-task rules settled in spec 02 section 5.
+- Every request body is serialized once and sent with the `bodyHash` head field over exactly those bytes (spec 02 section 13). Every reply is verified against its `bodyHash` head field over the exact received bytes before parsing; a present but wrong or malformed field is a transport error `hash-mismatch` carrying the length and short prefixes only, never body bytes.
 - No other project implements any part of this client: there is no forwarding endpoint, task-id pass-through duty or start-request trigger outside webmoat and gatehouse, in either mode.
 
 ### cancel

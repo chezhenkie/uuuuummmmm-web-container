@@ -554,6 +554,7 @@ dependencies = [
  "reqwest",
  "serde_json",
  "tokio",
+ "webstack-hash",
 ]
 
 [[package]]
@@ -2280,6 +2281,7 @@ dependencies = [
  "webstack-control",
  "webstack-core",
  "webstack-definition",
+ "webstack-hash",
  "webstack-types",
 ]
 
@@ -2414,6 +2416,13 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "webstack-core",
+]
+
+[[package]]
+name = "webstack-hash"
+version = "0.1.0"
+dependencies = [
+ "blake3",
 ]
 
 [[package]]

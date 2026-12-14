@@ -213,12 +213,20 @@ impl ForwardClient {
                 _ => client.get(&url),
             };
             let request = match &body {
-                Some(b) => request.json(b),
+                Some(b) => {
+                    let bytes = serde_json::to_vec(b)
+                        .map_err(|e| format!("request body is not JSON: {e}"))?;
+                    request
+                        .header("content-type", "application/json")
+                        .header(webstack_hash::HEADER, webstack_hash::digest(&bytes))
+                        .body(bytes)
+                }
                 None => request,
             };
             match request.send().await {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
+                    let carried = resp.headers().get(webstack_hash::HEADER).cloned();
                     let bytes = match resp.bytes().await {
                         Ok(b) => b,
                         Err(e) => {
@@ -228,6 +236,12 @@ impl ForwardClient {
                     };
                     if bytes.len() > RESPONSE_MAX_BYTES {
                         return Err(format!("response exceeds {RESPONSE_MAX_BYTES} bytes"));
+                    }
+                    // Verified over the exact bytes as received and before
+                    // parsing: a wrong hash is a fail-closed transport error.
+                    if let Some(value) = carried {
+                        let given = value.to_str().unwrap_or("");
+                        webstack_hash::verify(&bytes, given).map_err(|m| m.to_string())?;
                     }
                     let value: Value = serde_json::from_slice(&bytes)
                         .map_err(|e| format!("response is not JSON: {e}"))?;
@@ -413,8 +427,15 @@ mod tests {
     }
 
     /// One-shot scripted HTTP server: each queued reply answers one
-    /// connection, in order.
-    fn scripted_server(replies: Vec<(u16, Value)>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    /// connection, in order, with the requested hash carrier.
+    #[derive(Clone, Copy)]
+    enum Carrier {
+        Absent,
+        Correct,
+        Wrong,
+    }
+
+    fn scripted_server(replies: Vec<(u16, Value, Carrier)>) -> (u16, Arc<Mutex<Vec<String>>>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -425,18 +446,35 @@ mod tests {
                 let mut buf = vec![0u8; 8192];
                 let n = stream.read(&mut buf).unwrap_or(0);
                 seen2.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                let Some((status, body)) = replies.lock().unwrap().pop() else {
+                let Some((status, body, carrier)) = replies.lock().unwrap().pop() else {
                     break;
                 };
                 let text = body.to_string();
+                let hash_head = match carrier {
+                    Carrier::Absent => String::new(),
+                    Carrier::Correct => {
+                        format!("bodyHash: {}\r\n", webstack_hash::digest(text.as_bytes()))
+                    }
+                    Carrier::Wrong => format!("bodyHash: blake3:{}\r\n", "0".repeat(64)),
+                };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{hash_head}Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
                     text.len()
                 );
             }
         });
         (port, seen)
+    }
+
+    fn carried_hash(request: &str) -> Option<String> {
+        request
+            .split("\r\n\r\n")
+            .next()
+            .unwrap_or("")
+            .lines()
+            .find(|line| line.to_ascii_lowercase().starts_with("bodyhash:"))
+            .map(|line| line["bodyhash:".len()..].trim().to_string())
     }
 
     fn endpoint_file(dir: &Path, port: u16) -> PathBuf {
@@ -455,10 +493,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let rec = record("local", "task-1");
         let (port, seen) = scripted_server(vec![
-            (202, json!({"ok": true, "data": {"taskId": "task-1", "state": "queued", "queuedAt": "2026-01-01T00:00:00.000Z"}})),
-            (200, json!({"ok": true, "data": {"taskId": "task-1", "state": "running", "record": null}})),
-            (200, json!({"ok": true, "data": {"taskId": "task-1", "state": "done", "record": rec}})),
-            (403, json!({"ok": false, "error": {"code": "host_denied", "message": "denied", "details": {"deniedHosts": ["x.example"]}}})),
+            (202, json!({"ok": true, "data": {"taskId": "task-1", "state": "queued", "queuedAt": "2026-01-01T00:00:00.000Z"}}), Carrier::Absent),
+            (200, json!({"ok": true, "data": {"taskId": "task-1", "state": "running", "record": null}}), Carrier::Absent),
+            (200, json!({"ok": true, "data": {"taskId": "task-1", "state": "done", "record": rec}}), Carrier::Absent),
+            (403, json!({"ok": false, "error": {"code": "host_denied", "message": "denied", "details": {"deniedHosts": ["x.example"]}}}), Carrier::Absent),
         ]);
         let client = ForwardClient::new(endpoint_file(&dir, port));
         let envelope = json!({"v": 1, "taskId": "task-1", "client": "local"});
@@ -478,6 +516,37 @@ mod tests {
         let requests = seen.lock().unwrap();
         assert!(requests[0].contains("\"taskId\":\"task-1\""), "submit body: {}", requests[0]);
         assert!(!requests.iter().any(|r| r.contains("do-not-read")), "control token leaked");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn body_hash_is_carried_and_a_wrong_one_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("gh-forward-hash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (port, seen) = scripted_server(vec![
+            (202, json!({"ok": true, "data": {"taskId": "task-1", "state": "queued", "queuedAt": "2026-01-01T00:00:00.000Z"}}), Carrier::Correct),
+            (200, json!({"ok": true, "data": {"taskId": "task-1", "state": "running", "record": null}}), Carrier::Wrong),
+        ]);
+        let client = ForwardClient::new(endpoint_file(&dir, port));
+        let envelope = json!({"v": 1, "taskId": "task-1", "client": "local"});
+        assert_eq!(
+            client.submit(&envelope).await,
+            SubmitOutcome::Accepted { state: "queued".to_string() }
+        );
+        {
+            let requests = seen.lock().unwrap();
+            let request = &requests[0];
+            let body = request.split("\r\n\r\n").nth(1).expect("request body");
+            let carried = carried_hash(request).expect("bodyHash head field");
+            assert_eq!(carried, webstack_hash::digest(body.as_bytes()));
+        }
+        match client.get("task-1", "local").await {
+            GetOutcome::Transport(message) => {
+                assert!(message.contains("hash-mismatch"), "message: {message}");
+                assert!(!message.contains("ok"), "message carries the body: {message}");
+            }
+            other => panic!("expected a fail-closed transport error, got {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

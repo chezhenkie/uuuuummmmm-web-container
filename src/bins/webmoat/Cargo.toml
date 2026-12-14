@@ -19,6 +19,7 @@ webstack-core = { path = "../../crates/webstack-core" }
 webstack-types = { path = "../../crates/webstack-types" }
 webstack-definition = { path = "../../crates/webstack-definition" }
 webstack-control = { path = "../../crates/webstack-control" }
+webstack-hash = { path = "../../crates/webstack-hash" }
 sha2 = { workspace = true }
 webmoat-spool = { path = "../../crates/webmoat-spool" }
 webmoat-egress = { path = "../../crates/webmoat-egress" }

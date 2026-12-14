@@ -544,3 +544,125 @@ async fn bridged_run_held_demand_maps_to_busy_record() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn raw_request_hash(port: u16, method: &str, path: &str, body: &str, hash: Option<&str>) -> String {
+    let head = match hash {
+        Some(h) => format!("bodyHash: {h}\r\n"),
+        None => String::new(),
+    };
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("read timeout");
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("write request");
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    buf
+}
+
+fn head_field(response: &str, name: &str) -> Option<String> {
+    response
+        .split("\r\n\r\n")
+        .next()
+        .unwrap_or("")
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.trim().to_string())
+}
+
+#[test]
+fn body_hash_carrier_verifies_and_fails_closed() {
+    let root = temp_root();
+    let config = root.join("config.json");
+    let built = PathBuf::from(bin());
+    let install = run_output(
+        &built,
+        &[
+            "install",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-autostart",
+        ],
+    );
+    assert!(install.status.success(), "install failed: {install:?}");
+    let mut text = std::fs::read_to_string(&config).expect("config");
+    assert!(text.contains("\"clients\": {}"), "template clients row missing");
+    text = text.replace(
+        "\"clients\": {}",
+        "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
+    );
+    text = text.replace(
+        "\"bind\": \"127.0.0.1:8899\"",
+        &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
+    );
+    std::fs::write(&config, text).expect("write config");
+
+    let installed = root.join(exe_name());
+    let mut child = Command::new(&installed)
+        .args(["run", "--config", config.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn run");
+    if !wait_ready(&root.join("webmoat.lock")) {
+        let _ = child.kill();
+        panic!("webmoat did not reach ready");
+    }
+    let port = endpoint_port(&root);
+    let body = envelope("task-hash1", "proj-a", &["https://example.com/page"]);
+
+    // A wrong carried hash fails closed before parsing, with no body bytes.
+    let wrong = format!("blake3:{}", "0".repeat(64));
+    let resp = raw_request_hash(port, "POST", "/v1/tasks", &body, Some(&wrong));
+    assert!(resp.contains("400"), "wrong hash status: {resp}");
+    assert!(resp.contains("hash-mismatch"), "wrong hash code: {resp}");
+    assert!(!resp.contains("when?"), "error carries the body: {resp}");
+
+    // A malformed carrier fails closed the same way.
+    let resp = raw_request_hash(port, "POST", "/v1/tasks", &body, Some("not-a-hash"));
+    assert!(resp.contains("hash-mismatch"), "malformed code: {resp}");
+
+    // The exact bytes carry and verify.
+    let good = webstack_hash::digest(body.as_bytes());
+    let resp = raw_request_hash(port, "POST", "/v1/tasks", &body, Some(&good));
+    assert!(resp.contains("202"), "correct hash status: {resp}");
+
+    // The state reply carries its own hash beside the body.
+    let resp = raw_request(port, "GET", "/v1/tasks/task-hash1", "");
+    let carried = head_field(&resp, "bodyHash").expect("state bodyHash head field");
+    let reply_body = resp.split("\r\n\r\n").nth(1).unwrap_or("");
+    assert_eq!(carried, webstack_hash::digest(reply_body.as_bytes()));
+
+    // Absent is accepted in v1.
+    let resp = raw_request(
+        port,
+        "POST",
+        "/v1/tasks",
+        &envelope("task-hash2", "proj-a", &["https://example.com/page"]),
+    );
+    assert!(resp.contains("202"), "absent hash status: {resp}");
+
+    let stop = run_output(&installed, &["stop", "--config", config.to_str().unwrap()]);
+    assert!(stop.status.success(), "stop failed: {stop:?}");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                panic!("webmoat did not exit after stop");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

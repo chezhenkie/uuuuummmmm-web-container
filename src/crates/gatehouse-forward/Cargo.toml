@@ -9,3 +9,4 @@ description = "gatehouse forward client to webmoat over loopback (phase 2 task f
 tokio = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
+webstack-hash = { path = "../webstack-hash" }
