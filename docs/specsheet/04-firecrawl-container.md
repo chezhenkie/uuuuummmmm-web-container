@@ -17,7 +17,7 @@ The container is the untrusted zone. It runs Firecrawl's Playwright service, wit
 | Entrypoint | Node.js script that reads the spool and calls the two Playwright services directly |
 | cheerio | pinned, extracts hidden text from the returned HTML |
 
-The exact patch versions live in `build.lock`; the build fails when a pin is missing. No Python runs in the image: the Playwright service and the entrypoint are Node.js and the rest are packaged binaries. The Phase 3 build under the previous runtime and the Docker rebuild used no python3 in any stage; build tooling does not ship in the runtime image, and a proven runtime Python need would be a spec change with evidence.
+The exact patch versions live in `build.lock`; the build fails when a pin is missing. No Python runs in the image: the Playwright service and the entrypoint are Node.js and the rest are packaged binaries. The Phase 3 build and the Docker rebuild used no python3 in any stage; build tooling does not ship in the runtime image, and a proven runtime Python need would be a spec change with evidence.
 
 ## Services
 
@@ -30,9 +30,9 @@ The exact patch versions live in `build.lock`; the build fails when a pin is mis
 
 s6-overlay supervises the services. Start order: `init-proxy`, both Playwright services, then the entrypoint.
 
-The trimmed list above (no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis) is the Phase 3 measurement outcome, recorded at the first image build under the previous runtime: the synchronous entrypoint path needs none of the queue stack, so the image ships without it; the Docker build re-measures only if its evidence differs.
-Measurements from the Phase 3 build and its smoke under the previous runtime (`e2e-smoke-tests/container-smoke.sh`; superseded as Docker evidence, kept as the measurement record): two builds from `container/build.lock` gave one digest (sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7), the image is 1678916132 bytes at that build, the container reached `healthy` in 7 s against the 15 s ready timeout, memory after both-engine test scrapes was 578293760 bytes current with 632532992 bytes peak since start, and the container exited 0 on the end marker.
-A later rebuild for the init-proxy environment fix (the oneshot loads the container environment s6-overlay recorded, see Entrypoint) again gave one digest from two builds under the previous runtime (sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419), at 1678916067 bytes. A later rebuild for css-what 8.1.0 (the entrypoint npm override pin) again gave one digest from two builds (sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987), at 1679430692 bytes; that digest was the reference named in the container definition under the previous runtime.
+The trimmed list above (no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis) is the Phase 3 measurement outcome, recorded at the first image build: the synchronous entrypoint path needs none of the queue stack, so the image ships without it; the Docker build re-measures only if its evidence differs.
+Measurements from the Phase 3 build and its smoke (`e2e-smoke-tests/container-smoke.sh`; superseded as Docker evidence, kept as the measurement record): two builds from `container/build.lock` gave one digest (sha256:e5a6e02bd2f8ada130deb49b031087b7e96b43253b34d08526ed576760e1cfe7), the image is 1678916132 bytes at that build, the container reached `healthy` in 7 s against the 15 s ready timeout, memory after both-engine test scrapes was 578293760 bytes current with 632532992 bytes peak since start, and the container exited 0 on the end marker.
+A later rebuild for the init-proxy environment fix (the oneshot loads the container environment s6-overlay recorded, see Entrypoint) again gave one digest from two builds at the init-proxy rebuild (sha256:581627c785e4efc3daa5a8b59412bea9e5c1664b92d20d08167b168f7a382419), at 1678916067 bytes. A later rebuild for css-what 8.1.0 (the entrypoint npm override pin) again gave one digest from two builds at the css-what rebuild (sha256:0372b4519c4b1c02ff2ab6ad5c11bd8aa61423a885a93c612c4cd89247bf2987), at 1679430692 bytes; that digest was the reference named in the container definition at that build.
 The Docker rebuild gave one digest from two builds (sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb), at 2253040433 bytes; that digest is the current reference named in the container definition. The two builds together peaked at 8490652 KiB of extra host disk (sampled every 5 s). The container smoke under Docker reached `healthy` in 6 s, printed 1.207GiB usage after both-engine scrapes, and exited 0 on the end marker.
 Queue scaling beyond the one-container batch model would revisit this list by spec change.
 
@@ -72,7 +72,7 @@ The image runs `HEALTHCHECK` every 5 s, timeout 2 s, start period 10 s, retries 
 - `/spool/in` exists and is readable;
 - TCP connects succeed to 3000 and 3001.
 
-It never renders a page. The bridge's declared probe reads the health status; the container must reach `healthy` inside the container definition's 15 s `readyTimeoutMs`. Phase 3 under the previous runtime reached `healthy` in 7 s and the Docker container smoke reached `healthy` in 6 s inside that timeout on the target hardware; if it is missed, the start period and the definition `readyTimeoutMs` change together as a spec change on both sides (step 8.6).
+It never renders a page. The bridge's declared probe reads the health status; the container must reach `healthy` inside the container definition's 15 s `readyTimeoutMs`. The Phase 3 build reached `healthy` in 7 s and the Docker container smoke reached `healthy` in 6 s inside that timeout on the target hardware; if it is missed, the start period and the definition `readyTimeoutMs` change together as a spec change on both sides (step 8.6).
 
 ## Build
 
