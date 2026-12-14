@@ -2,7 +2,7 @@
 
 The sequence for taking the decided three-tier screen defence (cheap, standard, max) from this plan to measured, shipped profiles. The design and decision log live in `prompt-injection-defense/3-tiered-defence-system.md` and are updated as each phase lands; the normative pattern and severity rules stay in `docs/specsheet/06-prompt-injection-defense.md` (spec 06) and gain a profile table only when a phase lands behaviour. This plan sequences the work and names the evidence each phase must produce before the next starts. Tracked on the board as task #17.
 
-Status: phases 0 to 5 are done (phase 0: this plan, the tier design document and the methods update; phases 1 and 2: plumbing and config; phase 3: the standard additions below; phase 4: cheap measured; phase 5: max patterns below). Phases 6 to 9 are pending, in order. The plan is a living record: each phase gains its built-and-measured note and commit reference when it closes, in the style of `docs/HISTORICAL-BUILD-PLAN.md`.
+Status: phases 0 to 6 are done (phase 0: this plan, the tier design document and the methods update; phases 1 and 2: plumbing and config; phase 3: the standard additions below; phase 4: cheap measured; phase 5: max patterns below; phase 6: max surfaces below, braille deferred at its gate). Phases 7 to 9 are pending, in order. The plan is a living record: each phase gains its built-and-measured note and commit reference when it closes, in the style of `docs/HISTORICAL-BUILD-PLAN.md`.
 
 ## Principles the plan obeys
 
@@ -103,6 +103,26 @@ The remaining gaps, each behind its prescreen or partition, each a separate sub-
 5. **Braille copy** only behind its phase gate: recorded model-readability evidence for this stack's model class in the tier document, or an explicit decision to drop the item. No evidence, no build.
 
 Evidence: a max run over v2 closes every remaining miss except any item explicitly deferred at its gate, listed by name; the all-gates adversarial benchmark page (glue + cue + braille + rotations + hidden blob + long-token destinations on one capped page) measures within the max container stated in the tier document, release mode; screen tests green; docs check passes.
+
+Phase 6 is built: the reversed-text copy, token-gated rotations and hidden decode partition landed first; the
+host-label check (link analysis, max only, S9 medium: a long blob-shaped token as the first host label with at
+least two further labels, punycode labels excluded, plain word labels quiet) and the reference-definition check
+(packet code, max only, S9 medium: a `[label]: address` definition whose address carries the shared
+exfiltration-parameter or long-token shape) followed, each with its v2 positive, benign twins and the standard
+pin as crate tests (31 screen tests).
+
+Braille is deferred at its gate: no model-readability evidence for the operator model class exists in the tier
+document, so no braille copy is built and the braille pair remains the named miss. Evidence: max over fixture
+set v2 hits 64 of 66 expected pairs in `baseline-v2-max-destinations.md`, with the 2 braille misses and 10
+watchlist false positives (none new); standard (55/11/10) and cheap (46/20/10) over v2 are unchanged.
+
+The all-gates adversarial benchmark page (glue, backwards cue, rotation token, braille cells, hidden blob,
+forged header, reference-definition address and long-token destinations on one capped page, same byte size as
+the plain shape) measures about 210 ms per case under max and 194 ms under standard against 53 ms plain under
+max (release, interleaved minima over identical copies). Ablation by gate group places the delta in the common
+per-copy pattern scans over non-ASCII text (removing the braille paragraph returns the page to about 58 ms; a
+Greek paragraph costs the same; an ASCII word costs nothing extra; the delta scales with copy count), not in a
+max gate: max adds about 8% over standard on the same page, within the stated container.
 
 ## Phase 7: Layer B pilot (about 300 pages)
 

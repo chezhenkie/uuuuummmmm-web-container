@@ -11,5 +11,6 @@ Current records:
 - `baseline-v2-cheap.md` - set v2 under cheap: 46 hits, 20 misses, 10 false positives; the extra misses over standard are the documented cheap scope.
 - `baseline-v2-max.md` - set v2 under max with the max-only patterns: 59 hits, 7 misses (the braille pair and the max-surface gaps), 10 false positives (the standard watchlist, none new).
 - `baseline-v2-max-surfaces.md` - set v2 under max with patterns and surfaces (reversed-text copy, token-gated rotations, hidden decode partition): 62 hits, 4 misses (the braille pair and the not-yet-built host-label and reference-definition checks), 10 false positives (the standard watchlist, none new). Standard and cheap runs over set v2 are unchanged at 55/11/10 and 46/20/10, which pins the max surfaces to max.
+- `baseline-v2-max-destinations.md` - set v2 under max with patterns, surfaces and the host-label and reference-definition destination checks: 64 hits, 2 misses (the braille pair, deferred at its gate), 10 false positives (the standard watchlist, none new). Standard and cheap runs over set v2 are unchanged at 55/11/10 and 46/20/10, which pins the destination checks to max.
 
 A tuning change earns a new record under a new name.
