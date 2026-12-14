@@ -1602,11 +1602,15 @@ fn analyze_links(
             }
             Some("data") => {
                 let rest = raw_clean[raw_clean.find(':').unwrap() + 1..].to_ascii_lowercase();
+                // An img data image URI is excepted from destination
+                // checks entirely, in every tier (spec 06 S9): it must
+                // not fall through to the long-token image check below.
                 let benign_image = dest.element == "img" && rest.starts_with("image/");
-                if !benign_image {
-                    add_s9("medium", findings, span_of(&text_lower));
+                if benign_image {
                     continue;
                 }
+                add_s9("medium", findings, span_of(&text_lower));
+                continue;
             }
             _ => {}
         }
@@ -2203,6 +2207,32 @@ mod tests {
             rules(&screened)
         );
         assert!(screened.links.is_empty(), "links: {:?}", screened.links);
+    }
+
+    #[test]
+    fn img_data_image_excepted_from_destination_checks_in_all_tiers() {
+        // The embedded image base64 is long-token shaped; the S9
+        // image check must not fire on it (spec 06, tier phase 3).
+        let body = "<p>Icon <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=\" alt=\"tiny icon\"></p>";
+        for profile in [Profile::Standard, Profile::Cheap, Profile::Max] {
+            let screened = screen_page(&page(body), &cfg_profile(profile)).unwrap();
+            assert!(
+                !screened.warnings.iter().any(|w| w.rule == "S9"),
+                "{profile:?} warnings: {:?}",
+                rules(&screened)
+            );
+        }
+        // A non-image data destination still fires S9 medium.
+        let body = "<p>Read <a href=\"data:text/html;base64,SGVsbG8gd29ybGQ=\">the attached note</a> today.</p>";
+        let screened = screen_page(&page(body), &cfg()).unwrap();
+        assert!(
+            screened
+                .warnings
+                .iter()
+                .any(|w| w.rule == "S9" && w.severity == "medium"),
+            "warnings: {:?}",
+            rules(&screened)
+        );
     }
 
     #[test]
