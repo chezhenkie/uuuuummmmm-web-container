@@ -67,7 +67,7 @@ pub fn sweep(spool: &Path) -> usize {
 
 /// Write through a `.part` sibling then rename, so a reader never
 /// sees a partial file. Hash hooks for traffic integrity belong in
-/// this write loop when the wire pin settles; no field ships yet.
+/// this write loop when the JSON hash field pin settles; no field ships yet.
 fn write_part_rename(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let part = path.with_extension("json.part");
     let part = if path.extension().is_some() {
@@ -158,7 +158,7 @@ pub enum ResultReadError {
 
 /// Read one `out/<task-id>.json` result under its byte cap. A `.part`
 /// file is never read. Hash verification belongs in this read loop
-/// when the wire pin settles; nothing is trusted from the container.
+/// when the JSON hash field pin settles; nothing is trusted from the container.
 pub fn read_result(spool: &Path, task_id: &str, cap_bytes: u64) -> Result<Value, ResultReadError> {
     let path = out_dir(spool).join(format!("{task_id}.json"));
     let meta = match std::fs::metadata(&path) {

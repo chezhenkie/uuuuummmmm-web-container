@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use webstack_core::{canonical, exe_matches_instance, pid_alive, write_atomic};
-use webstack_wire::LockBody;
+use webstack_types::LockBody;
 
 #[derive(Debug)]
 pub enum LockError {

@@ -563,8 +563,8 @@ async fn handle_connection(
 
 /// Bidirectional copy with idle timeouts and the per-tunnel cap.
 /// Returns (client-to-upstream, upstream-to-client) byte counts.
-/// The hash telemetry hook lives in this loop when the wire pin
-/// settles; tunnel bytes are never interpreted here.
+/// The hash telemetry hook lives in this loop when the JSON hash
+/// field pin settles; tunnel bytes are never interpreted here.
 async fn tunnel(
     client: TcpStream,
     upstream: TcpStream,

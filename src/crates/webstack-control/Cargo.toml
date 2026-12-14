@@ -12,4 +12,4 @@ serde_json = { workspace = true }
 axum = { workspace = true }
 reqwest = { workspace = true }
 webstack-core = { path = "../webstack-core" }
-webstack-wire = { path = "../webstack-wire" }
+webstack-types = { path = "../webstack-types" }

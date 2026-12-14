@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use webstack_core::{constant_time_eq, exe_matches_instance, pid_alive, write_atomic};
-use webstack_wire::{EndpointBody, ErrorEnvelope};
+use webstack_types::{EndpointBody, ErrorEnvelope};
 use crate::lock::read_lock;
 
 pub fn endpoint_path(root: &Path) -> PathBuf {
@@ -44,7 +44,7 @@ pub fn token_ok(headers: &axum::http::HeaderMap, token: &str) -> bool {
 pub fn unauthorized() -> (axum::http::StatusCode, axum::Json<ErrorEnvelope>) {
     (
         axum::http::StatusCode::UNAUTHORIZED,
-        axum::Json(webstack_wire::err("unauthorized", "unauthorized")),
+        axum::Json(webstack_types::err("unauthorized", "unauthorized")),
     )
 }
 

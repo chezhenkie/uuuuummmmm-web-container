@@ -6,7 +6,7 @@
 //! trait. Serial task execution, screen, packet, model call,
 //! quotation verification and `record-v1` are the same in both
 //! modes. Hash hooks belong in the spool read/write loops when
-//! the wire pin settles; no wire field ships here.
+//! the JSON hash field pin settles; no hash field ships here.
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -2151,7 +2151,7 @@ mod tests {
             .expect("wait task");
     }
 
-    // Bridged runtime against the fake bridge wire (webmoat-bridge
+    // Bridged runtime against the fake bridge JSON line messages (webmoat-bridge
     // test-support). The result file lands when the demand is seen,
     // the way the standalone fake container writes it at start.
 

@@ -651,7 +651,7 @@
     <div class="head">
       <h2>the code</h2>
     </div>
-    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-wire</code> is the contract: the task JSON body and record types both sides must read the same way.</p>
+    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-types</code> is the contract: the task JSON body and record types both sides must read the same way.</p>
     <p><code>webmoat-screen</code> is separate because screening stays deterministic and never calls a model.</p>
   </section>
 
@@ -659,9 +659,9 @@
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hash hooks sit in the spool read and write loops, the egress copy loop and the buffered task and record handlers, with no wire fields until the bridge pin settles; the container holds no hasher webmoat trusts.
+    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hash hooks sit in the spool read and write loops, the egress copy loop and the buffered task and record handlers, with no JSON hash fields until the bridge's hash field pin settles; the container holds no hasher webmoat trusts.
     Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
-    <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-wire and webstack-definition crates, the webmoat feature crates, and the gatehouse feature crates">
+    <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-types and webstack-definition crates, the webmoat feature crates, and the gatehouse feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -703,7 +703,7 @@
 
       <rect class="card" x="40" y="274" width="440" height="40" rx="3"/>
       <text class="t" x="56" y="298">screened object + record</text>
-      <text class="d" x="200" y="298">wire types and caps</text>
+      <text class="d" x="200" y="298">JSON types and caps</text>
 
       <rect class="card" x="560" y="30" width="460" height="300" rx="6"/>
       <rect class="tag" x="572" y="14" width="200" height="26" rx="3"/>
@@ -746,7 +746,7 @@
       <text class="d" x="306" y="460">loopback JSON, client</text>
 
       <rect class="focus" x="540" y="420" width="200" height="56" rx="3"/>
-      <text class="t" x="556" y="442">webstack-wire</text>
+      <text class="t" x="556" y="442">webstack-types</text>
       <text class="d" x="556" y="460">task body, record</text>
 
       <rect class="card" x="760" y="420" width="240" height="56" rx="3"/>

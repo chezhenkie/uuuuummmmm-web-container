@@ -27,7 +27,7 @@ use webmoat_queue::{CancelView, EnqueueError, Queue};
 use webmoat_runner::{BatchSnapshot, ClientSettings, RunnerDeps, RunnerSettings};
 use webstack_control::{remove_endpoint, token_ok, unauthorized, write_endpoint, LockError, LockGuard};
 use webstack_core::{now_iso, now_ms, random_hex, Logger};
-use webstack_wire::{EndpointBody, ErrorEnvelope};
+use webstack_types::{EndpointBody, ErrorEnvelope};
 
 pub const LOCK_NAME: &str = "webmoat.lock";
 
@@ -363,13 +363,13 @@ async fn sigterm() {
 }
 
 fn json_ok(data: Value) -> (StatusCode, axum::Json<Value>) {
-    (StatusCode::OK, axum::Json(serde_json::to_value(webstack_wire::ok(data)).unwrap()))
+    (StatusCode::OK, axum::Json(serde_json::to_value(webstack_types::ok(data)).unwrap()))
 }
 
 fn json_err(status: StatusCode, code: &str, message: &str, details: Option<Value>) -> (StatusCode, axum::Json<Value>) {
     (
         status,
-        axum::Json(serde_json::to_value(webstack_wire::err_with(code, message, details)).unwrap()),
+        axum::Json(serde_json::to_value(webstack_types::err_with(code, message, details)).unwrap()),
     )
 }
 
@@ -565,7 +565,7 @@ async fn handle_submit(
         Ok(webmoat_queue::EnqueueOutcome::Accepted { state: task_state, queued_at })
         | Ok(webmoat_queue::EnqueueOutcome::Replay { state: task_state, queued_at }) => (
             StatusCode::ACCEPTED,
-            axum::Json(serde_json::to_value(webstack_wire::ok(json!({
+            axum::Json(serde_json::to_value(webstack_types::ok(json!({
                 "taskId": spec.task_id,
                 "state": task_state,
                 "queuedAt": queued_at,

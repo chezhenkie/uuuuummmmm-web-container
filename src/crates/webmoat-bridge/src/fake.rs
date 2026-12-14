@@ -1,4 +1,4 @@
-//! Scripted fake bridge behind the spec 03 wire, for fake-first
+//! Scripted fake bridge that speaks the spec 03 JSON line messages, for fake-first
 //! tests of the line client and its runner adapter. It carries no
 //! dependency on the real bridge loader: it binds a loopback
 //! listener, writes a discovery file, and answers demand, release
@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-pub const WIRE_VERSION: &str = "foton-test-1";
+pub const FAKE_VERSION: &str = "foton-test-1";
 pub const GENERATION: &str = "1234-5678";
 pub const CONTAINER_ID: &str = "webmoat-container";
 
@@ -82,7 +82,7 @@ impl FakeBridge {
         let discovery_path = dir.join("endpoint");
         std::fs::write(
             &discovery_path,
-            format!("{WIRE_VERSION} {port} {GENERATION}\n"),
+            format!("{FAKE_VERSION} {port} {GENERATION}\n"),
         )
         .unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));

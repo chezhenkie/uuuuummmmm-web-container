@@ -1,9 +1,9 @@
 [package]
-name = "webstack-wire"
+name = "webstack-types"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shared wire shapes for the webmoat and gatehouse binaries"
+description = "Shared JSON types for the webmoat and gatehouse binaries"
 
 [dependencies]
 serde = { workspace = true }

@@ -4,7 +4,7 @@
 resolver = "2"
 members = [
     "src/crates/webstack-core",
-    "src/crates/webstack-wire",
+    "src/crates/webstack-types",
     "src/crates/webstack-definition",
     "src/crates/webstack-control",
     "src/crates/webmoat-screen",

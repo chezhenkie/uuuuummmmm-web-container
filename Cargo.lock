@@ -516,7 +516,7 @@ dependencies = [
  "webstack-control",
  "webstack-core",
  "webstack-definition",
- "webstack-wire",
+ "webstack-types",
 ]
 
 [[package]]
@@ -2252,7 +2252,7 @@ dependencies = [
  "webstack-control",
  "webstack-core",
  "webstack-definition",
- "webstack-wire",
+ "webstack-types",
 ]
 
 [[package]]
@@ -2366,7 +2366,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "webstack-core",
- "webstack-wire",
+ "webstack-types",
 ]
 
 [[package]]
@@ -2386,7 +2386,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "webstack-wire"
+name = "webstack-types"
 version = "0.1.0"
 dependencies = [
  "serde",

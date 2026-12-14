@@ -58,7 +58,7 @@ The webmoat screens the fetched page, then makes a model call, then checks quota
 
 ### 7. Duplicated settings and provisioning between webmoat and gatehouse
 
-Task caps (maximum URLs, body bytes, answer tokens, deadline, query length) are configured in the configs of webmoat and gatehouse and clamped twice, once at admission and once at webmoat. A client must also be created by hand in two places, the gatehouse token store and the webmoat client map, and a mismatch surfaces only at the first task as an internal error. The lock, endpoint file, control routes, status rows, `ensure` start and `stop` command sections are near-verbatim in both specifications, and the shared crates that would prevent the drift (the map proposes `core`, `control`, `wire` and `definition`) are still an open milestone.
+Task caps (maximum URLs, body bytes, answer tokens, deadline, query length) are configured in the configs of webmoat and gatehouse and clamped twice, once at admission and once at webmoat. A client must also be created by hand in two places, the gatehouse token store and the webmoat client map, and a mismatch surfaces only at the first task as an internal error. The lock, endpoint file, control routes, status rows, `ensure` start and `stop` command sections are near-verbatim in both specifications, and the shared crates that would prevent the drift (the map proposes `core`, `control`, `types` and `definition`) are still an open milestone.
 Open decision: settle which service owns each cap, provision a client in both stores in one step, and settle the shared crate split before writing the second binary, gatehouse.
 
 ### 8. One client per container, revisited later

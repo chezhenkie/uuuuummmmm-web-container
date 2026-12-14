@@ -27,7 +27,7 @@ The settled basis is not reopened in this discussion. The chain is agent to gate
 5. The webmoat contract, because intake, queue, spool, egress, screen, model call, and record-v1 are the other side of the link.
 6. The container interface and image, because the spool and egress interfaces from step 5 fix the entrypoint and the healthcheck.
 7. Supervision and bridge-facing work, because TTL values, definition files, and the demand line client belong to bridged mode.
-8. Deferred decisions, because hashing fields, screen severities, quota values, service trimming, and digest reproducibility wait for their wire pin or their measurements.
+8. Deferred decisions, because hashing fields, screen severities, quota values, service trimming, and digest reproducibility wait for their JSON hash field pin or their measurements.
 9. The build sequence, because BUILD-PLAN.md phases 1 to 6 each carry evidence that must exist before the next phase starts.
 
 ## Step 1: Names and install layout
@@ -51,7 +51,7 @@ Decision: the ids are webmoat, webmoat-container, and gatehouse, with definition
 
 The specifications name the MCP server web-agent, the endpoint path /mcp, and the tools ask and result. We decide whether the server name, the endpoint path, and both tool names stay, because an agent client is configured with these names and the stdio shim uses the same tool schema.
 
-Clarification: the MCP server is gatehouse itself. There is no separate MCP server binary and no installed third-party server program. The gatehouse binary serves MCP over Streamable HTTP on its fixed MCP listener, and the gatehouse mcp subcommand is a stdio shim in the same binary that proxies newline-delimited JSON-RPC to that listener. webmoat serves no MCP surface. Whether the MCP protocol code is hand-written in the workspace or taken from a Rust MCP library is a step 2 choice. Spec 03 section 6 fixes the wire behaviour either way: stateless JSON-RPC over HTTP POST /mcp, initialize, ping, tools/list, and tools/call with the tools ask and result.
+Clarification: the MCP server is gatehouse itself. There is no separate MCP server binary and no installed third-party server program. The gatehouse binary serves MCP over Streamable HTTP on its fixed MCP listener, and the gatehouse mcp subcommand is a stdio shim in the same binary that proxies newline-delimited JSON-RPC to that listener. webmoat serves no MCP surface. Whether the MCP protocol code is hand-written in the workspace or taken from a Rust MCP library is a step 2 choice. Spec 03 section 6 fixes the JSON message behaviour either way: stateless JSON-RPC over HTTP POST /mcp, initialize, ping, tools/list, and tools/call with the tools ask and result.
 
 Decision: the serverInfo name is gatehouse, the MCP endpoint path is /mcp, and the tool names are ask and result. Gatehouse itself is the MCP server.
 
@@ -118,7 +118,7 @@ The bridge judgment call is accepted: the container name webmoat-container stand
 
 ### 2.1 Crate layout and names
 
-Decision: one Cargo workspace at the repository root, with the workspace files only at the root and every crate nested in its own folder under crates/ or bins/. No source files sit loose in the repository root. Shared library crates with no executables are webstack-core, webstack-control, webstack-wire, and webstack-definition. The screen crate is webmoat-screen. Webmoat feature crates are webmoat-intake, webmoat-queue, webmoat-spool, webmoat-egress, webmoat-runner, webmoat-bridge, and webmoat-model. Gatehouse feature crates are gatehouse-tokens, gatehouse-tasks, gatehouse-forward, and gatehouse-mcp.
+Decision: one Cargo workspace at the repository root, with the workspace files only at the root and every crate nested in its own folder under crates/ or bins/. No source files sit loose in the repository root. Shared library crates with no executables are webstack-core, webstack-control, webstack-types, and webstack-definition. The screen crate is webmoat-screen. Webmoat feature crates are webmoat-intake, webmoat-queue, webmoat-spool, webmoat-egress, webmoat-runner, webmoat-bridge, and webmoat-model. Gatehouse feature crates are gatehouse-tokens, gatehouse-tasks, gatehouse-forward, and gatehouse-mcp.
 Two thin binary crates under bins/ produce the only installed executables, webmoat and gatehouse.
 
 ### 2.2 Async runtime
@@ -145,7 +145,7 @@ Decision: webmoat-model owns one OpenAI-compatible chat completions client over 
 
 Decision: the log line format and 5 MiB rotation are a hand-rolled writer in webstack-core. OS randomness comes from getrandom. UTC millisecond timestamps and civil date conversion are hand-rolled in webstack-core from system time, with unit tests. No other shared dependencies are added without a step 2 amendment recorded here.
 
-Step 2 status: all seven items are decided and integrated into the build plan, agent notes, specifications, and map. Bridge side pasteback records step 2 noted with no contract change and no action taken there. Bridge lane, bridge:web suffix, and all bridge rules are unchanged there. Opens carried forward on the bridge side are the TTL number behind <gatehouse-ttl-ms>, webmoat and gatehouse start order on the first web ask, gate form and client identity, and the hash wire pin. The bridge alignment check of the spec 02 definitions stays queued until the settled step 3 common-process-shape text lands here.
+Step 2 status: all seven items are decided and integrated into the build plan, agent notes, specifications, and map. Bridge side pasteback records step 2 noted with no contract change and no action taken there. Bridge lane, bridge:web suffix, and all bridge rules are unchanged there. Opens carried forward on the bridge side are the TTL number behind <gatehouse-ttl-ms>, webmoat and gatehouse start order on the first web ask, gate form and client identity, and the hash JSON field pin. The bridge alignment check of the spec 02 definitions stays queued until the settled step 3 common-process-shape text lands here.
 
 ## Step 3: Common process shape for both binaries
 
@@ -200,9 +200,9 @@ Step 3 status: all eleven items are decided and integrated into specs 01, 02 and
 
 ## Step 4: The gatehouse contract
 
-### 4.1 MCP wire surface
+### 4.1 MCP messages
 
-Decision: spec 03 section 6 wire form stands. POST /mcp only, stateless, JSON responses, no session authority, GET and DELETE return 405, notifications get 202 with no body. Tools ask and result keep the section 6 schemas unchanged. initialize, ping, tools/list and tools/call stand as tabled, with unknown method -32601, bad params -32602, and parse error -32700. A record outcome such as answered, refused_screen, host_denied, busy or failed is a successful tool result. Only transport, admission and lookup failures are tool errors, with codes invalid, busy, host_denied, not_found, lost, unavailable and internal.
+Decision: spec 03 section 6 message form stands. POST /mcp only, stateless, JSON responses, no session authority, GET and DELETE return 405, notifications get 202 with no body. Tools ask and result keep the section 6 schemas unchanged. initialize, ping, tools/list and tools/call stand as tabled, with unknown method -32601, bad params -32602, and parse error -32700. A record outcome such as answered, refused_screen, host_denied, busy or failed is a successful tool result. Only transport, admission and lookup failures are tool errors, with codes invalid, busy, host_denied, not_found, lost, unavailable and internal.
 The one allowed amendment is rmcp protocol negotiation where it differs, proven by interop tests in phase 2, with tool names and schemas unchanged.
 
 ### 4.2 MCP entry rules
@@ -367,7 +367,7 @@ Step 6 status: all twelve items are decided and integrated into spec 04, the spe
 
 Bridge alignment pasteback: a message covering steps 3 to 6 was drafted in chat and passed by the owner to the bridge agent after step 6. Bridge side answered at commit 8cd1e84 (master, local there): the alignment check queued since step 3 is done, and the definitions match the step 3 forms and the step 4 to 6 seams after three bridge-side corrections (gatehouse observe log path in spec 02, ensure-only standalone startup entries per binary stated in spec 06 with bridged run never invoking ensure and no marker read, and container argv lists in specs 02 and 06 now carrying the runtime isolation flags and nothing else from the host).
 Definitions add on an existing directory still reloads, so installer-rewritten definitions are picked up. Every value in the message reading is confirmed: launches, stop 20000 against stopGraceMs 10000 with exits 0 clean, 1 forced terminate and 3 kills nothing, readyTimeoutMs 10000 and 5000 with restartLimit 2, container delegated with restartLimit 0, probe healthy, maxLifetimeMs 900000 and readyTimeoutMs 15000, lock readiness with the 30 second tolerance and staleAfterMs 5000, and plain status display only at 2000 ms, never a gate. The bridge calls no web /v1 route, reads no endpoint token, and touches no spool, task data, host lists or keys, with planned-stop handoff and nothing adopted.
-Gatehouse and webmoat seams are confirmed compatible with the bridge:web first-ask expectations unchanged, and a held or exhausted demand arriving as a done busy record, never an MCP error, is accepted. No mismatches remain. Verified read-only from this repo at the cited lines (spec 02 isolation argv and definitions add reload, spec 06 isolation argv). Kept open for the step 7 follow-up message: the TTL number behind `<gatehouse-ttl-ms>` with loader refusal specified, webmoat and gatehouse start order, gate form and client identity, and the hash wire pin with hooks only. No message was sent to ntfy.
+Gatehouse and webmoat seams are confirmed compatible with the bridge:web first-ask expectations unchanged, and a held or exhausted demand arriving as a done busy record, never an MCP error, is accepted. No mismatches remain. Verified read-only from this repo at the cited lines (spec 02 isolation argv and definitions add reload, spec 06 isolation argv). Kept open for the step 7 follow-up message: the TTL number behind `<gatehouse-ttl-ms>` with loader refusal specified, webmoat and gatehouse start order, gate form and client identity, and the hash JSON field pin with hooks only. No message was sent to ntfy.
 
 ## Step 7: Supervision and bridge-facing work
 
@@ -421,11 +421,11 @@ A mode switch is never a runtime switch: finish or cancel the batch, let the con
 Decision: the status channel stands with the aggregate list stated in full. Webmoat reports to the bridge only aggregates: process instance, phase, queue pending counts, batch state, container present, health and state with observed probe, state and exit code, outcome and byte counts, and last error code; never content, URLs, host lists, keys or tokens. The bridge reports phase, deadline, reason and retries back. Plain `status` stays a separate display command that always exits 0 and is never used for readiness, the bridge reads the lock for readiness, and the bridge calls no web `/v1` route and reads no web control token.
 
 Step 7 status: all eleven items are decided and integrated into spec 02 sections 5, 6 and 13, spec 01 start and stop order, lifetime, deployment and open-items lines, spec 03 sections 1, 13 and 15, spec 00, the agent notes, the build plan and the changelog. The map carries no TTL number, idle value or start-order specifics, so no map text changes. A step 7 bridge message is drafted in chat carrying the TTL number, the start order, the webmoat expiry removal and the definition values, and is left for the owner to pass on; nothing is sent from this repo and no bridge file is edited here.
-Gate form and client identity and the hash wire pin stay open bridge-side and block only their own features. Steps 8 and 9 remain before Phase 0 closes.
+Gate form and client identity and the hash JSON field pin stay open bridge-side and block only their own features. Steps 8 and 9 remain before Phase 0 closes.
 
 Bridge step 7 pasteback: the step 7 message was drafted in chat after the step 7 integration and passed by the owner to the bridge agent. Bridge side answered at commit 3b37d6c (master, local there): step 7 is applied with no mismatches. Spec 02 carries gatehouse `idleAfterMs` 900000 counting from the last bridge-visible activity (stack start, webmoat demand, webmoat release, webmoat status line) as the sole process expiry for both binaries, webmoat `idleAfterMs` null replacing 60000 because gatehouse cannot wake a stopped webmoat, and the container `maxLifetimeMs` 900000 per batch unchanged.
 Spec 06 carries the TTL closing the whole stack to bridge and relay only with the next episode by a fresh `bridge:web` ask, and the start order gate decision, webmoat started and lock ready, gatehouse started and lock ready, final lane answer, no dependencies field added, container only at the demand edge, stop in reverse. The gatehouse record poll stays in spec 06 with the 60 second webmoat idle stop clause removed. Spec 04, spec 00 and spec 09 carry the closed TTL item with this repo's step 7 commit a981449 cited in spec 09. Every item 4 definition value is verified unchanged.
-Verified read-only from this repo at the cited lines (spec 02 expiry paragraph and the webmoat and gatehouse policies, spec 06 TTL, start order and record poll lines, spec 04 expiry line, spec 09 settled step 7 item). Gate form and client identity and the hash wire pin stay open bridge-side and block only their own features. No message was sent to ntfy.
+Verified read-only from this repo at the cited lines (spec 02 expiry paragraph and the webmoat and gatehouse policies, spec 06 TTL, start order and record poll lines, spec 04 expiry line, spec 09 settled step 7 item). Gate form and client identity and the hash JSON field pin stay open bridge-side and block only their own features. No message was sent to ntfy.
 
 ## Step 8: Deferred decisions
 
@@ -433,9 +433,9 @@ Verified read-only from this repo at the cited lines (spec 02 expiry paragraph a
 
 Decision: the gate form stays open bridge-side: a static allow list or a per-request grant, and how the bridge sees client identity. Webmoat stays the asking correspondent as settled in 7.10, and no gate client is built here until the bridge settles the form. This blocks only the gate client in bridged mode (phase 6). The batch and host-list rules do not change either way, and no definition or standalone build waits on it.
 
-### 8.2 Hash wire pin
+### 8.2 Hash JSON field pin
 
-Decision: the traffic-integrity wire pin stays open bridge-side: algorithm (candidate BLAKE3), field names and tag, keying per hop, stream chunk and trailer form, and the absent-field policy. No hash field ships in v1. The hooks are designed into the spool read and write loops and the buffered task and record handlers during phase 2, with no wire fields. This blocks hash fields only.
+Decision: the traffic-integrity JSON hash field pin stays open bridge-side: algorithm (candidate BLAKE3), field names and tag, keying per hop, stream chunk and trailer form, and the absent-field policy. No hash field ships in v1. The hooks are designed into the spool read and write loops and the buffered task and record handlers during phase 2, with no JSON hash fields. This blocks hash fields only.
 
 ### 8.3 Screen severities
 
@@ -489,14 +489,14 @@ Verified read-only from this repo at commit 50934c3 (bridge AGENT-NOTES-BRIDGE.m
 
 ## Wording scan
 
-Status: applied in the step 1 integration pass. Specifications, agent notes, map, audit, and changelog are swept. Defined names stay exact, and the relay wire identifier frontAsleep stays exact where a sentence quotes that wire.
+Status: applied in the step 1 integration pass. Specifications, agent notes, map, audit, and changelog are swept. Defined names stay exact, and the relay JSON field frontAsleep stays exact where a sentence quotes that field.
 
 1. The word daemon appears on 76 markdown lines and 7 html lines, concentrated in spec 03, then spec 00, spec 02, AGENT-NOTES-WEBCONTAINER.md, audit/architecture-audit.md, BUILD-PLAN.md, CHANGELOG.md, and docs/index.html. The sweep replaces the word with the binary name gatehouse or webmoat where a sentence means one binary, and with the two service processes where a sentence means both binaries. The description of what gatehouse does is written once, in rule 6 above, as a managed service process and the MCP server.
 2. FRONTEND and FRONT- appear on 1 markdown line, which is rule 5 in this document, and on 0 html lines. No part of this stack uses either form as a name, term, or title.
-3. The standalone word front and the relay wire identifier frontAsleep appear on 13 markdown lines and 2 html lines. The wire identifier stays exact when a sentence quotes the ntfy relay wire, because the identifier belongs to that wire and is not a name in this stack. The word sleeper is acceptable only together with a real name, as in relay sleeper. The phrase sleeper front in our own prose becomes relay sleeper, with the real name relay attached. The phrase loopback front becomes loopback listener. The phrase in front of this stack becomes outside this stack.
+3. The standalone word front and the relay JSON field frontAsleep appear on 13 markdown lines and 2 html lines. The JSON field stays exact when a sentence quotes the ntfy relay stats response, because the identifier belongs to that response and is not a name in this stack. The word sleeper is acceptable only together with a real name, as in relay sleeper. The phrase sleeper front in our own prose becomes relay sleeper, with the real name relay attached. The phrase loopback front becomes loopback listener. The phrase in front of this stack becomes outside this stack.
 4. The phrase trusted service appears on 26 markdown lines in spec 00, spec 01, the agent notes, the audit, the changelog, and this document. The sweep replaces the phrase with webmoat where a sentence means the webmoat binary.
 5. The word resident appears on 5 markdown lines and 14 html lines. The audit resident question is superseded by the TTL decision, and the map resident labels for webmoat and gatehouse conflict with bridged on-demand start. The sweep states the start owner per mode instead of the word resident.
 6. The word runtime appears as an adjective in a small number of places, meaning the running container or the Docker host. The sweep keeps the adjective where it means at run time, and writes Docker socket where a sentence means the container runtime socket.
 7. Exact phrases the sweep replaces with plain sentences: webcontainer becomes webmoat container or Firecrawl container, written in full. off the loop becomes a separate status command that the bridge runs for display and never uses for readiness. fan-out order becomes the order in which the bridge starts webmoat and gatehouse. cold start becomes the first web ask starts the whole stack, written as a sentence. producer path becomes the inbox entry itself starts the stack. choke point becomes the only process that holds model keys and screens returned bytes. single-shot and one-shot become runs once and exits.
    watchdog becomes the five-minute ensure command that starts the service when the lock is absent. shape and shapes, where a sentence means mode or form, become mode or form. tooling becomes tools.
-8. Defined names stay exact, because a config key, a file name, a wire verb, or a section definition carries the name: spool, packet, record-v1, egress, entrypoint, TTL, gate decision, demand, release, wake, lane, and surface in the screen sense of visible text, hidden text, and link destinations. The sweep keeps each name and keeps its definition at first use.
+8. Defined names stay exact, because a config key, a file name, a command, or a section definition carries the name: spool, packet, record-v1, egress, entrypoint, TTL, gate decision, demand, release, wake, lane, and surface in the screen sense of visible text, hidden text, and link destinations. The sweep keeps each name and keeps its definition at first use.

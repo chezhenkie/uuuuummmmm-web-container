@@ -1,4 +1,4 @@
-//! Shared wire shapes: the response envelope, lock body, and endpoint
+//! Shared JSON types: the response envelope, lock body, and endpoint
 //! body. Field order in serialized output follows the spec examples.
 //! No executables live here.
 
