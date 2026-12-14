@@ -121,6 +121,7 @@ Agent to `gatehouse` over MCP, then directly to webmoat over loopback, then to t
 - Rows for `gatehouse`: binary, root, config, lock, endpoint, mcp, forward, tasks, clients, last task, tokens, root clean, log, result.
 - Local control endpoint (gatehouse): 127.0.0.1:0, endpoint file with pid, port and per-process token; one request per connection, 16 KiB body. Webmoat's loopback listener uses the caps in spec 02 section 4. The bridge never reads either endpoint; both are for the CLI. The MCP listener is separate, fixed port, per-client tokens.
 - The runtime host prerequisite is an operator step completed before the first demand: the Docker engine running, `webmoat-net` created, and the Docker Desktop settings applied on Windows; Linux has no Desktop step. The standalone start path checks the network before the declared start command and fails the batch `container_start` with the create command when it is missing; the bridged start command fails at the bridge. No program creates the network.
+- Start the engine with `docker desktop start`, which shows no window. That holds while Docker Desktop's sign-in is skipped or done once and its dashboard-on-startup setting is off (`"OpenUIOnStartupDisabled": true` in `settings-store.json`, edited only with Docker Desktop stopped because it rewrites the file on exit). A sign-in window that returns after an update or a sign-out is handled by the operator, never by an agent or a script.
 
 ## Tokens and MCP
 

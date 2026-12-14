@@ -31,10 +31,19 @@ The descriptions state what `ask` does; they do not say that it is the only web 
 
 In bridged mode the surface is not the way in. Gatehouse is down until the first web ask arrives on the relay lane `bridge:web` and the bridge starts webmoat, then gatehouse. The MCP tools cannot start the stack, because they are unreachable until it is up. After that start the surface is the same as standalone.
 
+## Docker host
+
+The engine runs before the first batch and the container network exists once, created by the operator:
+
+```bash
+docker network create webmoat-net
+```
+
+A missing network fails the standalone container start with `container_start` and names that command in the log. On Docker Desktop apply the VM resources first (Settings > Resources: the CPU and memory limits for the machine) and keep the dashboard from opening: skip the sign-in once or sign in, leave `Open Docker Dashboard when Docker Desktop starts` off, and start from a command line with `docker desktop start`. The engine comes up with a tray icon and no window. The setting is `"OpenUIOnStartupDisabled": true` in `settings-store.json`; edit that file only while Docker Desktop is stopped, because it rewrites the file on exit. If the sign-in window returns after an update or a sign-out, skip it once more.
+
 ## Firewall rule for the egress listener
 
-On Docker Desktop the egress listener binds loopback: set `egress.bind` to `127.0.0.1:8899` and `egress.advertise` to `http://host.docker.internal:8899`. The container reaches it through the Docker Desktop forwarder, which connects from host loopback, so `egress.allowedSources` is `["127.0.0.1/32"]`, no prompt is raised and no firewall rule is needed. Create the network before the first batch with `docker network create webmoat-net`. A missing network fails the standalone container start with `container_start` and names that command in the log.
-The browsers reach the internet only through the listener proxy configuration, and the container has no usable nameserver. The project writes no runtime configuration itself.
+On Docker Desktop the egress listener binds loopback: set `egress.bind` to `127.0.0.1:8899` and `egress.advertise` to `http://host.docker.internal:8899`. The container reaches it through the Docker Desktop forwarder, which connects from host loopback, so `egress.allowedSources` is `["127.0.0.1/32"]`, no prompt is raised and no firewall rule is needed. The browsers reach the internet only through the listener proxy configuration, and the container has no usable nameserver. The project writes no runtime configuration itself.
 
 The rest of this section is for a non-loopback bind only. webmoat writes no firewall rule, requests none and never elevates. For a non-loopback bind the administrator adds one narrow rule: the installed `webmoat.exe` (Windows) or the container bridge interface (Linux), TCP only, the egress port, the exact observed source address (never the advertise host and never a whole subnet), edge traversal blocked, with the adapter pin on a physical adapter.
 
