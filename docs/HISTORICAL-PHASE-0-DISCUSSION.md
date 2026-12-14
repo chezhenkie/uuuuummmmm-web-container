@@ -1,4 +1,4 @@
-# Phase 0 discussion
+# Historical phase 0 discussion
 
 Status: closed. Phase 0 is closed: steps 1 to 9 are decided and integrated into the specifications, the agent notes, the build plan and the map in the same pass per step. Building started at Phase 1 in BUILD-PLAN.md.
 
@@ -6,6 +6,8 @@ Superseded note added 2026-12-12 (history below unchanged): Phases 1-5 are built
 the Phase 6 bridge line client is built fake-first (c5127cd), the real-bridge run passed (task 12, recorded bridge-side at 6e62ed6), the gate client is not built (task 13 moot; gate settled bridge-side), and the loopback hash field (task 14) has since shipped as `bodyHash` head fields (`webstack-hash`, spec 02 section 13), with only keying per hop, the stream chunk and trailer shape and file attachment hashing still open bridge-side.
 Crates and bins now nest under `src/crates/` and `src/bins/`. Current container image pin: `sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb` from the Docker builds.
 Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified hosts and HaGeZi TIF medium in, premade providers keyless only.
+
+Historical record note: this discussion is closed and kept in `docs/` for the decision history only. It carries no normative force; the current rules live in `docs/specsheet/`. The text below is unchanged.
 
 ## How we use this document
 

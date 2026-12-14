@@ -298,7 +298,7 @@ Queue and fairness:
 - A task whose `deadlineAt` has passed while queued completes as `expired` with reason `queued_deadline`; the scheduler skips it and a read returns the record.
 - A batch takes only tasks whose `deadlineAt` is at or before the batch deadline; the rest wait for the next batch.
 
-Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode webmoat has no expiry of its own; the bridge stops it with the whole group at gatehouse `idleAfterMs` 900000 counted from the last bridge-visible activity (PHASE-0-DISCUSSION.md step 7, idle stop duration and activity). Gatehouse fetches a done record as soon as it completes, so the retention mainly bounds a user posting task submissions directly.
+Task states are `queued`, `running` and `done`. Every terminal outcome is a `done` record; the outcome code names the result. A completed record is kept in memory for 300000 ms after completion; at most 512 completed records are held and the oldest is evicted first. In bridged mode webmoat has no expiry of its own; the bridge stops it with the whole group at gatehouse `idleAfterMs` 900000 counted from the last bridge-visible activity (docs/HISTORICAL-PHASE-0-DISCUSSION.md step 7, idle stop duration and activity). Gatehouse fetches a done record as soon as it completes, so the retention mainly bounds a user posting task submissions directly.
 A read after retention returns 404; `gatehouse` marks that as lost. A restart drops every record and every queued task.
 
 Read and cancel:
