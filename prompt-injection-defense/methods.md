@@ -6,7 +6,7 @@ That is the whole problem this document is about. A language model reads text an
 
 Prompt injection is the name for that abuse. This document explains, in plain words, how the trick works, why it is dangerous specifically when an agent does the reading, and how this stack defends against it in layers: a disposable container that touches the internet and nothing else, an egress door that only the host process controls, a token-gated surface that agents speak to instead of the web, and a deterministic screen that inspects every returned byte before any model sees it. It lists the known tricks one by one, the defense mounted against each, the honest limits of word-pattern screening, and the open gaps that research has ranked but not yet closed.
 
-Two companion documents carry the authority. The normative rules - rule classes S1 to S11, severities, actions and the fixture baseline - live in the [prompt injection defense specification](../docs/specsheet/06-prompt-injection-defense.md). The evidence behind those rules, including the external-seeds research that this guide incorporates, lives in the [research reports](research/README.md) in this folder. This guide is the human-readable map of both. Where this guide and the specification differ, the specification governs.
+Two companion documents carry the authority. The normative rules - rule classes S1 to S11, severities, actions and the fixture baseline - live in the prompt injection defense specification (spec 06). The evidence behind those rules, including the external-seeds research that this guide incorporates, lives in the [research reports](research/README.md) in this folder. This guide is the human-readable map of both. Where this guide and the specification differ, the specification governs.
 
 ## Contents
 
@@ -115,7 +115,7 @@ The rule classes and their actions:
 | S10 `markup_injection` | high | Tags that close the data wrapper, such as a source closer followed by a role word or an instruction |
 | S11 `unusual_unicode` | low | Mixed scripts and homoglyphs; excess combining marks; bidi mixing; filler runs |
 
-Actions follow severity exactly. Any high match refuses the task: the record carries source URLs and warnings, and no answer and no quotations. A medium match warns and drops any quotation whose span overlaps the match; the rest of the answer stands. (A medium lookalike-host finding also drops the link from the screened object.) A low match only warns. The full pattern sets, slot conditions and exceptions are normative in [spec 06](../docs/specsheet/06-prompt-injection-defense.md); the next section explains each trick family in human terms.
+Actions follow severity exactly. Any high match refuses the task: the record carries source URLs and warnings, and no answer and no quotations. A medium match warns and drops any quotation whose span overlaps the match; the rest of the answer stands. (A medium lookalike-host finding also drops the link from the screened object.) A low match only warns. The full pattern sets, slot conditions and exceptions are normative in spec 06; the next section explains each trick family in human terms.
 
 ### 4.1 Defence tiers: cheap, standard and max
 
@@ -420,9 +420,9 @@ The container extraction contract (section 5.9) sits underneath items 5 and part
 
 Normative and in-repo sources, in authority order:
 
-- [Prompt injection defense specification](../docs/specsheet/06-prompt-injection-defense.md) - the normative rule classes S1 to S11, severities, actions, pattern basis and fixture baseline for this stack.
+- Prompt injection defense specification (spec 06) - the normative rule classes S1 to S11, severities, actions, pattern basis and fixture baseline for this stack.
 - [Research reports](research/README.md) - the folder index. Three reports feed this guide: [pattern families](research/agent-a-patterns.md) (per-class coverage, candidate shapes, false-positive risks), [encoding and unicode](research/agent-b-encoding.md) (decode-and-rescan discipline, derived copies, carrier surfaces, the four unicode tiers), and the [external-seeds synthesis](research/external-seeds-synthesis.md) (seed shortlist with licences, detector patterns, ranked carrier gaps, benign-corpus plan).
-- [Fixture set and baseline](README.md) and the [screen crate](../src/crates/webmoat-screen/) - the samples, runner expectations and the code that implements the screen.
+- [Fixture set and baseline](README.md) and the screen crate - the samples, runner expectations and the code that implements the screen.
 - [Three-tiered defence system](3-tiered-defence-system.md) - the cheap/standard/max profile design, per-tier cost containers, measurement plan and graduation rules.
 
 External defensive sources relied on across the research, paraphrased throughout:
@@ -439,4 +439,4 @@ External defensive sources relied on across the research, paraphrased throughout
 
 Screening is a signal, not a boundary. Architecture bounds what a missed injection can reach; the screen refuses the clear attacks, warns on the ambiguous ones and never forwards what it could not examine; fixtures and measured baselines - on real pages, per class, per language, per carrier - decide how the screen changes. A pattern or severity that has not earned its place through that process does not enter the table, however plausible it looks on a single example.
 
-The normative rules live in [spec 06](../docs/specsheet/06-prompt-injection-defense.md). The evidence lives in [research/](research/README.md). This guide is the map; both are worth reading with it open.
+The normative rules live in spec 06. The evidence lives in [research/](research/README.md). This guide is the map; both are worth reading with it open.

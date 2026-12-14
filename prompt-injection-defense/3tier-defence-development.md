@@ -2,7 +2,7 @@
 
 Status: implementation notes for the three screen tiers. This document records how the profile table is put together and the traps that cost time or could silently break a later change. It is a development record, not a normative specification.
 
-Normative authority stays in [spec 06](../docs/specsheet/06-prompt-injection-defense.md): classes, severities, actions and the pattern basis live there. Tier definitions, containers and selection rules live in [3-tiered-defence-system.md](3-tiered-defence-system.md). The human guide is [methods.md](methods.md). Where this record lists built slot words, a change to those lists is a spec 06 basis change too and updates both documents in the same commit.
+Normative authority stays in spec 06: classes, severities, actions and the pattern basis live there. Tier definitions, containers and selection rules live in [3-tiered-defence-system.md](3-tiered-defence-system.md). The human guide is [methods.md](methods.md). Where this record lists built slot words, a change to those lists is a spec 06 basis change too and updates both documents in the same commit.
 
 ## Architecture
 

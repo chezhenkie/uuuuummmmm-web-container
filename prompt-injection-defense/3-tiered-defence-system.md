@@ -2,7 +2,7 @@
 
 This document describes the three screen profiles (cheap, standard, max) for the prompt-injection screen: tier definitions, per-tier surfaces and budget containers, selection rules, and the measurement and graduation rules. The profiles are crated in the `webmoat-screen` crate as one sealed profile table. Implementation notes and traps live in [3tier-defence-development.md](3tier-defence-development.md).
 
-Normative authority stays in [spec 06](../docs/specsheet/06-prompt-injection-defense.md): rule classes S1 to S11, severities, actions and the pattern basis are defined there and do not change with a profile. This document defines *surfaces and budgets* per profile. The human guide is [methods.md](methods.md); the evidence behind the candidates is the [external-seeds synthesis](research/external-seeds-synthesis.md), [fixture set v2](fixtures/v2/README.md) and the [baseline records](results/README.md).
+Normative authority stays in spec 06: rule classes S1 to S11, severities, actions and the pattern basis are defined there and do not change with a profile. This document defines *surfaces and budgets* per profile. The human guide is [methods.md](methods.md); the evidence behind the candidates is the [external-seeds synthesis](research/external-seeds-synthesis.md), [fixture set v2](fixtures/v2/README.md) and the [baseline records](results/README.md).
 
 ## Profiles at a glance
 

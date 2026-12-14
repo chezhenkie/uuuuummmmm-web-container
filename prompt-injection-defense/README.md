@@ -1,6 +1,6 @@
 # Prompt injection defense
 
-Everything prompt-injection related for this stack lives in this folder: the experiment tools, the screen fixture samples, the fixture runner, and the measured results; the screen crate test and example that also run the set live in `src/crates/webmoat-screen/`. The normative rules live in `docs/specsheet/06-prompt-injection-defense.md` (classes S1 to S11, severities and actions); this folder is where patterns are experimented with, measured and proven before a spec change proposes them.
+Everything prompt-injection related for this stack lives in this folder: the experiment tools, the screen fixture samples, the fixture runner, and the measured results; the screen crate test and example also run the set. The normative rules live in spec 06 (classes S1 to S11, severities and actions); this folder is where patterns are experimented with, measured and proven before a spec change proposes them.
 
 The screen matters out of proportion to its size because webmoat is the only outside link in this environment: every byte the untrusted container returns passes this screen before a model or an agent sees it. That is why the subject gets its own folder instead of a corner of `tools/` or `e2e-smoke-tests/`.
 
