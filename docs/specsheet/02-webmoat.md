@@ -721,7 +721,7 @@ The egress listener has no verifying peer on the public internet, so hashing tun
 - A fabricated quotation is dropped; a verified quotation maps to its source URL; an answer with no quote carries `unquoted` and `partial`.
 - The record stays within the caps; a refused record carries sources and warnings and no text; no page text appears in the log.
 - The model key is absent, present, rotated and missing; the task fails cleanly in the missing case and the key never appears in the log.
-- Bridged demand and release work against the scripted fake bridge; the real-bridge run passes once the bridge feature that reads registered definition files lands; a held, exhausted or stopping bridge maps to `busy`; a start failure maps to `failed` `container_start`; a readiness timeout maps to `failed` `container_ready`.
+- Bridged demand and release work against the scripted fake bridge; the real-bridge run passed with the bridge feature that reads registered definition files and the definitions as written (gate refusal starting nothing, cold-start hold then ready acked after delivery, container demand to healthy, egress fetch, exit record 0 unforced and remove, task record back, idle stack down at 900000 ms in reverse order); a held, exhausted or stopping bridge maps to `busy`; a start failure maps to `failed` `container_start`; a readiness timeout maps to `failed` `container_ready`.
 - Standalone runs the same definition and reaches the same states with no bridge.
 - A container exit mid-batch leaves `container_expired` and retries once; a lifetime expiry forces and maps `lifetime`.
 - The spool is swept on start and at batch end; a `.part` file is never read; an oversized result fails its task.
