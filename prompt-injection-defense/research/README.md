@@ -9,5 +9,6 @@ Reports:
 
 - `agent-a-patterns.md` - pattern families and indirect injection techniques, mapped to classes S1 to S11: what the current spec covers, what research adds, candidate multi-slot shapes, false-positive risks and fixture seeds.
 - `agent-b-encoding.md` - encoding, unicode and structural hiding: decode-and-rescan caps, derived scan copies, markup and link surfaces, and the four unicode tiers.
+- `external-seeds-2026-12-14.md` - five-agent synthesis for task 17: external seed and dataset shortlist with licences, detector pattern ideas from GitHub, ranked tricks and carrier gaps against spec 06 v1, and the two-layer benign corpus plan (committed fixtures plus outcomes-only measured pages) for fixture set v2.
 
-Status: both reports delivered.
+Status: all reports delivered. The synthesis report proposes fixture set v2; no pattern or severity change is adopted by it.
