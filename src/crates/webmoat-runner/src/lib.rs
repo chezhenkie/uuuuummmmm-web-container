@@ -87,6 +87,36 @@ impl StartError {
     }
 }
 
+/// Standalone mode runs the container itself, so it checks the
+/// operator prerequisite before the declared start command (spec 02
+/// section 6). Read-only: the network is never created here.
+async fn check_container_network() -> Result<(), StartError> {
+    let check = tokio::task::spawn_blocking(|| {
+        webstack_definition::container_network_check(webstack_definition::CONTAINER_NETWORK)
+    })
+    .await
+    .unwrap_or(webstack_definition::NetworkCheck {
+        state: webstack_definition::NetworkState::RuntimeUnavailable,
+        detail: Some("network check task did not finish".to_string()),
+    });
+    network_gate(check)
+}
+
+fn network_gate(check: webstack_definition::NetworkCheck) -> Result<(), StartError> {
+    match check.state {
+        webstack_definition::NetworkState::Present => Ok(()),
+        webstack_definition::NetworkState::Missing => Err(StartError::failed(format!(
+            "container network missing: {}; create it with docker network create {}",
+            check.detail.unwrap_or_default(),
+            webstack_definition::CONTAINER_NETWORK
+        ))),
+        webstack_definition::NetworkState::RuntimeUnavailable => Err(StartError::failed(format!(
+            "docker CLI not available: {}",
+            check.detail.unwrap_or_default()
+        ))),
+    }
+}
+
 impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -302,6 +332,7 @@ impl StandaloneRuntime {
 impl ContainerRuntime for StandaloneRuntime {
     fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), StartError>> + Send + '_>> {
         Box::pin(async move {
+            check_container_network().await?;
             self.start_command()
                 .await
                 .map_err(StartError::failed)
@@ -2022,6 +2053,30 @@ mod tests {
         .await;
         assert_eq!(record["outcome"], "failed", "record: {record}");
         assert_eq!(record["reason"], "container_start");
+    }
+
+    #[test]
+    fn network_gate_names_the_missing_network() {
+        let present = webstack_definition::NetworkCheck {
+            state: webstack_definition::NetworkState::Present,
+            detail: None,
+        };
+        assert!(network_gate(present).is_ok());
+
+        let missing = webstack_definition::NetworkCheck {
+            state: webstack_definition::NetworkState::Missing,
+            detail: Some("network webmoat-net not found".to_string()),
+        };
+        let text = network_gate(missing).unwrap_err().to_string();
+        assert!(text.contains("network webmoat-net not found"), "text: {text}");
+        assert!(text.contains("docker network create webmoat-net"), "text: {text}");
+
+        let absent = webstack_definition::NetworkCheck {
+            state: webstack_definition::NetworkState::RuntimeUnavailable,
+            detail: Some("no docker on PATH".to_string()),
+        };
+        let text = network_gate(absent).unwrap_err().to_string();
+        assert!(text.contains("docker CLI not available"), "text: {text}");
     }
 
     struct StubRuntime {

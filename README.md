@@ -16,13 +16,25 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 - [system plan](docs/specsheet/01-system-plan.md)
 - [browser runtime note](docs/specsheet/05-browser-runtime.md)
 - [prompt injection defense specification](docs/specsheet/06-prompt-injection-defense.md)
+- [MCP surface specification](docs/specsheet/07-mcp-surface.md)
 - [prompt injection defense methods](injection-defense-methods.md)
 - [architecture audit](audit/architecture-audit.md)
 - [prompt injection defense](prompt-injection-defense/README.md)
 
+## MCP surface
+
+The agent-facing surface is `gatehouse` over MCP. A remote client uses Streamable HTTP POST at the configured `mcp.bind` and `mcp.port`, path `/mcp`, with a bearer token. A local client can spawn `gatehouse mcp`, the stdio shim, which re-reads `tokens/local.token` on every call. Two tools exist: `ask` takes a query and one to five URLs plus an optional engine and returns the record, or a task id and state while the task is not done; `result` reads a task record once. The wire contract and the schemas are in [spec 03 section 6](docs/specsheet/03-gatehouse.md); discovery, naming and agent guidance are in [spec 07](docs/specsheet/07-mcp-surface.md).
+
+What an agent host puts in front of the model is the server name, the two tool descriptions and, when a server supplies it, one server-level `instructions` string. This surface sends no instructions. OpenCode v2 names the tools `<server>_<tool>` (`gatehouse_ask`, `gatehouse_result`) and groups them under `tools.gatehouse` with Code Mode on, and it adds server instructions to the system prompt only when one arrives. It probes the 2026-07-28 revision first and falls back to the classic initialize handshake, which is the path this server supports, up to 2025-06-18.
+
+The descriptions state what `ask` does; they do not say that it is the only web route. The agent host's own web tools stay available unless the host disables or denies them, and an MCP server cannot switch them off. Making the screened container the only route is agent-side policy, set in the host's tool permissions, its disabled-tool list or its agent instruction file. Every request that reaches `ask` is screened and recorded; a request made outside it is never seen by this stack.
+
+In bridged mode the surface is not the way in. Gatehouse is down until the first web ask arrives on the relay lane `bridge:web` and the bridge starts webmoat, then gatehouse. The MCP tools cannot start the stack, because they are unreachable until it is up. After that start the surface is the same as standalone.
+
 ## Firewall rule for the egress listener
 
-On Docker Desktop the egress listener binds loopback: set `egress.bind` to `127.0.0.1:8899` and `egress.advertise` to `http://host.docker.internal:8899`. The container reaches it through the Docker Desktop forwarder, which connects from host loopback, so `egress.allowedSources` is `["127.0.0.1/32"]`, no prompt is raised and no firewall rule is needed. Create the network before the first batch with `docker network create webmoat-net`. The browsers reach the internet only through the listener proxy configuration, and the container has no usable nameserver. The project writes no runtime configuration itself.
+On Docker Desktop the egress listener binds loopback: set `egress.bind` to `127.0.0.1:8899` and `egress.advertise` to `http://host.docker.internal:8899`. The container reaches it through the Docker Desktop forwarder, which connects from host loopback, so `egress.allowedSources` is `["127.0.0.1/32"]`, no prompt is raised and no firewall rule is needed. Create the network before the first batch with `docker network create webmoat-net`. A missing network fails the standalone container start with `container_start` and names that command in the log.
+The browsers reach the internet only through the listener proxy configuration, and the container has no usable nameserver. The project writes no runtime configuration itself.
 
 The rest of this section is for a non-loopback bind only. webmoat writes no firewall rule, requests none and never elevates. For a non-loopback bind the administrator adds one narrow rule: the installed `webmoat.exe` (Windows) or the container bridge interface (Linux), TCP only, the egress port, the exact observed source address (never the advertise host and never a whole subnet), edge traversal blocked, with the adapter pin on a physical adapter.
 

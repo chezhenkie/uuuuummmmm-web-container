@@ -13,3 +13,6 @@ axum = { workspace = true }
 reqwest = { workspace = true }
 webstack-core = { path = "../webstack-core" }
 webstack-types = { path = "../webstack-types" }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

@@ -75,7 +75,7 @@ Control routes:
 | `/v1/reload` | POST | control token | reload the token store and task limits |
 | `/v1/cancel` | POST | control token | cancel a task by id |
 
-One request per connection, `Connection: close`, head cap 8 KiB, body cap 16 KiB, request deadline 5 s. Responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
+One request per connection, `Connection: close`, body cap 16 KiB, request deadline 5 s; a missed deadline answers 408 `timeout` with the error envelope. Responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
 
 CLI:
 
@@ -246,6 +246,8 @@ A client id is `^[a-z0-9][a-z0-9_-]{0,63}$`. The id must also exist in webmoat's
 
 ## 6. MCP endpoint
 
+The client-facing discovery and guidance view is in `07-mcp-surface.md`. This section stays normative for the endpoint, authentication, limits and tool results.
+
 The MCP listener is a fixed port from `config.mcp`, separate from the control endpoint. It speaks MCP Streamable HTTP:
 
 - Endpoint `/mcp`, POST only. GET and DELETE return 405; there are no server-initiated messages.
@@ -264,7 +266,7 @@ JSON-RPC:
 
 | method | answer |
 |---|---|
-| `initialize` | `protocolVersion` echoed when supported, else gatehouse's latest, `capabilities: {"tools":{}}`, `serverInfo: {"name":"gatehouse","version":"0.1.0"}` |
+| `initialize` | `protocolVersion` echoed when supported, else gatehouse's latest, `capabilities: {"tools":{}}`, `serverInfo: {"name":"gatehouse","version":"0.1.0"}`, no `instructions` field |
 | `notifications/initialized` | 202, no body |
 | `ping` | `{}` |
 | `tools/list` | two tools with the schemas below |

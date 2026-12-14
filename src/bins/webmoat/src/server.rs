@@ -30,6 +30,20 @@ use webstack_core::{now_iso, now_ms, random_hex, Logger};
 use webstack_types::{EndpointBody, ErrorEnvelope};
 
 pub const LOCK_NAME: &str = "webmoat.lock";
+const CONTROL_BODY_BYTES: usize = 4 * 1024;
+const TASK_BODY_BYTES: usize = 32 * 1024;
+
+async fn body_cap(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let cap = if req.method() == axum::http::Method::POST && req.uri().path() == "/v1/tasks" {
+        TASK_BODY_BYTES
+    } else {
+        CONTROL_BODY_BYTES
+    };
+    webstack_control::transport::oversize_guard(req, next, cap).await
+}
 
 struct AppState {
     root: PathBuf,
@@ -292,10 +306,18 @@ pub async fn run_main(
         .route("/v1/status", get(handle_status))
         .route("/v1/stop", post(handle_stop))
         .route("/v1/reload", post(handle_reload))
-        .route("/v1/tasks", post(handle_submit))
+        .route(
+            "/v1/tasks",
+            post(handle_submit).layer(axum::extract::DefaultBodyLimit::max(TASK_BODY_BYTES)),
+        )
         .route("/v1/tasks/{id}", get(handle_get))
         .route("/v1/tasks/{id}/cancel", post(handle_cancel))
-        .layer(axum::extract::DefaultBodyLimit::max(32 * 1024))
+        // 32 KiB on task submit and 4 KiB on the other routes
+        // (spec 02 section 4). The route layer above overrides the
+        // router-wide limit, so the other routes stay at 4 KiB.
+        .layer(axum::extract::DefaultBodyLimit::max(CONTROL_BODY_BYTES))
+        .layer(axum::middleware::from_fn(body_cap))
+        .layer(axum::middleware::from_fn(webstack_control::transport::single_request))
         .with_state(state.clone());
 
     // Phase moves to ready once, after every listener is bound.

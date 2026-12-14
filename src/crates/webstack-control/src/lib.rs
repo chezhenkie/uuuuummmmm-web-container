@@ -7,6 +7,7 @@ pub mod ensure;
 pub mod installer;
 pub mod lock;
 pub mod startup;
+pub mod transport;
 
 pub use control::{
     endpoint_path, fetch_snapshot, read_endpoint, reload_instance, remove_endpoint,

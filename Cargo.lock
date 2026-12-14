@@ -2321,6 +2321,7 @@ dependencies = [
  "webmoat-screen",
  "webmoat-spool",
  "webstack-core",
+ "webstack-definition",
 ]
 
 [[package]]
@@ -2365,6 +2366,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tower",
  "webstack-core",
  "webstack-types",
 ]

@@ -21,6 +21,14 @@ use webstack_core::{now_iso, now_ms, random_hex, Logger};
 use webstack_types::{EndpointBody, ErrorEnvelope};
 
 pub const LOCK_NAME: &str = "gatehouse.lock";
+const CONTROL_BODY_BYTES: usize = 16 * 1024;
+
+async fn body_cap(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    webstack_control::transport::oversize_guard(req, next, CONTROL_BODY_BYTES).await
+}
 
 struct AppState {
     root: PathBuf,
@@ -199,7 +207,9 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
         .route("/v1/stop", post(handle_stop))
         .route("/v1/reload", post(handle_reload))
         .route("/v1/cancel", post(handle_cancel))
-        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
+        .layer(axum::extract::DefaultBodyLimit::max(CONTROL_BODY_BYTES))
+        .layer(axum::middleware::from_fn(body_cap))
+        .layer(axum::middleware::from_fn(webstack_control::transport::single_request))
         .with_state(state.clone());
 
     *state.phase.write().await = "ready".to_string();

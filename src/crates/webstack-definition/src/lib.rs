@@ -176,6 +176,60 @@ pub fn runtime_present() -> bool {
     on_path("docker")
 }
 
+/// Result of the container network check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkState {
+    Present,
+    Missing,
+    RuntimeUnavailable,
+}
+
+/// One network check result: the classification and, on a failure,
+/// Docker's first stderr line or the spawn error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkCheck {
+    pub state: NetworkState,
+    pub detail: Option<String>,
+}
+
+/// Classify a `docker network inspect` outcome: a successful exit is
+/// present, a failed exit is missing, and no runnable command is an
+/// unavailable runtime.
+pub fn network_state(exit_ok: Option<bool>) -> NetworkState {
+    match exit_ok {
+        Some(true) => NetworkState::Present,
+        Some(false) => NetworkState::Missing,
+        None => NetworkState::RuntimeUnavailable,
+    }
+}
+
+/// Check that the container network exists. Read-only: the operator
+/// creates the network (spec 01, Deployment modes).
+pub fn container_network_check(network: &str) -> NetworkCheck {
+    match std::process::Command::new("docker")
+        .args(["network", "inspect", network])
+        .stdin(std::process::Stdio::null())
+        .output()
+    {
+        Ok(out) if out.status.success() => NetworkCheck {
+            state: NetworkState::Present,
+            detail: None,
+        },
+        Ok(out) => NetworkCheck {
+            state: NetworkState::Missing,
+            detail: Some(first_line(&String::from_utf8_lossy(&out.stderr))),
+        },
+        Err(e) => NetworkCheck {
+            state: NetworkState::RuntimeUnavailable,
+            detail: Some(e.to_string()),
+        },
+    }
+}
+
+fn first_line(text: &str) -> String {
+    text.lines().next().unwrap_or("").trim().to_string()
+}
+
 /// Load and check the container definition for webmoat config load:
 /// id `webmoat-container`, kind delegated, commands start, remove, stop
 /// and repair, top-level probe and state, policy.maxLifetimeMs 900000,
@@ -346,6 +400,20 @@ mod tests {
         assert_eq!(g["id"], "gatehouse");
         assert_eq!(g["policy"]["idleAfterMs"], 900000);
         assert_eq!(g["dependencies"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn network_state_maps_inspect_outcomes() {
+        assert_eq!(network_state(Some(true)), NetworkState::Present);
+        assert_eq!(network_state(Some(false)), NetworkState::Missing);
+        assert_eq!(network_state(None), NetworkState::RuntimeUnavailable);
+    }
+
+    #[test]
+    fn first_line_takes_one_trimmed_line() {
+        assert_eq!(first_line("a\nb\n"), "a");
+        assert_eq!(first_line("  spaced  \nnext"), "spaced");
+        assert_eq!(first_line(""), "");
     }
 
 }

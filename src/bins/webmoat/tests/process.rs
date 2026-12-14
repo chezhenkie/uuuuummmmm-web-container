@@ -193,12 +193,107 @@ fn raw_request(port: u16, method: &str, path: &str, body: &str) -> String {
     buf
 }
 
+fn raw_request_auth(port: u16, method: &str, path: &str, body: &str, token: &str) -> String {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("read timeout");
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .expect("write request");
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    buf
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .expect("bind probe")
         .local_addr()
         .expect("probe addr")
         .port()
+}
+
+#[test]
+fn control_body_caps_and_close() {
+    let root = temp_root();
+    let config = root.join("config.json");
+    let built = PathBuf::from(bin());
+    let install = run_output(
+        &built,
+        &[
+            "install",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-autostart",
+        ],
+    );
+    assert!(install.status.success(), "install failed: {install:?}");
+    let text = std::fs::read_to_string(&config).expect("config");
+    let text = text.replace(
+        "\"bind\": \"127.0.0.1:8899\"",
+        &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
+    );
+    std::fs::write(&config, text).expect("write config");
+
+    let installed = root.join(exe_name());
+    let mut child = Command::new(&installed)
+        .args(["run", "--config", config.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn run");
+    if !wait_ready(&root.join("webmoat.lock")) {
+        let _ = child.kill();
+        panic!("webmoat did not reach ready");
+    }
+    let port = endpoint_port(&root);
+    let token = endpoint_token(&root);
+
+    // 4 KiB cap on the control routes.
+    let body = "x".repeat(5 * 1024);
+    let resp = raw_request_auth(port, "POST", "/v1/reload", &body, &token);
+    assert!(resp.contains("413"), "reload cap: {resp}");
+    assert!(resp.contains("oversize"), "reload cap body: {resp}");
+
+    // 32 KiB cap on task submit.
+    let body = "x".repeat(33 * 1024);
+    let resp = raw_request(port, "POST", "/v1/tasks", &body);
+    assert!(resp.contains("413"), "task cap: {resp}");
+    let body = "x".repeat(31 * 1024);
+    let resp = raw_request(port, "POST", "/v1/tasks", &body);
+    assert!(!resp.contains("413"), "task route takes 31 KiB: {resp}");
+
+    // Every response closes the connection.
+    let resp = raw_request_auth(port, "GET", "/v1/status", "", &token);
+    assert!(
+        resp.to_lowercase().contains("connection: close"),
+        "close header: {resp}"
+    );
+
+    let stop = run_output(
+        &installed,
+        &["stop", "--config", config.to_str().unwrap()],
+    );
+    assert!(stop.status.success(), "stop failed: {stop:?}");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                panic!("webmoat did not stop");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 fn envelope(task_id: &str, client: &str, urls: &[&str]) -> String {
