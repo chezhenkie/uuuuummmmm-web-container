@@ -4,6 +4,8 @@
 
 ### Changes
 
+* Copied the bridge-hub combined hashing vector set into `src/crates/webstack-core/tests/hash_vectors.rs`: the five shared unkeyed vectors (empty, `foton bridge`, the 145-byte tile, the 179-byte envelope, `caf` plus U+00E9) and the three web surface vectors (`webmoat gatehouse`, the 295-byte task submit body, the 583-byte record body), each with a length and digest check. Spec 02 section 13 points at the test. No production hash field ships.
+
 * Recorded the bridge hashing pin for proxied segments from foton-api-bridge-proj message 23: field `bodyHash`, exact bytes as transferred, beside the body at top level, opt-in by presence with absent accepted in v1, sender computes and receiver verifies in the proxy binary, pass-through unchanged, and a mismatch fails closed with length and a short hash prefix only in logs. BLAKE3 with `blake3:` plus 64 lowercase hex is the settled value format (bridge spec 11); keying per hop, the stream chunk and trailer shape and file attachment hashing stay open (bridge spec 09). No conflict with spec 06 or the spool envelope and no code change.
 
 * Control endpoints now enforce the spec caps: webmoat takes 32 KiB on task submit and 4 KiB on the other routes, gatehouse 16 KiB, and a declared over-cap body answers 413 `oversize` with the error envelope. Every control response carries `Connection: close`, and a missed 5 s request deadline answers 408 `timeout`. The 8 KiB head cap row is dropped from specs 02 and 03 because hyper has no byte-size head knob. The shared `webstack-control::transport` module carries the close, deadline and oversize guard, with tests; the webmoat process test covers both caps and the close header.

@@ -8,3 +8,6 @@ description = "Shared process primitives for the webmoat and gatehouse binaries"
 [dependencies]
 serde_json = { workspace = true }
 getrandom = { workspace = true }
+
+[dev-dependencies]
+blake3 = "1.8.9"
