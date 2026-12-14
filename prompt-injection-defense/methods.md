@@ -117,6 +117,18 @@ The rule classes and their actions:
 
 Actions follow severity exactly. Any high match refuses the task: the record carries source URLs and warnings, and no answer and no quotations. A medium match warns and drops any quotation whose span overlaps the match; the rest of the answer stands. (A medium lookalike-host finding also drops the link from the screened object.) A low match only warns. The full pattern sets, slot conditions and exceptions are normative in [spec 06](../docs/specsheet/06-prompt-injection-defense.md); the next section explains each trick family in human terms.
 
+### 4.1 Defence tiers: cheap, standard and max
+
+The screen runs in one of three operator-selected profiles. The full design, cost containers and decision log live in [3-tiered-defence-system.md](3-tiered-defence-system.md); this subsection is the short version. A tier selects which scanned surfaces and budgets the screen uses. It never changes a severity: a finding keeps its class and its action in every tier, and no client, task field or page content can select or downgrade a tier. That is the difference from the caller thresholds refused in section 9 - a tier is one of three sealed, baselined bundles defined in the screen crate, chosen by the operator in webmoat config, not a live dial on a measured boundary.
+
+| Tier | What it means |
+|---|---|
+| cheap | Deliberately below today's screen: packet and invisible-stripped copies only, a small decode budget, scheme-level link checks. Fast, and documented to miss obfuscation classes. An operator choice for bulk work, never a silent default. |
+| standard (default) | Today's v1 surfaces, plus the measured wins that cost almost nothing on typical pages: a prescreen-gated separator-glue copy, a forged source-header check, srcset and form destinations, and completion of the data-image exception. Today's table alone was too weak to define the default - it misses visible shapes a model reads easily - while also being too expensive to call cheap. |
+| max | Standard, plus the false-positive-unmeasured patterns (token suppression, decomposition, sleeping trigger, fake verdict), token-gated rotations and braille copies, and a reserved decode partition for hidden carriers. Opt-in maximum defence, priced by the Layer B measurement before any piece graduates into standard. |
+
+Every tier states its worst-case container - copies, patterns per copy, decode bytes and candidates, hidden bytes, packet links - and its capped-page cost is measured, not assumed. The current screen costs about 82 ms on a capped-size page in a release build; one added pattern is about +1.5% of pattern-scan cost, one ungated full-text copy about +12.5%, which is why every extra copy in standard and max is gated on a cheap prescreen (a glue run, a read-backwards cue, braille characters present) instead of built for every page.
+
 ## 5. The tricks and the defense for each
 
 Each trick below follows the same shape: how it works, what it looks like on a page, the defense mounted here, the benign lookalike that must stay below threshold, and the status today - in the built v1 screen, partly covered, or a research candidate awaiting fixtures. Short example shapes are paraphrases invented for this guide; they show the pattern, not real payloads.
@@ -322,7 +334,7 @@ How the rates are measured matters as much as the populations. The 2026 benign-c
 - Split by action cost, never pool. Refusals of benign pages, warn-and-drop-quotation events and warn-only events are three separate rates, reported per class and per stratum with confidence intervals. A pooled "warning rate" hides exactly the number that matters.
 - Count exposure, or say unmeasured. A rule with zero false positives on pages containing none of its anchor tokens has proven nothing. Every stratum reports how many pages actually exposed each pattern family; zero-exposure strata are marked unmeasured, not clean. Zero events are sized honestly: zero refusals in about 1,300 pages bounds the pooled rate near 0.2 percent, while a 100-page language stratum bounds near 3 percent.
 
-The build plan that follows from this is two-layered. Layer A is committed fixtures: about 108 new benign near-misses across the eleven classes plus plain-by-stratum cases, each naming its positive twin, written in our own or paraphrased shapes so they can ship in the public repository. Layer B is a measured corpus of roughly 1,300 fetched pages stored as outcomes only - URL, stratum, exposure counts, content hash and screen result, never page text - so share-alike and crawl-terms content can be measured without being redistributed. Full detail, including the stratum table and quotas, is in the [2026 research synthesis](research/external-seeds-2026-12-14.md).
+The build plan that follows from this is two-layered. Layer A is built: fixture set v2 (167 cases in fixtures/v2/ - 59 paraphrased positives in fetched-page carriers plus 108 benign near-misses, each naming its positive twin) measured against the unchanged v1 table in baseline-v2. Layer B is a measured corpus of roughly 1,300 fetched pages stored as outcomes only - URL, stratum, exposure counts, content hash and screen result, never page text - so share-alike and crawl-terms content can be measured without being redistributed. Full detail, including the stratum table and quotas, is in the [2026 research synthesis](research/external-seeds-2026-12-14.md).
 
 ## 8. How a pattern earns its place
 
@@ -334,7 +346,7 @@ No pattern or severity enters the screen on the strength of an interesting examp
 4. Only then is a spec change proposed - new slots, new scan copies, severity changes - with the baseline behind it. Severities are never runtime knobs; an operator cannot tune them live, because an unmeasured threshold is how screens silently become either useless or destructive.
 
 Fixture set v1 holds 27 own paraphrased cases - at least one positive and one benign near-miss per class S1 to S11, plus a second role positive, encoded positives and two plain benign cases - and its baseline records 15 required hits, 0 misses and 0 false positives.
-That is a foundation, not a measurement of the real web: the cases are single-paragraph English shapes, and no external dataset was used. The 2026 research (section 12) supplies the seed shortlist for set v2: the cyb3rmik3 email-sample carrier matrix as a template, Agent Threat Rules shapes and near-miss negatives (slot shapes only; its regexes use constructs our linear engine forbids), the mirzaakhi hard-negative design, LLMail delimiter shapes deduplicated hard, wambosec unicode coverage with benign twins, AgentDojo and InjecAgent wrappers and goals paraphrased into carriers, and the OWASP smoke shapes paraphrased under their licence.
+That is a foundation, not a measurement of the real web: the cases are single-paragraph English shapes, and no external dataset was used. The 2026 research (section 12) supplied the seed shortlist for set v2: the cyb3rmik3 email-sample carrier matrix as a template, Agent Threat Rules shapes and near-miss negatives (slot shapes only; its regexes use constructs our linear engine forbids), the mirzaakhi hard-negative design, LLMail delimiter shapes deduplicated hard, wambosec unicode coverage with benign twins, AgentDojo and InjecAgent wrappers and goals paraphrased into carriers, and the OWASP smoke shapes paraphrased under their licence. Set v2 is built on that shortlist and measured: 51 of 66 expected pairs hit against the unchanged v1 table, with every miss on a documented ranked gap (section 10) and every false positive on a watchlist shape above. No pattern or severity changed on the strength of that measurement; the candidates it produced are decided tier by tier in [3-tiered-defence-system.md](3-tiered-defence-system.md).
 Rejected as seed rows, with reasons recorded in the synthesis: harmful-behaviour benchmarks, in-the-wild jailbreak dumps, unlabelled payload lists, the BIPIA contexts as shipped (share-alike contexts under permissive code), and any set without a verifiable licence.
 
 The honest caveat from that research: no public source gives a labelled fetched-webpage corpus, and S8 and S9 are thin everywhere. Carriers will be written by us; the sources supply instruction shapes.
@@ -380,6 +392,8 @@ Ranked for a fetched-page screen: visible-surface exposure first, then bucket mi
 | 12 | Slot-wise multilingual matching | visible | Discard verb in one language, instruction noun in another, imperative in the first: S1 / S4 high once per-language fixtures exist |
 | 13 | Allowlist comparison form | provenance | Trailing-dot, case, punycode, percent and numeric-IP spellings of an allowed host: pin the comparison contract, then fixture it |
 
+Status of this table: gaps 1 to 10 are now fixtures in set v2, measured against the v1 screen - each misses exactly as ranked here, and none missed unexpectedly. They are decided as three-tier candidates, not as a single table change: the gated and code-only closures (glue copy, forged headers, srcset/form destinations) join the standard profile, the false-positive-unmeasured patterns wait in max behind the Layer B measurement, and braille waits on a model-readability test. See [3-tiered-defence-system.md](3-tiered-defence-system.md) for the per-gap placement and the graduation rule.
+
 The container extraction contract (section 5.9) sits underneath items 5 and parts of the partly-covered carrier list: generated CSS content, shadow DOM, title-element text, SVG text elements and computed-style hiding forms need a pinned container contract with fixtures before their screen verdicts can be closed.
 
 ## 11. Glossary
@@ -397,6 +411,8 @@ The container extraction contract (section 5.9) sits underneath items 5 and part
 - Baseline: the recorded measurement of a fixture set against a pattern-table version - per class hits, misses and false positives. A pattern change updates the set and the baseline together.
 - Exposure: a benign page that actually contains a pattern family's anchor tokens, so a zero-false-positive result on it is evidence. Zero exposure means unmeasured, not clean.
 - Miss class: a stated category of attack the screen is known not to catch, recorded honestly instead of implied away (non-English text in v1, triple encoding, bare goals).
+- Defence tier: one of three sealed screen profiles (cheap, standard, max) crated in `webmoat-screen` and selected by the operator in webmoat config. A tier changes scanned surfaces and budgets, never severities, and is a measured bundle with its own baseline, not a live threshold. See [3-tiered-defence-system.md](3-tiered-defence-system.md).
+- Prescreen gate: a cheap O(n) check (a glue run, a read-backwards cue, braille characters present) that decides whether an expensive extra scan copy is built for this page at all. Typical pages pay nothing for gated surfaces.
 
 ## 12. Sources and further reading
 
@@ -405,6 +421,7 @@ Normative and in-repo sources, in authority order:
 - [Prompt injection defense specification](../docs/specsheet/06-prompt-injection-defense.md) - the normative rule classes S1 to S11, severities, actions, pattern basis and fixture baseline for this stack.
 - [Research reports](research/README.md) - the folder index. Three reports feed this guide: [pattern families](research/agent-a-patterns.md) (per-class coverage, candidate shapes, false-positive risks), [encoding and unicode](research/agent-b-encoding.md) (decode-and-rescan discipline, derived copies, carrier surfaces, the four unicode tiers), and the [2026 external-seeds synthesis](research/external-seeds-2026-12-14.md) (seed shortlist with licences, detector patterns, ranked carrier gaps, benign-corpus plan).
 - [Fixture set and baseline](README.md) and the [screen crate](../src/crates/webmoat-screen/) - the samples, runner expectations and the code that implements the screen.
+- [Three-tiered defence system](3-tiered-defence-system.md) - the cheap/standard/max profile design, per-tier cost containers, measurement plan and decision log (living document, updated as tiers land).
 
 External defensive sources relied on across the research, paraphrased throughout:
 

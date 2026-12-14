@@ -115,6 +115,7 @@ Endpoint body:
     "maxInputChars": 24000
   },
   "container": { "definition": "bridge/webmoat-container.json", "memoryMiB": 4096 },
+  "screen": { "profile": "standard" },
   "logging": { "file": "webmoat.log", "maxBytes": 5242880 }
 }
 ```
@@ -144,6 +145,7 @@ Endpoint body:
 | `model.maxOutputTokens` | provider output cap; the call uses the smaller of it and `budget.answerTokens` |
 | `container.definition` | path to the definition this root owns |
 | `container.memoryMiB` | required with no default; the container memory limit in MiB, 512 to 16384. The installer template ships a starting value to edit; the code never supplies one. The installer writes it into the definition start argv as the `--memory` limit on every install, so a changed value applies on reinstall and restart, never on reload |
+| `screen.profile` | optional; `cheap`, `standard` or `max`; default `standard` when the `screen` block is absent. The operator-selected screen defence tier (spec 06, defence tiers), applied at startup and on restart, never on reload and never from a task or a client. An unknown value fails validation naming `screen.profile` |
 | `logging.maxBytes` | 1 to 32 MiB |
 
 Secret values use exactly one reference, never a nested one:

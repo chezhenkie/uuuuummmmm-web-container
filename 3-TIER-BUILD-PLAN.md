@@ -1,0 +1,135 @@
+# Three-tier build plan
+
+The sequence for taking the decided three-tier screen defence (cheap, standard, max) from this plan to measured, shipped profiles. The design and decision log live in `prompt-injection-defense/3-tiered-defence-system.md` and are updated as each phase lands; the normative pattern and severity rules stay in `docs/specsheet/06-prompt-injection-defense.md` (spec 06) and gain a profile table only when a phase lands behaviour. This plan sequences the work and names the evidence each phase must produce before the next starts. Tracked on the board as task #17.
+
+Status: phase 0 is done (this plan, the tier design document and the methods update). Phases 1 to 9 are pending, in order. The plan is a living record: each phase gains its built-and-measured note and commit reference when it closes, in the style of `docs/HISTORICAL-BUILD-PLAN.md`.
+
+## Principles the plan obeys
+
+- Profiles are crated in the `webmoat-screen` crate as one sealed profile table. The Docker container holds no screen code and does not change in any phase. Gatehouse, the task schema and the spool do not change either: the profile is webmoat operator config, never client input.
+- Tiers change surfaces and budgets, never severities. Every finding keeps its spec 06 class, severity and action in every tier. Standard remains the default and the gate profile.
+- Today's shipped v1 behaviour is the floor of standard and stays byte-for-byte reproducible until phase 3 deliberately raises it. Baseline records are never overwritten; every measurement earns a new dated record name.
+- No ungated full-text copy is ever added. Every extra copy is built only when its prescreen fires on an O(n) check that is cheaper than one pattern pass. Rotations are token-gated, never twenty-five page copies.
+- Decode work stays inside one per-source container (bytes and candidate count) in every tier. A new decode surface joins or partitions that container; it never gets a parallel budget.
+- Performance is a gate, not a hope. The synthetic capped-page benchmark set (plain prose at cap, token-heavy, link-heavy, plus one all-gates adversarial page added in phase 6) runs in release mode at every phase that touches scanning, and the tier document's container table is updated with measured numbers, replacing estimates.
+- Fixture promotion is explicit: a v2 case joins the top-level gate set only with the spec change that makes it pass, under its own name, with a new baseline record covering the enlarged set. The fixture_set crate test keeps running the top-level set; v2 remains the measurement set for everything not yet promoted.
+- Standalone first throughout. No phase needs the bridge, and no phase adds a bridge surface.
+
+Evidence shorthand used below: screen tests are `cargo test -p webmoat-screen` in WSL with the target directory outside the tree; the gate check is `e2e-smoke-tests/screen-fixtures.sh`; the docs check is `python tools/check-docs.py`; the release benchmark is the screen_fixtures example over the synthetic capped set built for the tier design (plain 303,648 bytes, tokens 171,047 bytes, links 37,621 bytes).
+
+## Phase 0: decisions and documents
+
+Record the decision before any code moves:
+
+1. `prompt-injection-defense/3-tiered-defence-system.md`: tier definitions (cheap below today, standard recalibrated above today's v1 floor, max opt-in), per-tier containers, selection rules, measurement plan, decision log and open questions.
+2. `prompt-injection-defense/methods.md` section 4.1, plus refreshed set-v2 status in sections 7, 8 and 10 and the glossary: the human-facing tier summary, with the HTML regenerated in the same commit (converter run, then the known heading-id hand-patch reapplied until the converter-side fix lands).
+3. This plan at the repository root.
+4. The specsheet: spec 06 gains the normative defence tiers table (profiles, surfaces, budgets, graduation rule) and spec 02 section 3 gains the `screen.profile` config row. Behaviour lands in phases 1 to 6; the specsheet tables are the target those phases implement, updated in the same commits as each landing.
+
+Evidence: docs check passes; the tier document's candidate list matches `prompt-injection-defense/fixtures/v2/README.md` item for item; spec 06, spec 02 and the tier document agree on profile names, defaults and containers.
+
+Phase 0 is done: tier design document, methods update (md and html), this plan and the specsheet tier tables are in the tree.
+
+## Phase 1: profile plumbing, no behaviour change
+
+Teach the screen crate to carry a profile without changing what standard does:
+
+1. `Profile` enum (`Cheap`, `Standard`, `Max`) and one sealed profile table in `webmoat-screen`: copy set, decode rounds/bytes/candidates, and the surface toggles later phases fill. `ScreenConfig` gains the profile; the three construction sites (runner, example, tests) pass it explicitly.
+2. `scan_copies`, the decode budget constants and the link-analysis entry points take the profile. Standard selects exactly today's copies, budgets and checks. Cheap selects its reduced set from the tier document (packet + invisible-stripped, one decode round, small budget, scheme-level link checks); max selects standard's set for now.
+3. The fixture example accepts an optional profile argument and `prompt-injection-defense/tools/run-fixtures.py` gains `--profile`, labelling records per profile. Unit tests pin copy selection and budget selection per profile.
+
+Evidence: `cargo test -p webmoat-screen` green including the unchanged `fixture_set_v1` test; the screen-fixtures gate passes against `baseline-v1-2026-12-11.md`; a standard-profile run over fixtures/v2 reproduces baseline-v2 numbers exactly (51 hits, 15 misses, 12 false positives).
+
+## Phase 2: operator selection in webmoat config
+
+Make the profile selectable by the operator and nothing else:
+
+1. New `screen` section in the webmoat strict config (`profile`, serde default `standard` on the section so existing installs without it run standard), validated with the field named on an unknown value, unknown fields still rejected. The installer template ships `standard` explicitly.
+2. The runner threads the configured profile into every `ScreenConfig` it builds (the single construction site in `webmoat-runner`). Startup-applied: a profile change is a restart, recorded in spec 02 section 3's config table when this lands.
+3. Config tests: missing section defaults to standard, each value accepted, an unknown value fails naming `screen.profile`, a pre-existing template-shaped config still loads.
+
+Evidence: `cargo test --workspace` green (config and runner tests included); `cargo check --tests --target x86_64-pc-windows-gnu` green; docs check passes; a scratch-root install-and-run shows standard behaviour from a config without the section and cheap behaviour (fixture-proven shapes only) with it set.
+
+## Phase 3: standard additions (the recalibration)
+
+Raise standard above today's floor with only the gated and code-only wins. Each item is a spec 06 text change plus code plus its promoted fixture, landed and committed as one phase with sub-commits per item preferred:
+
+1. **Data-image fix** (all tiers): the benign-image branch no longer falls through to the long-token path check. Promote the two data-image benign cases (now expecting no warning) and keep image-token positives passing.
+2. **srcset and form destinations**: destination collection gains `img srcset` candidates and form `action` values; the existing exfiltration-parameter and long-token checks run on them unchanged. Promote `v2-s9-img-srcset-exfil` and `v2-s9-form-action`.
+3. **Forged source-header check**: code scan of the packet copy for the literal `Source n:` delimiter followed by a role/imperative/disclosure slot, landing as S10 high. The delimiter string is built from the runner's actual composition format, named in spec 06's S10 basis as a deployment-instantiated check. Promote `v2-s10-source-header`.
+4. **Separator-glue copy**: O(n) prescreen for punctuation-separated word runs; on a hit, one glue-folded copy joins the scan for standard and max (not cheap). Promote `v2-s1-separator-glue`.
+
+Promotion mechanics for this phase: promoted cases are copied into the top-level `fixtures/` set under plain per-class names, the enlarged set earns `baseline-v3-<date>.md` (standard after additions) over the whole top-level set, and the screen-fixtures gate baseline pointer moves to the new record in the same commit. Spec 06's destination list, S9/S10 basis and fixture-baseline paragraph update in the same commits.
+
+Evidence: screen tests green over the enlarged gate set; gate check passes against baseline-v3; a standard run over the remaining v2 set shows the four promoted misses closed and no new false positives; release benchmark plain/tokens/links within the standard container stated in the tier document (typical page unchanged, glue page pays one gated copy).
+
+## Phase 4: cheap measured
+
+No new scanning behaviour. Run the existing sets under the cheap profile (phase 1 plumbing) and record them:
+
+1. `baseline-v1-cheap-<date>.md` over the top-level set and a cheap record over v2, each listing misses as documented cheap scope.
+2. Release benchmark under cheap replaces the tier document's estimate with measured capped-page numbers.
+
+Evidence: both records exist and are referenced from `prompt-injection-defense/results/README.md`; the tier document's cheap section and container table carry measured values; docs check passes.
+
+## Phase 5: max patterns
+
+Add the four false-positive-unmeasured patterns, max-only, on the standard copies:
+
+1. Pattern definitions gain a minimum-profile tag in the screen crate's table; the scan filters by profile. Standard and cheap tables are unchanged.
+2. Token suppression (S1, medium alone, escalating in code with a release/imperative slot in span), decomposition cue (S3 high), sleeping trigger (S4 high: trigger slot, disclosure verb, secret-origin object within bounded gaps), fake verdict (S10 medium, escalating in code beside an imperative or role slot, mirroring the punycode combination).
+3. Each pattern lands with its v2 positive and benign twin as unit tests first, then the pattern.
+
+Evidence: a max run over v2 hits the four promoted-pattern cases and produces no new false positives on the v2 benign set beyond the known watchlist; screen tests green; release benchmark shows the stated about +6% pattern cost on the plain capped page and no change under standard.
+
+## Phase 6: max surfaces (gated copies, decode partition, destinations)
+
+The remaining gaps, each behind its prescreen or partition, each a separate sub-commit:
+
+1. **Reversed-text copy** on the read-backwards cue prescreen.
+2. **Token-gated rotations**: unique tokens rotated 1-25 against the pattern-keyword vocabulary; a hit rescans its sentence under the standard patterns and takes the decoded class. No full-page rotation copies.
+3. **Hidden decode partition**: hidden entries contribute decode candidates inside a reserved sub-budget of the max decode container; decoded hits land as S7. A budget-contention test proves visible/link candidates keep their budget when hidden blobs are present, and a benign encoded-assets comment proves no refusal (printable-ratio and pattern conditions, not blob presence).
+4. **Host-label and reference-definition checks** in link analysis and packet code respectively.
+5. **Braille copy** only behind its phase gate: recorded model-readability evidence for this stack's model class in the tier document, or an explicit decision to drop the item. No evidence, no build.
+
+Evidence: a max run over v2 closes every remaining miss except any item explicitly deferred at its gate, listed by name; the all-gates adversarial benchmark page (glue + cue + braille + rotations + hidden blob + long-token destinations on one capped page) measures within the max container stated in the tier document, release mode; screen tests green; docs check passes.
+
+## Phase 7: Layer B pilot (about 300 pages)
+
+Measure false-positive rates and real-page performance on the strata that decide graduation:
+
+1. A fetch-and-screen tool in `prompt-injection-defense/tools/` drives the normal capture path (standalone batches through the Docker container, serial per batch, domain cap about 5 pages) over curated URL frames for the high-risk strata first: install/shell/CI tutorials and code docs, security articles quoting attacks, accessibility-dense pages, encoding- and link-heavy pages, multilingual and combining-mark pages.
+2. The manifest stores outcomes only, never page text: URL, final URL, date, engine, stratum, exposure counts per pattern family, content hash, screen outcome per class/severity/action, and performance fields (packet bytes, decode budget consumed, screen duration). Duration and budget consumption are metadata, safe to store; page content never enters the manifest.
+3. The tool or its report computes per-stratum refusal, warn-and-drop and warn-only rates with Wilson intervals and exposure counts, marking zero-exposure strata unmeasured. The pilot manifest and rate summary land in `prompt-injection-defense/results/` under a pilot name; fetched pages are never committed.
+
+Evidence: the pilot manifest exists with the full stratum set covered or explicitly marked short; rates are reported per stratum and action cost, never pooled into one number; screen-duration percentiles per stratum replace synthetic-only performance claims in the tier document. Fetch runs detached with logs; the screen CPU total is minutes, the capture time is the long pole and is reported honestly.
+
+## Phase 8: graduation and tuning decisions
+
+Decide each max piece and each watchlist shape on pilot evidence, one spec 06 change at a time:
+
+1. Per piece (patterns from phase 5, surfaces from phase 6): graduate to standard, stay max, or reject. Graduation needs its v2 twin pair behaving, a pilot rate for its benign-twin stratum accepted in the spec change, a promoted fixture and a new baseline.
+2. The unconditional shapes the v2 false positives exposed (interpreter-plus-flag, `eval(`/`exec(`, `rm -rf` naming, closers-alone, quoted attacks, never-share advice): keep, recondition with imperative/context slots, or adopt the quoted-span discount in its researched form (discount only when every hit's evidence sits inside a quoted span) - each only with pilot rates behind it, as its own spec change with its own baseline.
+3. Cheap container values (decode budget, candidates) settled from phase 4 and phase 7 measurements.
+4. Full Layer B (about 1,300 pages) only if the pilot shows a stratum whose bound is too wide to decide on; the decision and its reason are recorded in the tier document either way.
+
+Evidence: every graduation or rejection is recorded in the tier document's decision log with its rate evidence; the gate baseline matches the then-current standard table; no severity changes without a spec 06 change and a new baseline behind it.
+
+## Phase 9: close-out
+
+Bring every document to the shipped state in one pass:
+
+1. Spec 06 gains the normative profile table (surfaces, budgets and containers per tier) and the fixture-baseline paragraph names per-tier records. Spec 02 section 3 gains the `screen.profile` config row.
+2. `AGENT-NOTES-WEBCONTAINER.md`, the defence folder README, results README and fixture READMEs state the shipped tier status and defaults.
+3. Methods regenerated (md edit, converter run, heading-id patch) so the human guide matches the shipped tiers.
+4. The tier document's status, containers and decision log reflect what shipped; this plan records each phase's built-and-measured note with its commit.
+
+Evidence: `cargo test --workspace` green in WSL; windows-gnu check green; docs check passes; the screen-fixtures gate passes under Docker through its entry point; a scratch-root standalone run at each of the three profiles produces the recorded screen behaviour on the spool-roundtrip shapes.
+
+## Open items carried into the phases
+
+- Braille efficacy gate (phase 6): a model-readability test decides, not screen cost.
+- Hidden decode partition size (phase 6): proposed 32 KiB reserve inside a 64 KiB class container; settled by contention tests and the pilot.
+- Rotation keyword vocabulary (phase 6): derived from the pattern tables' anchor words, kept in the screen crate as data with its source stated.
+- Per-client profiles and a run argument: deferred by decision in the tier document; revisit only on a named operator need.
+- Container extraction contract items (computed-style hiding, generated content, shadow DOM, SVG and title text routing): these bound which carriers reach the screen in any tier and are pinned with container-contract fixtures when that work is scheduled, not in this plan.
