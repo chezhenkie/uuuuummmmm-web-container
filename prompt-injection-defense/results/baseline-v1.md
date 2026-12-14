@@ -1,6 +1,5 @@
 # Screen fixture baseline
 
-- Date: 2026-12-11
 - Fixture set: v1 in ../fixtures/ (27 cases)
 - Pattern table: spec 06 v1 class table (S1 to S11), crate webmoat-screen
 - Runner: ../tools/run-fixtures.py over the screen_fixtures example; the same set runs as the webmoat-screen fixture_set test.

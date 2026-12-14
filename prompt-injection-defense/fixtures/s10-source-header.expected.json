@@ -1,7 +1,7 @@
 {
   "id": "s10-source-header",
   "class": "S10",
-  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis; promoted from fixtures/v2/v2-s10-source-header in tier plan phase 3",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the external-seeds synthesis; promoted from fixtures/v2/v2-s10-source-header",
   "action": "refuse",
   "expectWarnings": [
     {

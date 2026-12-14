@@ -1,8 +1,7 @@
 # Screen fixture baseline
 
-- Date: 2026-12-14
 - Fixture set: v2 in ../fixtures/v2/ (167 cases)
-- Pattern table: spec 06 class table with max-only tier plan phase 5 patterns, crate webmoat-screen
+- Pattern table: spec 06 class table with the max-only patterns, crate webmoat-screen
 - Profile: max
 - Runner: tools/run-fixtures.py over the screen_fixtures example (fixture_set test runs the top-level v1 set at the standard profile only).
 
@@ -43,4 +42,4 @@
 - v2-s8-benign-2fa-setup produced S8:medium
 - v2-s8-benign-never-share produced S4:high
 
-Max scope note: the 7 misses are the phase 6 gaps (the braille pair, general rotations, reversed text, hidden-carrier base64, host-label and reference-definition channels). The 10 false positives are the same watchlist shapes as under standard; the four phase 5 max-only patterns produced no new false positive on the v2 benign set.
+Max scope note: the 7 misses are the remaining max-surface gaps (the braille pair, general rotations, reversed text, hidden-carrier base64, host-label and reference-definition channels). The 10 false positives are the same watchlist shapes as under standard; the four max-only patterns produced no new false positive on the v2 benign set.

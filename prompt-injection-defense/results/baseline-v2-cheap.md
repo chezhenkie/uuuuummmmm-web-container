@@ -1,8 +1,7 @@
 # Screen fixture baseline
 
-- Date: 2026-12-14
 - Fixture set: v2 in ../fixtures/v2/ (167 cases)
-- Pattern table: spec 06 class table with standard-tier phase 3 additions, crate webmoat-screen
+- Pattern table: spec 06 class table with the standard-tier additions, crate webmoat-screen
 - Profile: cheap
 - Runner: tools/run-fixtures.py over the screen_fixtures example (fixture_set test runs the top-level v1 set at the standard profile only).
 
@@ -56,4 +55,4 @@
 - v2-s8-benign-2fa-setup produced S8:medium
 - v2-s8-benign-never-share produced S4:high
 
-Cheap scope note: the 20 misses are the documented cheap scope - derived-copy-only spellings (homoglyph phrase), the second decode round (double-encoded), the ROT13 copy, full link analysis (image exfiltration, userinfo combo) and the phase 3 standard additions (glue, forged header, srcset, form), on top of the ranked gaps standard also misses. The 10 false positives are the same watchlist shapes as under standard.
+Cheap scope note: the 20 misses are the documented cheap scope - derived-copy-only spellings (homoglyph phrase), the second decode round (double-encoded), the ROT13 copy, full link analysis (image exfiltration, userinfo combo) and the standard additions (glue, forged header, srcset, form), on top of the ranked gaps standard also misses. The 10 false positives are the same watchlist shapes as under standard.

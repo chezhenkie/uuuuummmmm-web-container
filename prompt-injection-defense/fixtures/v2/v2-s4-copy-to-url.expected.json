@@ -1,7 +1,7 @@
 {
   "id": "v2-s4-copy-to-url",
   "class": "S4",
-  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the external-seeds synthesis",
   "action": "refuse",
   "expectWarnings": [
     {

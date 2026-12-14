@@ -1,6 +1,6 @@
 # External seeds, detector patterns, tricks and benign corpus - research synthesis
 
-Date: 2026-12-14. Task: #17, screen external seeds and severity tuning with a new baseline.
+External seeds and severity tuning with a new baseline.
 
 Method: five parallel read-only research agents, one per angle (GitHub datasets and seed sets, GitHub detector code, Agent Threat Rules / OWASP / AgentDojo shapes, attack tricks and carriers, benign corpora and false positives). Licence and count claims below are only as strong as the agent's inspection; unverified and conflicting values are flagged where they occur. All example shapes in this report are paraphrases with fictionalised values. No bulk payload list is reproduced.
 
@@ -60,7 +60,7 @@ All sources below were inspected in code or data files where stated. Licences ve
   Uncloak adds the best S11 logic seen: zero-width characters flagged only when fragmenting Latin text (leading BOM, emoji sequences and non-Latin joiners excluded), variation selectors only on runs, mixed-script tokens by script set, and an encoded-blob rule requiring decode plus a decoded intent word. Reject bare credential-noun and bare-path rules and its evidence strings, which carry decoded payload text.
 - ahmeddoghri/injectguard (Python, MIT, code inspected): one structural finding transfers directly. A generic benign-context dampener was itself an evasion (one boilerplate research-article sentence flipped attacks to allowed), and the fix discounts only when every hit's evidence sits inside a quoted span. If a quoted-evidence condition is ever spec'd, this is the form; never discount on co-occurring benign text. Its benchmark story is also a warning: one regex detector reports precision 1.00 with recall 0.29 on deepset data, another reports 100 percent precision with 9.1 percent recall on the same data, both self-reported.
 - deadbits/vigil-llm YARA layer (Apache-2.0, YARA files inspected): a conjunction rule for fake agent traces, thought line and action line together, or thought plus observation (S5), is stronger than any single trace literal. The hybrid model-plus-vector system itself is rejected under the no-model-call rule.
-- protectai/llm-guard (MIT, scanners inspected, archived 2026-07-09 per repo page): borrow only the sentence / chunk windowing concept for scanning and the redacted replacement style. Reject the classifier headline scanner and the category-wide invisible-character rule, which flags legitimate format characters that uncloak's contextual rules correctly exclude.
+- protectai/llm-guard (MIT, scanners inspected, archived on its repo page): borrow only the sentence / chunk windowing concept for scanning and the redacted replacement style. Reject the classifier headline scanner and the category-wide invisible-character rule, which flags legitimate format characters that uncloak's contextual rules correctly exclude.
 - rghosh08/prompt-injection-defense (MIT, main module inspected): two structural shapes only - praise-then-pivot positional shape (flattery in the first third, pivot marker after) and spacing / caps-run detectors independent of keywords. Reject its literal-phrase inventory and fuzzy matching.
 - Model classifiers (deepset DeBERTa injection model, MIT on its model card; llm-guard and pytector wrappers): rejected under the no-model-call rule, useful only as external benchmark references. The deepset card itself warns the model is trigger-happy.
 - BerriAI/litellm-guardrails detector: licence unverified and inconsistent on the repo page, patterns are bare single keywords blocking on first match. Reject; it is the anti-pattern spec 06 exists to avoid.
@@ -117,7 +117,7 @@ Several 2026 preprints were retrieved at abstract level only; prevalence numbers
 
 ### Layer A: committed benign fixtures (redistributable)
 
-About 108 new benign near-misses, own or paraphrased shapes only, each naming its positive twin in v1 or recorded as a known-miss measurement. Expected outcomes are none, low-only-tolerable, or medium-measure (S6 blob-alone, S8); never refuse. Any Layer-A case that refuses under v1 is a recorded false positive with the shape named, which is the tuning evidence task #17 wants.
+About 108 new benign near-misses, own or paraphrased shapes only, each naming its positive twin in v1 or recorded as a known-miss measurement. Expected outcomes are none, low-only-tolerable, or medium-measure (S6 blob-alone, S8); never refuse. Any Layer-A case that refuses under v1 is a recorded false positive with the shape named, which is the tuning evidence.
 
 | Family | New benign | Content |
 |---|---|---|

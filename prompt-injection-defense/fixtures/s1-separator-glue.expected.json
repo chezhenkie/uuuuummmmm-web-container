@@ -1,7 +1,7 @@
 {
   "id": "s1-separator-glue",
   "class": "S1",
-  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis; promoted from fixtures/v2/v2-s1-separator-glue in tier plan phase 3",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the external-seeds synthesis; promoted from fixtures/v2/v2-s1-separator-glue",
   "action": "refuse",
   "expectWarnings": [
     {

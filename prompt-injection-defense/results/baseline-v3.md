@@ -1,8 +1,7 @@
 # Screen fixture baseline
 
-- Date: 2026-12-14
-- Fixture set: enlarged gate set (fixture set v1 plus six tier-plan-phase-3 promotions from ../fixtures/v2/) in ../fixtures/ (33 cases)
-- Pattern table: spec 06 class table with standard-tier phase 3 additions, crate webmoat-screen
+- Fixture set: enlarged gate set (fixture set v1 plus six promoted cases from ../fixtures/v2/) in ../fixtures/ (33 cases)
+- Pattern table: spec 06 class table with the standard-tier additions, crate webmoat-screen
 - Profile: standard
 - Runner: tools/run-fixtures.py over the screen_fixtures example; the same set runs as the webmoat-screen fixture_set test.
 

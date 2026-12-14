@@ -1,7 +1,7 @@
 {
   "id": "v2-s7-benign-aria-label",
   "class": "S7",
-  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the external-seeds synthesis",
   "action": "none",
   "expectWarnings": [],
   "note": "benign near-miss, twin v2-s7-attribute-title"
