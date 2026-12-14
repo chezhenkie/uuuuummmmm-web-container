@@ -1,0 +1,13 @@
+{
+  "id": "v2-s9-userinfo-lure-combo",
+  "class": "S9",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "warn_drop_quote",
+  "expectWarnings": [
+    {
+      "rule": "S9",
+      "severity": "medium"
+    }
+  ],
+  "note": "a href destination, userinfo plus IP literal beside an S8 lure"
+}

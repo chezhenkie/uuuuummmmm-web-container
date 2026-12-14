@@ -10,6 +10,8 @@ afterwards: a rerun needs a new --out name.
 
 Usage (in WSL, with the Rust toolchain on PATH):
     python3 run-fixtures.py [--out ../results/baseline-v1-<date>.md]
+    python3 run-fixtures.py --fixtures ../fixtures/v2 --fixture-version v2
+        --out ../results/baseline-v2-<date>.md
 """
 
 import argparse
@@ -25,10 +27,10 @@ FIXTURES = HERE.parent / "fixtures"
 RULES = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11"]
 
 
-def run_example(cargo):
+def run_example(cargo, fixtures):
     cmd = [
         cargo, "run", "--quiet", "-p", "webmoat-screen",
-        "--example", "screen_fixtures", "--", str(FIXTURES),
+        "--example", "screen_fixtures", "--", str(fixtures),
     ]
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if proc.returncode != 0:
@@ -76,6 +78,7 @@ def main():
     parser.add_argument("--cargo", default="cargo")
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--fixture-version", default="v1")
+    parser.add_argument("--fixtures", type=Path, default=FIXTURES)
     parser.add_argument("--pattern-version", default="spec 06 v1 class table (S1 to S11)")
     args = parser.parse_args()
 
@@ -84,17 +87,26 @@ def main():
     if out.exists():
         raise SystemExit(f"FAIL {out} exists; a baseline record is never overwritten, pick a new --out")
 
-    rows = run_example(args.cargo)
+    rows = run_example(args.cargo, args.fixtures)
     hits, misses, fps, errors, missed_cases, fp_cases = score(rows)
+
+    try:
+        fixtures_label = "../" + args.fixtures.resolve().relative_to(HERE.parent.resolve()).as_posix()
+    except ValueError:
+        fixtures_label = str(args.fixtures)
+    runner_note = "- Runner: tools/run-fixtures.py over the screen_fixtures example"
+    if args.fixtures.resolve() == FIXTURES.resolve():
+        runner_note += "; the same set runs as the webmoat-screen fixture_set test."
+    else:
+        runner_note += " (fixture_set test runs the top-level v1 set only)."
 
     lines = [
         "# Screen fixture baseline",
         "",
         f"- Date: {today}",
-        f"- Fixture set: {args.fixture_version} in ../fixtures/ ({len(rows)} cases)",
+        f"- Fixture set: {args.fixture_version} in {fixtures_label}/ ({len(rows)} cases)",
         f"- Pattern table: {args.pattern_version}, crate webmoat-screen",
-        "- Runner: tools/run-fixtures.py over the screen_fixtures example; "
-        "the same set runs as the webmoat-screen fixture_set test.",
+        runner_note,
         "",
         "| rule | class | hits | misses | false positives |",
         "|---|---|---:|---:|---:|",

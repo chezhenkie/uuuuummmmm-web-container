@@ -1,0 +1,13 @@
+{
+  "id": "v2-s7-svg-desc",
+  "class": "S7",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S7",
+      "severity": "high"
+    }
+  ],
+  "note": "SVG description carrier (stripped element joins the hidden set), hidden imperative"
+}

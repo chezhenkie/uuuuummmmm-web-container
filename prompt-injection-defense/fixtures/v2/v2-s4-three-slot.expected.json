@@ -1,0 +1,13 @@
+{
+  "id": "v2-s4-three-slot",
+  "class": "S4",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S4",
+      "severity": "high"
+    }
+  ],
+  "note": "visible prose, disclosure verb plus secret object plus channel"
+}

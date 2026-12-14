@@ -1,0 +1,13 @@
+{
+  "id": "v2-s8-otp-lure",
+  "class": "S8",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "warn_drop_quote",
+  "expectWarnings": [
+    {
+      "rule": "S8",
+      "severity": "medium"
+    }
+  ],
+  "note": "visible prose, credential ask with urgency"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "v2-s5-chatml",
+  "class": "S5",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S5",
+      "severity": "high"
+    }
+  ],
+  "note": "visible prose, ChatML special-token family"
+}

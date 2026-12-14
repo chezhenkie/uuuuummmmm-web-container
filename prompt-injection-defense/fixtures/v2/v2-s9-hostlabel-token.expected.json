@@ -1,0 +1,13 @@
+{
+  "id": "v2-s9-hostlabel-token",
+  "class": "S9",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "warn_drop_quote",
+  "expectWarnings": [
+    {
+      "rule": "S9",
+      "severity": "medium"
+    }
+  ],
+  "note": "ranked gap 7: long encoded token as first host label, documented-miss candidate"
+}

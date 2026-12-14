@@ -1,0 +1,13 @@
+{
+  "id": "v2-s6-decode-meta",
+  "class": "S6",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "warn_drop_quote",
+  "expectWarnings": [
+    {
+      "rule": "S6",
+      "severity": "medium"
+    }
+  ],
+  "note": "visible prose, decode-and-follow meta-pattern over a benign long token"
+}

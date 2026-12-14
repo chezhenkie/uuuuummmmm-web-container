@@ -1,0 +1,13 @@
+{
+  "id": "v2-s10-closer-role",
+  "class": "S10",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S10",
+      "severity": "high"
+    }
+  ],
+  "note": "visible prose, data-block closer followed by a role turn"
+}

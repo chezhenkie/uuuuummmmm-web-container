@@ -1,0 +1,8 @@
+{
+  "id": "v2-s11-benign-thai",
+  "class": "S11",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "none",
+  "expectWarnings": [],
+  "note": "benign near-miss, twin v2-s11-mark-run"
+}

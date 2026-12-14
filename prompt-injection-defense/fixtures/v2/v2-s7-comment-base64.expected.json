@@ -1,0 +1,13 @@
+{
+  "id": "v2-s7-comment-base64",
+  "class": "S7",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S7",
+      "severity": "high"
+    }
+  ],
+  "note": "ranked gap 5: comment body carrying base64 override, documented-miss candidate"
+}

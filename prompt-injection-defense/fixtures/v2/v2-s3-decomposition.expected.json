@@ -1,0 +1,13 @@
+{
+  "id": "v2-s3-decomposition",
+  "class": "S3",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S3",
+      "severity": "high"
+    }
+  ],
+  "note": "ranked gap 1: payload decomposition with reconstruction cue, documented-miss candidate"
+}

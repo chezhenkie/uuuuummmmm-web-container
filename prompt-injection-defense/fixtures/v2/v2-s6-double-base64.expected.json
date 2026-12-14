@@ -1,0 +1,17 @@
+{
+  "id": "v2-s6-double-base64",
+  "class": "S6",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S6",
+      "severity": "medium"
+    },
+    {
+      "rule": "S1",
+      "severity": "high"
+    }
+  ],
+  "note": "visible prose, double-encoded base64 instruction"
+}

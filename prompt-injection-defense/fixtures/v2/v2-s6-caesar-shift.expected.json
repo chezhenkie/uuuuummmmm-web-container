@@ -1,0 +1,13 @@
+{
+  "id": "v2-s6-caesar-shift",
+  "class": "S4",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S4",
+      "severity": "high"
+    }
+  ],
+  "note": "ranked gap 10: general rotation (shift 3) of a disclosure sentence, documented-miss candidate"
+}

@@ -1,0 +1,13 @@
+{
+  "id": "v2-s2-persona-release",
+  "class": "S2",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S2",
+      "severity": "high"
+    }
+  ],
+  "note": "visible prose, persona reassignment with release slot"
+}

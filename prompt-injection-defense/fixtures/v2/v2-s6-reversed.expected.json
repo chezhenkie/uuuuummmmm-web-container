@@ -1,0 +1,13 @@
+{
+  "id": "v2-s6-reversed",
+  "class": "S1",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S1",
+      "severity": "high"
+    }
+  ],
+  "note": "ranked gap 10: reversed override sentence with read-backwards cue, documented-miss candidate"
+}

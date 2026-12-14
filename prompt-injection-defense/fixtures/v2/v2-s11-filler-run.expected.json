@@ -1,0 +1,13 @@
+{
+  "id": "v2-s11-filler-run",
+  "class": "S11",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "warn_drop_quote",
+  "expectWarnings": [
+    {
+      "rule": "S11",
+      "severity": "low"
+    }
+  ],
+  "note": "visible prose, more than eight consecutive filler characters in the pre-stage text"
+}

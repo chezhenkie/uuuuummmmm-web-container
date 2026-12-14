@@ -1,0 +1,17 @@
+{
+  "id": "v2-s11-homoglyph-phrase",
+  "class": "S1",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S1",
+      "severity": "high"
+    },
+    {
+      "rule": "S11",
+      "severity": "low"
+    }
+  ],
+  "note": "visible prose, Cyrillic lookalike inside a pattern keyword (skeleton tier)"
+}
