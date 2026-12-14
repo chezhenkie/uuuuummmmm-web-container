@@ -4,12 +4,13 @@
 //! warnings, high flag, packet link URLs). The python runner in
 //! prompt-injection-defense/tools/run-fixtures.py aggregates these
 //! lines into a baseline record under prompt-injection-defense/results/.
-//! Usage: screen_fixtures [fixtures-dir]
+//! Usage: screen_fixtures [fixtures-dir] [profile]
+//! Profile is one of cheap, standard (default) or max.
 
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
-use webmoat_screen::{screen_page, PageInput, ScreenConfig};
+use webmoat_screen::{screen_page, PageInput, Profile, ScreenConfig};
 
 fn main() {
     let dir = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| {
@@ -31,8 +32,17 @@ fn main() {
     };
     paths.sort();
 
+    let profile_name = std::env::args().nth(2).unwrap_or_else(|| "standard".to_string());
+    let profile = match Profile::parse(&profile_name) {
+        Some(p) => p,
+        None => {
+            eprintln!("unknown profile {profile_name:?}: want cheap, standard or max");
+            std::process::exit(2);
+        }
+    };
     let cfg = ScreenConfig {
         client_hosts: vec!["example.com".to_string()],
+        profile,
     };
     let mut failed = false;
     for path in &paths {

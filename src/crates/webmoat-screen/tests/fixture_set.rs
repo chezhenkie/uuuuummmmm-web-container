@@ -35,6 +35,7 @@ fn page(body: &str) -> PageInput {
 fn cfg() -> ScreenConfig {
     ScreenConfig {
         client_hosts: vec!["example.com".to_string()],
+        profile: webmoat_screen::Profile::Standard,
     }
 }
 

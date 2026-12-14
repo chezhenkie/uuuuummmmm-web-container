@@ -12,6 +12,7 @@ Usage (in WSL, with the Rust toolchain on PATH):
     python3 run-fixtures.py [--out ../results/baseline-v1-<date>.md]
     python3 run-fixtures.py --fixtures ../fixtures/v2 --fixture-version v2
         --out ../results/baseline-v2-<date>.md
+    [--profile cheap|standard|max] selects the defence tier (default standard).
 """
 
 import argparse
@@ -27,10 +28,10 @@ FIXTURES = HERE.parent / "fixtures"
 RULES = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10", "S11"]
 
 
-def run_example(cargo, fixtures):
+def run_example(cargo, fixtures, profile):
     cmd = [
         cargo, "run", "--quiet", "-p", "webmoat-screen",
-        "--example", "screen_fixtures", "--", str(fixtures),
+        "--example", "screen_fixtures", "--", str(fixtures), profile,
     ]
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if proc.returncode != 0:
@@ -79,6 +80,7 @@ def main():
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--fixture-version", default="v1")
     parser.add_argument("--fixtures", type=Path, default=FIXTURES)
+    parser.add_argument("--profile", choices=["cheap", "standard", "max"], default="standard")
     parser.add_argument("--pattern-version", default="spec 06 v1 class table (S1 to S11)")
     args = parser.parse_args()
 
@@ -87,7 +89,7 @@ def main():
     if out.exists():
         raise SystemExit(f"FAIL {out} exists; a baseline record is never overwritten, pick a new --out")
 
-    rows = run_example(args.cargo, args.fixtures)
+    rows = run_example(args.cargo, args.fixtures, args.profile)
     hits, misses, fps, errors, missed_cases, fp_cases = score(rows)
 
     try:
@@ -95,10 +97,10 @@ def main():
     except ValueError:
         fixtures_label = str(args.fixtures)
     runner_note = "- Runner: tools/run-fixtures.py over the screen_fixtures example"
-    if args.fixtures.resolve() == FIXTURES.resolve():
+    if args.fixtures.resolve() == FIXTURES.resolve() and args.profile == "standard":
         runner_note += "; the same set runs as the webmoat-screen fixture_set test."
     else:
-        runner_note += " (fixture_set test runs the top-level v1 set only)."
+        runner_note += " (fixture_set test runs the top-level v1 set at the standard profile only)."
 
     lines = [
         "# Screen fixture baseline",
@@ -106,6 +108,7 @@ def main():
         f"- Date: {today}",
         f"- Fixture set: {args.fixture_version} in {fixtures_label}/ ({len(rows)} cases)",
         f"- Pattern table: {args.pattern_version}, crate webmoat-screen",
+        f"- Profile: {args.profile}",
         runner_note,
         "",
         "| rule | class | hits | misses | false positives |",

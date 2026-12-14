@@ -40,6 +40,8 @@ Teach the screen crate to carry a profile without changing what standard does:
 
 Evidence: `cargo test -p webmoat-screen` green including the unchanged `fixture_set_v1` test; the screen-fixtures gate passes against `baseline-v1-2026-12-11.md`; a standard-profile run over fixtures/v2 reproduces baseline-v2 numbers exactly (51 hits, 15 misses, 12 false positives).
 
+Phase 1 is built: `Profile` and the sealed profile table live in `webmoat-screen`, `ScreenConfig` carries the profile at every construction site, cheap selects packet + invisible-stripped copies with a one-round 16 KiB / 16-candidate decode container and scheme/punycode-only link checks, and max selects the standard set until phases 5 and 6. The fixture example and `run-fixtures.py` take a profile argument and label records with it. Evidence as stated above, plus three new crate tests (profile/spec containers, cheap copy selection, cheap misses on a derived-copy-only shape and on double encoding); `webmoat-runner` compiles with its explicit standard construction. A cheap sanity run (formal cheap baselines are phase 4) scored v1 unchanged at 15/0/0 and v2 at 46 hits / 20 misses / 10 false positives, losing exactly the skeleton-homoglyph, double-encode, ROT13, img-exfiltration and userinfo-combo pairs. Behaviour under standard is unchanged.
+
 ## Phase 2: operator selection in webmoat config
 
 Make the profile selectable by the operator and nothing else:

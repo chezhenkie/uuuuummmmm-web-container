@@ -1,6 +1,6 @@
 # Three-tiered defence system
 
-Status: decided 2026-12-14, not yet implemented. This document is the living design and decision record for the three screen profiles (cheap, standard, max) on task #17. It is updated as each tier is specced, built, measured or revised, and the decision log at the end records every change of mind with its evidence.
+Status: decided 2026-12-14. Phase 1 plumbing has landed (profile types and sealed spec table in the `webmoat-screen` crate, standard behaviour unchanged, fixture tooling profile-aware); operator config selection is phase 2 of the root build plan, and phases 2 to 9 are pending there. This document is the living design and decision record for the three screen profiles (cheap, standard, max) on task #17. It is updated as each tier is specced, built, measured or revised, and the decision log at the end records every change of mind with its evidence.
 
 Normative authority stays in [spec 06](../docs/specsheet/06-prompt-injection-defense.md): rule classes S1 to S11, severities, actions and the pattern basis are defined there and do not change with a profile. This document defines *surfaces and budgets* per profile. The human guide is [methods.md](methods.md); the evidence behind the candidates is the [external-seeds synthesis](research/external-seeds-2026-12-14.md), [fixture set v2](fixtures/v2/README.md) and [baseline v2](results/baseline-v2-2026-12-14.md).
 

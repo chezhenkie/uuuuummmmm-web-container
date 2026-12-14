@@ -1356,7 +1356,10 @@ async fn build_record<R: ContainerRuntime>(
         };
         match webmoat_screen::screen_page(
             &input,
-            &webmoat_screen::ScreenConfig { client_hosts: hosts.clone() },
+            &webmoat_screen::ScreenConfig {
+                client_hosts: hosts.clone(),
+                profile: webmoat_screen::Profile::Standard,
+            },
         ) {
             Ok(s) => screened.push(s),
             Err(ScreenError::HostDenied) => {
