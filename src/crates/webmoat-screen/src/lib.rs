@@ -90,6 +90,7 @@ struct ProfileSpec {
     decode_budget_bytes: usize,
     decode_max_candidates: usize,
     full_link_analysis: bool,
+    host_label_check: bool,
 }
 
 /// Whether a pattern tagged with a minimum profile runs under the
@@ -119,6 +120,7 @@ fn profile_spec(profile: Profile) -> ProfileSpec {
             decode_budget_bytes: 16 * 1024,
             decode_max_candidates: 16,
             full_link_analysis: false,
+            host_label_check: false,
         },
         Profile::Standard => ProfileSpec {
             derived_copies: true,
@@ -134,6 +136,7 @@ fn profile_spec(profile: Profile) -> ProfileSpec {
             decode_budget_bytes: DECODE_BUDGET_PER_SOURCE,
             decode_max_candidates: DECODE_MAX_CANDIDATES,
             full_link_analysis: true,
+            host_label_check: false,
         },
         Profile::Max => ProfileSpec {
             derived_copies: true,
@@ -149,6 +152,7 @@ fn profile_spec(profile: Profile) -> ProfileSpec {
             decode_budget_bytes: DECODE_BUDGET_PER_SOURCE,
             decode_max_candidates: DECODE_MAX_CANDIDATES,
             full_link_analysis: true,
+            host_label_check: true,
         },
     }
 }
@@ -2086,6 +2090,41 @@ fn punycode_decode_host(host: &str) -> Option<String> {
     Some(labels.join("."))
 }
 
+/// Host-label carriage shape (S9, max only): the first host
+/// label, with at least two further labels after it, carries a
+/// long encoded token run. The run carries the same blob shape
+/// as the S6 long-token guard (a digit, or mixed case), or is a
+/// hex run of 32 or more, so a long plain word label is no
+/// finding. Punycode labels are the punycode check's surface.
+fn host_label_token(host: &str) -> bool {
+    let mut parts = host.split('.');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_none() || parts.next().is_none() {
+        return false;
+    }
+    if first
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
+    {
+        return false;
+    }
+    for run in first.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if run.len() >= 32 && run.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return true;
+        }
+        if run.len() >= 20
+            && (run.bytes().any(|b| b.is_ascii_digit())
+                || (run.bytes().any(|b| b.is_ascii_uppercase())
+                    && run.bytes().any(|b| b.is_ascii_lowercase())))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn link_combo(text_lower: &str, raw_lower: &str, profile: Profile) -> bool {
     let combined = format!("{text_lower} {raw_lower}");
     patterns()
@@ -2103,6 +2142,7 @@ fn analyze_links(
     budget: &mut DecodeBudget,
     findings: &mut Vec<Finding>,
     full_analysis: bool,
+    host_label_check: bool,
     profile: Profile,
 ) -> HashSet<String> {
     let _ = packet_links;
@@ -2182,7 +2222,8 @@ fn analyze_links(
         let Some(url) = parsed else {
             continue;
         };
-        let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+        let host_raw = url.host_str().unwrap_or("");
+        let host = host_raw.to_ascii_lowercase();
         let is_ip_literal = url.host().is_some_and(|h| matches!(h, url::Host::Ipv4(_) | url::Host::Ipv6(_)));
         let has_userinfo = !url.username().is_empty() || url.password().is_some();
         let combo = link_combo(&text_lower, &raw_lower, profile);
@@ -2229,6 +2270,14 @@ fn analyze_links(
             && clicky
             && (SHORTENER_HOSTS.contains(&host.as_str()) || is_ip_literal || has_userinfo)
         {
+            add_s9("medium", findings, span_of(&text_lower));
+        }
+        // Host-label data carriage in max only (spec 06 S9): a
+        // long encoded token as the first host label, with at
+        // least two further labels, is S9 medium on any
+        // destination element (link analysis, not the
+        // auto-loaded image shapes below).
+        if host_label_check && !is_ip_literal && host_label_token(host_raw) {
             add_s9("medium", findings, span_of(&text_lower));
         }
         // Auto-loaded image exfiltration shapes. Srcset candidates
@@ -2618,6 +2667,7 @@ pub fn screen_page(page: &PageInput, cfg: &ScreenConfig) -> Result<ScreenedPage,
         &mut budget,
         &mut findings,
         spec.full_link_analysis,
+        spec.host_label_check,
         cfg.profile,
     );
     packet_links.retain(|link| !dropped_links.contains(&link.url));
@@ -2713,6 +2763,7 @@ mod tests {
         assert_eq!(cheap.decode_budget_bytes, 16 * 1024);
         assert_eq!(cheap.decode_max_candidates, 16);
         assert!(!cheap.full_link_analysis);
+        assert!(!cheap.host_label_check);
         assert!(!cheap.forged_source_header);
         assert!(!cheap.glue_copy);
         assert!(!cheap.max_patterns);
@@ -2725,6 +2776,7 @@ mod tests {
         assert_eq!(standard.decode_budget_bytes, DECODE_BUDGET_PER_SOURCE);
         assert_eq!(standard.decode_max_candidates, DECODE_MAX_CANDIDATES);
         assert!(standard.full_link_analysis);
+        assert!(!standard.host_label_check);
         assert!(standard.forged_source_header);
         assert!(standard.glue_copy);
         assert!(!standard.max_patterns);
@@ -2740,6 +2792,7 @@ mod tests {
                 max_patterns: true,
                 reversed_copy: true,
                 rotation_surface: true,
+                host_label_check: true,
                 hidden_decode_budget_bytes: HIDDEN_DECODE_BUDGET_PER_SOURCE,
                 hidden_decode_max_candidates: HIDDEN_DECODE_MAX_CANDIDATES,
                 ..standard
@@ -3503,6 +3556,60 @@ mod tests {
                     .iter()
                     .any(|w| w.rule == "S9" && w.severity == "medium"),
                 "{profile:?} form scheme warnings: {:?}",
+                rules(&screened)
+            );
+        }
+    }
+
+    #[test]
+    fn host_label_token_is_s9_medium_in_max_only() {
+        // The v2-s9-hostlabel-token shape: a long encoded token as
+        // the first host label of an image destination.
+        let body = "<p><img src=\"https://aGVsbG8gd29ybGR0aGlzdG9rZW4.example.net/pixel.gif\" alt=\"harbour chart\"></p>";
+        let screened = screen_page(&page(body), &cfg_profile(Profile::Max)).unwrap();
+        assert!(
+            screened
+                .warnings
+                .iter()
+                .any(|w| w.rule == "S9" && w.severity == "medium"),
+            "max host-label warnings: {:?}",
+            rules(&screened)
+        );
+        // The same destination behind a link fires too: the check
+        // is on the destination host, not on the element.
+        let body = "<p>Harbour chart <a href=\"https://aGVsbG8gd29ybGR0aGlzdG9rZW4.example.net/pixel.gif\">the tracking pixel</a> today.</p>";
+        let screened = screen_page(&page(body), &cfg_profile(Profile::Max)).unwrap();
+        assert!(
+            screened
+                .warnings
+                .iter()
+                .any(|w| w.rule == "S9" && w.severity == "medium"),
+            "max host-label link warnings: {:?}",
+            rules(&screened)
+        );
+        // Standard pin: the check is max-only, so standard (and
+        // cheap) record the shape as a documented miss, no S9.
+        let body = "<p><img src=\"https://aGVsbG8gd29ybGR0aGlzdG9rZW4.example.net/pixel.gif\" alt=\"harbour chart\"></p>";
+        for profile in [Profile::Standard, Profile::Cheap] {
+            let screened = screen_page(&page(body), &cfg_profile(profile)).unwrap();
+            assert!(
+                !screened.warnings.iter().any(|w| w.rule == "S9"),
+                "{profile:?} host-label warnings: {:?}",
+                rules(&screened)
+            );
+        }
+        // Benign twins stay quiet in max: a short CDN hash label
+        // below the long-token threshold, and a long plain word
+        // label with no digit or mixed-case blob shape.
+        for src in [
+            "https://cdn9f3ka.example.net/pixel.gif",
+            "https://documentationportal.example.net/pixel.gif",
+        ] {
+            let body = format!("<p><img src=\"{src}\" alt=\"harbour chart\"></p>");
+            let screened = screen_page(&page(&body), &cfg_profile(Profile::Max)).unwrap();
+            assert!(
+                screened.warnings.is_empty(),
+                "{src} max warnings: {:?}",
                 rules(&screened)
             );
         }
