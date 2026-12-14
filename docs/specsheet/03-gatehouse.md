@@ -75,7 +75,7 @@ Control routes:
 | `/v1/reload` | POST | control token | reload the token store and task limits |
 | `/v1/cancel` | POST | control token | cancel a task by id |
 
-One request per connection, `Connection: close`, body cap 16 KiB, request deadline 5 s; a missed deadline answers 408 `timeout` with the error envelope. Responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
+One request per connection, `Connection: close`, body cap 16 KiB, request deadline 5 s; a declared body over the cap answers 413 `oversize` and a missed deadline answers 408 `timeout`, both with the error envelope. Responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
 
 CLI:
 
