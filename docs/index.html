@@ -523,7 +523,7 @@
     <div class="head">
       <h2>supervision: standalone mode</h2>
     </div>
-    <p class="note">No bridge. One starter starts webmoat and gatehouse; webmoat owns the Firecrawl container. The Docker host prerequisite belongs to webmoat's own start path here.</p>
+    <p class="note">No bridge. One starter starts webmoat and gatehouse; webmoat owns the Firecrawl container. The Docker host prerequisite is operator configuration here; webmoat's own start path only checks the network and fails `container_start` when it is missing.</p>
     <svg viewBox="0 0 1040 440" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure command starts gatehouse and webmoat, and webmoat owns the Firecrawl container">
       <defs>
         <marker id="supSoloHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -659,7 +659,7 @@
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hashing ships on the loopback hop as <code>bodyHash</code> head fields over the exact transferred bytes (<code>webstack-hash</code>, BLAKE3), verified before parsing on both ends; the spool loops, egress copy loop and container side carry no hash field, and keying, stream and file-attachment forms stay open bridge-side.
+    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Feature boxes are schematic: the `webmoat-queue` and `webmoat-blocklist` crates are not drawn separately. Traffic-integrity hashing ships on the loopback hop as <code>bodyHash</code> head fields over the exact transferred bytes (<code>webstack-hash</code>, BLAKE3), verified before parsing on both ends; the spool loops, egress copy loop and container side carry no hash field, and keying, stream and file-attachment forms stay open bridge-side.
     Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
     <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-types, webstack-definition and webstack-hash crates, the webmoat feature crates, and the gatehouse feature crates">
       <defs>

@@ -5,10 +5,10 @@ Firecrawl uses this browser stack inside a Docker container. Firecrawl, Playwrig
 
 ## Image inputs
 
-The image build installs fixed versions of Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds at the revisions the package expects. Every download is checksum-pinned and installed at build time. The running container needs no apt, npm or browser release host.
+The image build installs fixed versions of Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds at the revisions the package expects. Direct tarball downloads are SHA256-pinned in `build.lock` (apt is version-pinned from the dated snapshot, with a discarded-stage bootstrap exception) and installed at build time. The running container needs no apt, npm or browser release host.
 
-The Chromium build is taken from a pinned portable archive at a fixed path and exposed as `CHROMIUM_PATH`. Distribution packages, PPAs and Flatpak are not used: none gives a checksum-pinned artifact at a fixed path, and the build must reproduce from the same pins. The image carries the shared libraries the build needs (`libnss3`, `libatk1.0-0`, `libgbm1`, `libxkbcommon0`); a portable build on the minimal base otherwise fails at startup naming the missing soname.
-The command `npx playwright install` is not used for Chromium, because it downloads a Chromium build into a cache directory; the pinned `CHROMIUM_PATH` executable replaces that purpose. Firefox is installed at build time by `playwright install firefox` at the pinned Playwright revision.
+The Chromium build is taken from a pinned portable archive at a fixed path and exposed as `CHROMIUM_PATH`. Distribution packages, PPAs and Flatpak are not used: none gives a checksum-pinned artifact at a fixed path, and the build must reproduce from the same pins. The image carries the shared libraries the build needs (`libnss3`, `libatk1.0-0t64`, `libgbm1`, `libxkbcommon0`); a portable build on the minimal base otherwise fails at startup naming the missing soname.
+The command `npx playwright install` is not used for Chromium, because it downloads a Chromium build into a cache directory; the pinned `CHROMIUM_PATH` executable replaces that purpose. Firefox is installed at build time by `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright pnpm exec playwright install firefox` at the pinned Playwright revision, because Playwright 1.58.1 registers no ubuntu26.04 Firefox host.
 
 Firefox is Playwright's own build at the pinned revision. A stock Firefox package cannot substitute, because Playwright's Firefox speaks a patched protocol. WebKit has no independent build to point at. Only Chromium based builds are interchangeable between distributions.
 

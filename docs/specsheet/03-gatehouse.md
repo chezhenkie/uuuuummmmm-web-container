@@ -24,7 +24,7 @@ This gatehouse itself never calls the bridge and reads no bridge endpoint. Gateh
 
 ## 2. Root and files
 
-Root resolution: `GATEHOUSE_HOME`, else `%LOCALAPPDATA%\gatehouse` on Windows and `~/.local/share/gatehouse` on Linux. The installer sets the Windows variable only when it is unset, and warns when it names another root; on Linux the installer never sets it. An explicit `--config <path>` makes its parent directory the root for that invocation. Install creates the root; `run`, `status` and `ensure` never create it. A missing config fails `run` with exit 2 before the lock is attempted. The root is per user; on Windows the inherited `%LOCALAPPDATA%` ACL is the boundary, and a root outside it is reported by `status` and warned by `check`. On Unix the installer creates the root with mode `0700`.
+Root resolution: `GATEHOUSE_HOME`, else `%LOCALAPPDATA%\gatehouse` on Windows and `~/.local/share/gatehouse` on Linux. If the platform home variable is unset or empty, the code falls back to `%USERPROFILE%\AppData\Local\gatehouse` and then a relative `gatehouse` folder on Windows, or a relative `.local/share/gatehouse` path on other platforms. The installer sets the Windows variable only when it is unset, and warns when it names another root; on Linux the installer never sets it. An explicit `--config <path>` makes its parent directory the root for that invocation. Install creates the root; `run`, `status` and `ensure` never create it. A missing config fails `run` with exit 2 before the lock is attempted. The root is per user; on Windows the inherited `%LOCALAPPDATA%` ACL is the boundary, and a root outside it is warned by `check` only (`status` prints the root path without reporting this). On Unix the installer creates the root with mode `0700`.
 
 | path | purpose |
 |---|---|
@@ -37,7 +37,7 @@ Root resolution: `GATEHOUSE_HOME`, else `%LOCALAPPDATA%\gatehouse` on Windows an
 | `gatehouse.log` | log, one rotated copy |
 | `bridge/gatehouse.json` | bridge definition for the process |
 | `gatehouse-managed.json` | managed-install marker `{"version":1,"mode":"managed"}` for `ensure`; the bridge never reads it |
-| `logs/gatehouse-stdout.log`, `logs/gatehouse-stderr.log` | `ensure` child output, 1 MiB rotation |
+| `logs/gatehouse-stdout.log`, `logs/gatehouse-stderr.log` | `ensure` child output, truncated by deletion at the next `ensure` start when over 1 MiB; no rotated copy is kept |
 
 No question, answer, URL, quotation, page text, model key or host list is written to any of these files. `tasks.json` carries metadata only; `tokens.json` carries salted hashes and prefixes, never a raw token. The result cache is memory only.
 
@@ -62,8 +62,8 @@ Control endpoint body:
 ```
 
 - Bound on `127.0.0.1:0`; the token is 32 lowercase hex from OS randomness, fresh per process, never logged and never in argv. Written `0600`, replaced atomically on every start, removed on clean exit. A stale file is accepted only when the pid is alive and the request is answered.
-- The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads the token for the control routes and re-reads the file once on a 401, retrying the request once, because a restart writes a new token. The MCP listener is separate and fixed; it is not this file.
-- The JSON status snapshot is the machine read for the CLI, which composes the plain `status` rows from it. The bridge runs `status` off the supervisor loop for display and never gates readiness on it, and it calls no control route: stop goes through the declared `gatehouse stop` command.
+- The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads the token for the control routes and re-reads the file once on a 401, retrying the request once, because a restart writes a new token. Stop, reload and cancel use that retry; the plain `status` snapshot fetch is a single attempt gated on the endpoint file being present, with no re-read on a 401. The MCP listener is separate and fixed; it is not this file.
+- The JSON status snapshot is the machine read for the CLI; plain `status` composes most rows (tasks, clients, tokens, last task) from the root files and uses snapshot success only for the endpoint and MCP liveness rows. The bridge runs `status` off the supervisor loop for display and never gates readiness on it, and it calls no control route: stop goes through the declared `gatehouse stop` command.
 - The lock's `create_new` rejects a second instance before the endpoint exists. The second run logs the pid and exits 4.
 
 Control routes:
@@ -75,7 +75,7 @@ Control routes:
 | `/v1/reload` | POST | control token | reload the token store and task limits |
 | `/v1/cancel` | POST | control token | cancel a task by id |
 
-One request per connection, `Connection: close`, body cap 16 KiB, request deadline 5 s; a declared body over the cap answers 413 `oversize` and a missed deadline answers 408 `timeout`, both with the error envelope. Responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
+One request per connection, `Connection: close`, body cap 16 KiB, request deadline 5 s; a declared body over the cap answers 413 `oversize` and a missed deadline answers 408 `timeout`, both with the error envelope. Handler responses use the `{"ok":true,"data":{...}}` / `{"ok":false,"error":{...}}` envelope; unknown paths and methods return Axum's empty-body 404 or 405, still with `Connection: close`. The status snapshot is `{"v":1,"pid","phase","uptimeMs","mcp":{"bind","port"},"forward":{"reachable"},"tasks":{"pending","done","lost"},"clients"}`. The control endpoint is for the CLI; the bridge reads the lock and runs `status` for display.
 
 CLI:
 
@@ -90,27 +90,27 @@ gatehouse check [--config <path>]
 gatehouse install [--config <path>] [--no-autostart] [--dry-run]
 gatehouse remove [--config <path>] [--dry-run]
 gatehouse mcp [--config <path>]
-gatehouse token mint --client <id> [--label <text>] [--out <file>] [--dry-run]
-gatehouse token list [--json]
-gatehouse token rotate --client <id> [--out <file>]
-gatehouse token revoke --client <id> [--dry-run]
-gatehouse token status
+gatehouse token mint --client <id> [--label <text>] [--out <file>] [--dry-run] [--config <path>]
+gatehouse token list [--json] [--config <path>]
+gatehouse token rotate --client <id> [--out <file>] [--dry-run] [--config <path>]
+gatehouse token revoke --client <id> [--dry-run] [--config <path>]
+gatehouse token status [--config <path>]
 gatehouse version
 ```
 
-- `run` exit codes: 0 clean stop, 2 config or usage, 3 startup failure (MCP bind, an invalid token store, an unwritable records directory), 4 lock held.
+- `run` exit codes: 0 clean stop, 2 config or usage, 3 startup failure (MCP bind, an invalid token store, an invalid records file), 4 lock held.
 - `status` always exits 0 and is a report, never a readiness gate.
-- `stop` reads the endpoint file and the lock, verifies that the endpoint pid equals the lock pid and that the lock exe matches this binary in its root, then posts `/v1/stop` with the control token and waits 10 s for the pid. A mismatch or a dead pid is exit 3, sends nothing and kills nothing. Exit 0 stopped, 1 still running, 3 no instance, 4 a failed request. The CLI re-reads the endpoint file once on a 401 and retries the request once.
+- `stop` reads the endpoint file and the lock, verifies that the endpoint pid equals the lock pid and that the lock exe matches the installed exe in the root or the currently running copy of this binary (canonicalized, case-insensitive on Windows), then posts `/v1/stop` with the control token and waits 10 s for the pid. A mismatch or a dead pid is exit 3, sends nothing and kills nothing. Exit 0 stopped, 1 still running, 3 no instance, 4 a failed request. The CLI re-reads the endpoint file once on a 401 and retries the request once.
 - `ensure` prints `managed` and exits 0 under `gatehouse-managed.json`; a live lock prints `running pid=N` or `starting pid=N`; otherwise it starts `run` detached with stdin closed and output redirected to `logs/` and waits up to 60 s for the lock, printing `started pid=N`. A failed start exits 1 and names the log. The detached child inherits no caller pipe, so a captured `ensure` or install returns while gatehouse runs.
 - Plain install registers startup entries that run `ensure` only, never `run` directly. On Windows one task named `gatehouse-startup` carries a logon trigger and a five-minute repeat trigger, with the interactive token, least privilege, IgnoreNew, StartWhenAvailable, a ten minute limit and no console window. On Linux a oneshot user unit `gatehouse-startup.service` wanted by `default.target` runs `ensure`, and a timer `gatehouse-ensure.timer` with `gatehouse-ensure.service` runs `ensure` every five minutes. When no systemd user session answers, install writes no unit, warns that there is no autostart, and still installs and starts once.
   Entry names are global per binary, so installing a second root rewrites the entries to that root. An OS service unit running `run` directly is an operator choice outside the installer; never run both.
 - `reload` re-reads `tokens.json` and the `task` limits; exit 0 applied, 1 refused, 3 no instance.
 - `cancel` posts `/v1/cancel`; exit 0 cancelled or pending, 1 already done, 3 no instance, 4 not found.
-- `check` validates config, the token store, the shim token state and the records file; prints mode, MCP endpoint, forward target, clients and shim state; exits 0 or 2.
+- `check` validates config, the token store, the shim token state and the records file; prints root, mode, config ok path, MCP endpoint, forward target, clients and shim state; exits 0 or 2.
 - `install` and `remove` are installer subcommands on this binary. Install refuses before any change when its own executable beside the installer is missing or unreadable. It stops a live instance before replacing the executable, accepting stop exits 0, 1 and 3. It copies the executable into the root only when the bytes differ, keeps the outgoing image as `gatehouse.previous.exe` on Windows or `gatehouse.previous` on Linux, or as `.previous.N` for N from 2 to 9 when a running image holds the name, and restores the backup on a failed copy.
   It creates the root and `tokens/`, writes `config.json` only when absent with `forward.webmoatEndpoint` set to the absolute resolved webmoat `endpoint.json` path, rewrites `bridge/gatehouse.json` on every install, and validates the written config with the same validation as `check`, refusing with the field name on a failure. It does not create `tokens.json` or `tasks.json`; the first token mint creates the store and the first task write creates the records file. Plain install registers the ensure startup entries and starts the instance through `ensure`. Install `--no-autostart` removes the startup entries, writes the managed marker, stops a live instance and starts none.
-  `--dry-run` prints the plan and changes nothing, and runs no stop and no start. `remove` stops the instance, deletes the startup entries that name this root, deletes the executable and its previous copies, and keeps every other file in the root. A previous copy held by a running process is reported as kept and does not fail the remove. Install and remove exit 0 on success, 2 when refused or a file operation fails, and 4 when a platform command fails.
-- `version` prints `gatehouse 0.1.0` and exits 0. An unknown subcommand, an unknown flag, or a bad argument on any verb exits 2 and prints one usage line to stderr. Token verbs keep the exit table in section 5.
+  `--dry-run` prints the plan and changes nothing, and runs no stop and no start. `remove` stops the instance, deletes the startup entries that name this root, deletes the executable and its previous copies, and keeps every other file in the root. A failed deletion of the executable or a previous copy is reported as `kept` and does not fail the remove, which still exits 0. Install and remove exit 0 on success, 2 when refused or a file operation fails, and 4 when a platform command fails; Linux registration unit-directory and unit-file failures also return 4, while Linux startup-entry removal is best-effort and ignores disable and file failures.
+- `version` prints `gatehouse 0.1.0` and exits 0. An unknown subcommand, an unknown flag, or a bad argument on any verb exits 2 and prints one usage line to stderr. Token verbs keep the exit table in section 5. The token parser generically accepts `--config`, `--client`, `--label`, `--out`, `--dry-run` and `--json` after any token verb; list and status reject `--client`, `--label`, `--out` and `--dry-run` (status also rejects `--json`), while mint, rotate and revoke accept `--json` unused, rotate and revoke accept `--label` unused, and revoke accepts `--out` unused; only mint uses `--label`, only list uses `--json`, and only mint and rotate use `--out`.
 - `mcp` is the stdio shim in section 11, not a supervised process.
 - `token` verbs are in section 5.
 
@@ -165,20 +165,20 @@ Strict JSON, unknown fields fail, `v` is 1. Paths are root-relative unless absol
 
 | block | rules |
 |---|---|
-| `mcp.bind` | `127.0.0.1` or `0.0.0.0`; a name is resolved at load |
+| `mcp.bind` | any non-empty bind string; validation does not resolve it and `run` binds it, exiting 3 on failure. `0.0.0.0` and `::` are reached on loopback by the stdio shim |
 | `mcp.port` | 1024 to 65535; fixed for the install, not the control endpoint |
 | `mcp.maxBodyBytes` | 8192 to 1048576, default 32768 |
 | `mcp.maxInFlightPerClient` | 1 to 16, default 4 |
 | `mcp.requestsPerMinutePerClient` | 10 to 600, default 60 |
-| `mcp.maxConnections` | connection cap; default 64, above it the listener refuses the connection |
+| `mcp.maxConnections` | connection cap; default 64, above it the gate returns HTTP 429 with `Retry-After: 1` (the connection permit is tried before bearer authentication) |
 | `forward.webmoatEndpoint` | path to webmoat's `endpoint.json`; required in both modes |
 | `task.askWaitMs` | 5000 to 300000, default 60000 |
 | `task.pollMs` | 100 to 5000, default 500 |
 | `task.deadlineMs` | 5000 to 300000, default 60000 |
 | `task.bodyBytes` | 1 to 8 MiB, default 4194304 |
 | `task.answerTokens` | 128 to 1024, default 512 |
-| `task.maxUrls` | 1 to 10, fixed at 5 in v1 |
-| `task.maxQueryChars` | 1 to 4000, fixed at 2000 in v1 |
+| `task.maxUrls` | 1 to 10, default 5; `ask` runtime validation uses the configured cap while the advertised MCP schema stays `maxItems: 5` |
+| `task.maxQueryChars` | 1 to 4000, default 2000; `ask` runtime validation uses the configured cap while the advertised MCP schema stays `maxLength: 2000` |
 | `tokens.file` | bare file or root-relative path; rejects `..` |
 | `tokens.shimClient` | client id; default `local` |
 | `tokens.shimFile` | root-relative path; rejects `..` |
@@ -191,10 +191,10 @@ Cross-checks at load:
 
 - `forward.webmoatEndpoint` is set. A missing endpoint fails.
 - The token store, when present, is valid JSON and is user-only on Unix. A missing store starts empty; the first `token mint` creates it. An invalid store is a startup failure.
-- The records file may be absent and is created on first write; its directory must exist and be writable.
+- The records file may be absent (including a missing parent directory) and is created on first write; its directory is not checked at load. An invalid existing records file is a startup failure; later write failures are logged and the in-memory map is kept.
 - The shim file is optional; a missing file is reported by `status` and `check` but does not stop gatehouse.
 - The MCP port is not the bridge's, not webmoat's control port and not gatehouse's control port. A bind failure exits 3.
-- A change to `mcp`, `forward`, `records.file` or `logging` requires a restart; `reload` returns `restart_required` for those. `task`, `results` and the token store apply on reload.
+- A change to `mcp`, `forward`, `records.file` or `logging` requires a restart; `reload` returns `restart_required` for those. `task` and `results` apply on reload. The token store applies on reload, but changing `tokens.file` swaps only the in-memory store: `lastUsedAt` flushes continue to the startup store path until restart.
 
 ## 5. Token store and token CLI
 
@@ -239,7 +239,7 @@ Token CLI rules:
 - A successful store write is followed by a best-effort `POST /v1/reload` so running gatehouse swaps the store without a restart. If gatehouse is not running, the CLI prints `reload: skipped`; if the reload fails, it prints `FAIL reload` and the next start or reload applies the store.
 - The raw token is not accepted as a CLI argument and is not read from the environment by the CLI. The token is generated in the process.
 - The shim token file contains the raw token and a trailing newline, `0600`. `mint --client local --out tokens/local.token` is the supported provisioning; `rotate` rewrites it; `revoke --client local` deletes it.
-- `status` computes the shim file's hash and compares it with the store entry without printing either. `stale` means the file's token is not the current entry.
+- `status` verifies the shim file token against the store without printing either value. `present` means the file token verifies for some store client; the code does not enforce that that client is `tokens.shimClient`. `stale` means the file token verifies for no client.
 - Token verb exit codes: 0 ok, 2 usage or config, 3 not found or incomplete, 4 refused, conflict or write failure.
 
 A client id is `^[a-z0-9][a-z0-9_-]{0,63}$`. The id must also exist in webmoat's `clients` map; gatehouse does not read that map. A token for a client webmoat does not know yields a 403 `unknown_client` at the first task, which gatehouse reports as an internal error and logs as a configuration mismatch.
@@ -251,7 +251,7 @@ The client-facing discovery and guidance view is in `07-mcp-surface.md`. This se
 The MCP listener is a fixed port from `config.mcp`, separate from the control endpoint. It speaks MCP Streamable HTTP:
 
 - Endpoint `/mcp`, POST only. GET and DELETE return 405; there are no server-initiated messages.
-- Request bodies are one JSON-RPC 2.0 object, not a batch. Body cap `mcp.maxBodyBytes` (32 KiB default). Response cap 64 KiB.
+- Request bodies are one JSON-RPC 2.0 object, not a batch. Body cap `mcp.maxBodyBytes` (32 KiB default). No response cap is configured in the MCP router.
 - `Content-Type: application/json`. The client may send `Accept: application/json, text/event-stream`; gatehouse answers `application/json`. A notification gets HTTP 202 with an empty body.
 - Every POST requires `Authorization: Bearer <raw token>`. A missing, malformed, unknown or revoked token gets 401 with `WWW-Authenticate: Bearer` and no detail. The token is hashed and compared in constant time; the match yields the client id.
 - The listener is stateless: no `Mcp-Session-Id` is issued, and a supplied one is ignored for identity and quota. Session ids are correlation only and may appear in logs, never in task metadata as an authority.
@@ -259,8 +259,8 @@ The MCP listener is a fixed port from `config.mcp`, separate from the control en
 - Gatehouse-mcp uses the rmcp SDK streamable HTTP server transport in stateless JSON response mode. Bearer token check, body cap, connection cap, and rate limits run before the SDK handler. The protocol negotiation rows in the table below are amended only where rmcp negotiation differs, proven by interop tests against agent clients in phase 2. Tool names and schemas do not change.
   Phase 2 interop evidence (raw JSON-RPC probes in the gatehouse-mcp and gatehouse process tests): the server supports protocol versions up to 2025-06-18 and answers an unsupported requested version with 2025-06-18; no session id is issued; GET and DELETE answer 405; an unknown method answers -32601 and an unknown tool answers -32602; a tool/schema failure answers a tool error with `invalid`. RMCP answers 406 when no Accept header arrives, so the gate defaults a missing Accept to `application/json, text/event-stream` before the SDK handler and gatehouse answers JSON.
   A live chain of both real binaries over raw JSON-RPC returned a record in the webmoat Phase 2 evidence run; the Phase 5 standalone-roundtrip runner drove both real binaries on the real container image under Docker (the Docker gate passes) with a minted bearer token and through a spawned `gatehouse mcp` stdio shim (initialize, tools/list, ask returning the running task id, result polling to the record, read-once), the spawned-client path agent clients use.
-- Rate limit: `mcp.requestsPerMinutePerClient` and `mcp.maxInFlightPerClient` per client; over the limit returns 429 with `Retry-After: 1`. The connection cap is `mcp.maxConnections`; above it the listener refuses the connection.
-- Timeouts: request read 10 s; `ask` handler up to `task.askWaitMs` plus 5 s; other tool calls 10 s. The client's own execution timeout is not the queue budget; the task id path removes that dependency.
+- Rate limit: `mcp.requestsPerMinutePerClient` and `mcp.maxInFlightPerClient` per client; over the limit returns 429 with `Retry-After: 1`. The connection cap is `mcp.maxConnections`; above it the gate returns HTTP 429 with `Retry-After: 1` (the connection permit is tried before bearer authentication).
+- Timeouts: no server-side request-read or other-call timeout is configured in the MCP router; `ask` is bounded by its poll wait loop (`task.askWaitMs`) and the forward-call timeouts, and other tool calls run to their handler and forward timeouts. The client's own execution timeout is not the queue budget; the task id path removes that dependency.
 
 JSON-RPC:
 
@@ -314,7 +314,7 @@ Tools:
 - A record with `outcome` `refused_screen`, `host_denied`, `busy`, `expired`, `container_expired`, `cancelled` or `failed` is a successful tool result; the agent reads the outcome. Only transport, admission and lookup failures are tool errors.
 - A tool error is `{"content":[{"type":"text","text":"<json>"}],"isError":true}` with `{"error":{"code","message","details"}}`. Codes: `invalid`, `busy`, `host_denied`, `not_found`, `lost`, `unavailable`, `internal`. `details` may carry `retryAfterMs`, `deniedHosts`, `taskId` or `reason`; it never carries page content.
 - A malformed JSON-RPC request, a missing `name` or a non-object `arguments` is a JSON-RPC `-32602` error. A well-formed `tools/call` whose arguments fail the tool's schema is a tool result with `isError: true` and code `invalid`.
-- The `ask` input has no client, task id, budget or deadline. Gatehouse supplies the client from the token, mints the task id, and sets the budget and deadline from its config. An unknown argument is `invalid`.
+- The `ask` input has no client, task id, budget or deadline. Gatehouse supplies the client from the token, mints the task id, and sets the budget and deadline from its config. An unknown argument is `invalid`. An explicit null `engine` also defaults to `chromium` in the flow, although the advertised schema remains a string enum.
 - The record text is the v1 record from `02-webmoat.md`, unchanged: `v`, `taskId`, `client`, `outcome`, `reason`, `answer`, `quotes`, `sources`, `warnings`, `partial`, `createdAt`, `elapsedMs`.
 - The stdio shim uses the same JSON-RPC and tool schemas.
 
@@ -440,10 +440,10 @@ result: ok
 ```
 
 - Rows: binary, root, config, lock, endpoint, mcp, forward, tasks, clients, last task, tokens, root clean, log, result. The order is fixed.
-- `forward` prints `webmoat`, the endpoint path and `reachable|unreachable|missing`. Reachability is a 500 ms TCP connect to the endpoint's port; it is display only and never changes readiness.
-- `tasks` counts `queued` and `running` as pending, `done` and `lost` separately.
-- `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale`). The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
-- `root clean` or `residue=N` counts temp files and stray files in the root; it does not judge task state.
+- `forward` prints `webmoat`, the endpoint path and `reachable|unreachable|missing`, or `forward unknown` when the config cannot be loaded. Reachability is a 500 ms TCP connect to the endpoint's port; it is display only and never changes readiness.
+- `tasks` counts `queued` and `running` as pending, `done` and `lost` separately. When the records file cannot be loaded, `tasks` prints `pending=0 done=0 lost=0` and the row is not marked unresolved, so `result` can still read `ok`.
+- `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale`). The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe, or `stale` without a pid when an existing lock file is unreadable. Config-missing fallback rows print `mcp unknown` and `forward unknown`. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
+- `root clean` or `residue=N` counts only names containing `.tmp-` or ending `.part`, within depth 3 under the root; it does not judge task state.
 - The internal limit is 1800 ms; each external probe gets 500 ms, and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
 - Ready is the MCP listener bound and the lock phase `ready`; the forward endpoint is not required. The bridge reads the lock for readiness and runs `status` off the supervisor loop for display.
 
@@ -455,7 +455,7 @@ result: ok
 - Proxies newline-delimited JSON-RPC from stdin to `POST http://127.0.0.1:<port>/mcp` with the bearer token, and writes the response body to stdout as one line. A notification's 202 writes nothing.
 - The HTTP timeout is `task.askWaitMs` plus 10 s, so an `ask` tool call can complete. Other calls use 10 s.
 - Writes only protocol messages to stdout. Errors go to stderr as one `FAIL <code>: <message>` line. A missing config or shim token exits 3; a refused connection exits 1 with gatehouse address; a 401 exits 1 with `FAIL unauthorized`.
-- The shim token is a normal client token for `tokens.shimClient` (default `local`). The `local` client must exist in webmoat's `clients` map for tasks to pass; the operator adds it. The config and shim token file are re-read on every `tools/call`, so a rotated token applies without restarting the shim.
+- The shim token is provisioned as a normal client token for `tokens.shimClient` (default `local`); the shim and the HTTP gate accept any token from the shim file that verifies for some store client, without enforcing that the client is `tokens.shimClient`. The `local` client must exist in webmoat's `clients` map for tasks to pass; the operator adds it. The config and shim token file are re-read on every `tools/call`, so a rotated token applies without restarting the shim.
 - The shim never logs the token, reads no task content and writes no file.
 
 ## 12. Logging and failure modes

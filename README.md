@@ -1,6 +1,6 @@
 # web-container
 
-Screened web access for agents. An agent sends `gatehouse` a question and up to five URLs. `gatehouse` forwards the task to webmoat, which sends it to a disposable Docker container running Firecrawl, which includes Playwright, with ungoogled Chromium and Firefox. Firecrawl fetches and converts the pages; webmoat screens the returned text, makes the model call and builds the record; `gatehouse` returns a short, quotation-led record.
+Screened web access for agents. An agent sends `gatehouse` a question and up to five URLs. `gatehouse` forwards the task to webmoat, which sends it to a disposable Docker container running Firecrawl's Playwright service with ungoogled Chromium and Firefox; that service fetches the pages and returns their HTML; webmoat screens the returned text, makes the model call and builds the record; `gatehouse` returns a short, quotation-led record.
 
 [![Map of the web-container processes, crates and protocols](docs/assets/web-container-part-shot.png)](https://chezhenkie.github.io/uuuuummmmm-web-container/)
 
@@ -23,7 +23,7 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 
 ## MCP surface
 
-The agent-facing surface is `gatehouse` over MCP. A remote client uses Streamable HTTP POST at the configured `mcp.bind` and `mcp.port`, path `/mcp`, with a bearer token. A local client can spawn `gatehouse mcp`, the stdio shim, which re-reads `tokens/local.token` on every call. Two tools exist: `ask` takes a query and one to five URLs plus an optional engine and returns the record, or a task id and state while the task is not done; `result` reads a task record once. The request and response contract and the schemas are in [spec 03 section 6](docs/specsheet/03-gatehouse.md); discovery, naming and agent guidance are in [spec 07](docs/specsheet/07-mcp-surface.md).
+The agent-facing surface is `gatehouse` over MCP. A remote client uses Streamable HTTP POST at the configured `mcp.bind` and `mcp.port`, path `/mcp`, with a bearer token. A local client can spawn `gatehouse mcp`, the stdio shim, which re-reads `tokens/local.token` on every call. Two tools exist: `ask` takes a query and, in the advertised schema, one to five URLs (query at most 2000 characters; runtime acceptance follows the operator `task.maxUrls` and `task.maxQueryChars` config caps, validated 1-10 and 1-4000, defaults 5 and 2000) plus an optional engine and returns the record, or a task id and state while the task is not done; `result` reads a task record once. The request and response contract and the schemas are in [spec 03 section 6](docs/specsheet/03-gatehouse.md); discovery, naming and agent guidance are in [spec 07](docs/specsheet/07-mcp-surface.md).
 
 What an agent host puts in front of the model is the server name, the two tool descriptions and, when a server supplies it, one server-level `instructions` string. This surface sends no instructions. OpenCode v2 names the tools `<server>_<tool>` (`gatehouse_ask`, `gatehouse_result`) and groups them under `tools.gatehouse` with Code Mode on, and it adds server instructions to the system prompt only when one arrives. It probes the 2026-07-28 revision first and falls back to the classic initialize handshake, which is the path this server supports, up to 2025-06-18.
 
