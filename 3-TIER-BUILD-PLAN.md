@@ -2,7 +2,7 @@
 
 The sequence for taking the decided three-tier screen defence (cheap, standard, max) from this plan to measured, shipped profiles. The design and decision log live in `prompt-injection-defense/3-tiered-defence-system.md` and are updated as each phase lands; the normative pattern and severity rules stay in `docs/specsheet/06-prompt-injection-defense.md` (spec 06) and gain a profile table only when a phase lands behaviour. This plan sequences the work and names the evidence each phase must produce before the next starts. Tracked on the board as task #17.
 
-Status: phases 0 to 3 are done (phase 0: this plan, the tier design document and the methods update; phases 1 and 2: plumbing and config; phase 3: the standard additions below). Phases 4 to 9 are pending, in order. The plan is a living record: each phase gains its built-and-measured note and commit reference when it closes, in the style of `docs/HISTORICAL-BUILD-PLAN.md`.
+Status: phases 0 to 4 are done (phase 0: this plan, the tier design document and the methods update; phases 1 and 2: plumbing and config; phase 3: the standard additions below; phase 4: cheap measured). Phases 5 to 9 are pending, in order. The plan is a living record: each phase gains its built-and-measured note and commit reference when it closes, in the style of `docs/HISTORICAL-BUILD-PLAN.md`.
 
 ## Principles the plan obeys
 
@@ -77,6 +77,8 @@ No new scanning behaviour. Run the existing sets under the cheap profile (phase 
 2. Release benchmark under cheap replaces the tier document's estimate with measured capped-page numbers.
 
 Evidence: both records exist and are referenced from `prompt-injection-defense/results/README.md`; the tier document's cheap section and container table carry measured values; docs check passes.
+
+Phase 4 is built: no scanning behaviour changed. `baseline-v1-cheap-2026-12-14.md` records the enlarged gate set under cheap at 15 hits, 4 misses and 0 false positives, the misses exactly the four phase 3 standard additions (separator glue, forged source header, srcset and form destinations) as documented cheap scope, with every originally v1 case keeping its standard verdict. `baseline-v2-cheap-2026-12-14.md` records set v2 under cheap at 46 hits, 20 misses and 10 false positives: the ranked gaps standard also misses, plus the derived-copy, second-round decode, ROT13 and full-link-analysis shapes cheap does not scan, and the same ten watchlist false positives as standard. The release benchmark under cheap on the phase 3 synthetic shapes measured about 24 ms (plain), 19 ms (tokens), 10 ms (links) and 25 ms (glue page) per capped case on this host, replacing the cheap estimate in the tier document; the cheap container values shipped in phase 1 stand unchanged.
 
 ## Phase 5: max patterns
 

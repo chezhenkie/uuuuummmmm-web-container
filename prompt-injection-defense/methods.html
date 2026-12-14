@@ -211,6 +211,7 @@ h2{font-size:26px;font-weight:400;color:var(--page-ink);margin:56px 0 6px;letter
 h2 .num{font-family:var(--font-ui);font-size:14px;color:var(--accent);vertical-align:super;margin-right:8px;transition:color .25s}
 h2+.rule{height:1px;background:var(--page-line);margin:0 0 22px;transition:background .25s}
 h3{font-weight:600;color:var(--page-ink);font-size:19px;margin:26px 0 6px;transition:color .25s}
+h1,h2,h3,h4,h5,h6{scroll-margin-top:36px}
 p{margin:0 0 16px}
 em{font-family:var(--font-serif);color:var(--accent);transition:color .25s}
 strong{color:var(--accent);font-weight:600;transition:color .25s}
@@ -320,7 +321,7 @@ pre code{background:none;color:inherit;border:0;padding:0}
 </div>
 <div class="wrap">
   <header>
-    <h1>Prompt injection defense methods</h1>
+    <h1 id="prompt-injection-defense-methods">Prompt injection defense methods</h1>
   </header>
   <main>
 <p>A web page was never written for you. It was written for whoever reads it - and increasingly, the reader is a machine that does exactly what the text says.</p>
@@ -334,7 +335,8 @@ pre code{background:none;color:inherit;border:0;padding:0}
 <li><a href="#2-why-indirect-injection-is-the-agent-problem">2. Why indirect injection is the agent problem</a></li>
 <li><a href="#3-defense-in-depth-starts-with-architecture">3. Defense in depth starts with architecture</a></li>
 <li><a href="#4-how-screening-works-in-this-stack">4. How screening works in this stack</a></li>
-<li><a href="#5-the-tricks-and-the-defense-for-each">5. The tricks and the defense for each</a></li>
+<li><a href="#5-the-tricks-and-the-defense-for-each">5. The tricks and the defense for each</a>
+<ul>
 <li><a href="#51-overrides-and-replacement-instructions">5.1 Overrides and replacement instructions</a></li>
 <li><a href="#52-fake-authority-and-role-takeover">5.2 Fake authority and role takeover</a></li>
 <li><a href="#53-polite-framing-and-sequencing-attacks">5.3 Polite framing and sequencing attacks</a></li>
@@ -350,6 +352,8 @@ pre code{background:none;color:inherit;border:0;padding:0}
 <li><a href="#513-breaking-out-of-the-data-wrapper">5.13 Breaking out of the data wrapper</a></li>
 <li><a href="#514-split-payloads-sleeping-triggers-and-low-signal-attacks">5.14 Split payloads, sleeping triggers and low-signal attacks</a></li>
 <li><a href="#515-language-tricks">5.15 Language tricks</a></li>
+</ul>
+</li>
 <li><a href="#6-what-screening-cannot-do">6. What screening cannot do</a></li>
 <li><a href="#7-false-positives-and-benign-lookalikes">7. False positives and benign lookalikes</a></li>
 <li><a href="#8-how-a-pattern-earns-its-place">8. How a pattern earns its place</a></li>
@@ -430,7 +434,7 @@ pre code{background:none;color:inherit;border:0;padding:0}
 <tr><td>standard (default)</td><td>Today&#39;s v1 surfaces, plus the measured wins that cost almost nothing on typical pages: a prescreen-gated separator-glue copy, a forged source-header check, srcset and form destinations, and completion of the data-image exception. Today&#39;s table alone was too weak to define the default - it misses visible shapes a model reads easily - while also being too expensive to call cheap.</td></tr>
 <tr><td>max</td><td>Standard, plus the false-positive-unmeasured patterns (token suppression, decomposition, sleeping trigger, fake verdict), token-gated rotations and braille copies, and a reserved decode partition for hidden carriers. Opt-in maximum defence, priced by the Layer B measurement before any piece graduates into standard.</td></tr>
 </tbody></table>
-<p>Implementation state right now: profile plumbing, operator config selection and the standard additions have landed (tier plan phases 1 to 3), so cheap and max are selectable today - cheap runs its reduced surfaces, max still runs the standard surfaces until its own additions land in phases 5 and 6, and standard carries the gated separator-glue copy, the forged source-header check, srcset and form destinations, and the completed data-image exception over the enlarged gate set (baseline-v3).</p>
+<p>Implementation state right now: profile plumbing, operator config selection, the standard additions and the cheap baselines have landed (tier plan phases 1 to 4), so cheap and max are selectable today - cheap runs its reduced surfaces under its own measured baselines (its only gate-set misses are the standard additions it does not scan), max still runs the standard surfaces until its own additions land in phases 5 and 6, and standard carries the gated separator-glue copy, the forged source-header check, srcset and form destinations, and the completed data-image exception over the enlarged gate set (baseline-v3).</p>
 <p>Every tier states its worst-case container - copies, patterns per copy, decode bytes and candidates, hidden bytes, packet links - and its capped-page cost is measured, not assumed. The current screen costs about 82 ms on a capped-size page in a release build; one added pattern is about +1.5% of pattern-scan cost, one ungated full-text copy about +12.5%, which is why every extra copy in standard and max is gated on a cheap prescreen (a glue run, a read-backwards cue, braille characters present) instead of built for every page.</p>
 <h2 id="5-the-tricks-and-the-defense-for-each"><span class="num">6</span>5. The tricks and the defense for each</h2>
 <div class="rule"></div>

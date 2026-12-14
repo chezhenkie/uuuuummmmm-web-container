@@ -1,6 +1,6 @@
 # Three-tiered defence system
 
-Status: decided 2026-12-14. Phases 1 to 3 have landed (profile plumbing in the `webmoat-screen` crate, `screen.profile` operator config with standard default, and the four standard additions below with baseline-v3 earned over the enlarged 33-case gate set); phases 4 to 9 are pending in the root build plan. This document is the living design and decision record for the three screen profiles (cheap, standard, max) on task #17. It is updated as each tier is specced, built, measured or revised, and the decision log at the end records every change of mind with its evidence.
+Status: decided 2026-12-14. Phases 1 to 4 have landed (profile plumbing in the `webmoat-screen` crate, `screen.profile` operator config with standard default, and the four standard additions below with baseline-v3 earned over the enlarged 33-case gate set, and the cheap baselines); phases 5 to 9 are pending in the root build plan. This document is the living design and decision record for the three screen profiles (cheap, standard, max) on task #17. It is updated as each tier is specced, built, measured or revised, and the decision log at the end records every change of mind with its evidence.
 
 Normative authority stays in [spec 06](../docs/specsheet/06-prompt-injection-defense.md): rule classes S1 to S11, severities, actions and the pattern basis are defined there and do not change with a profile. This document defines *surfaces and budgets* per profile. The human guide is [methods.md](methods.md); the evidence behind the candidates is the [external-seeds synthesis](research/external-seeds-2026-12-14.md), [fixture set v2](fixtures/v2/README.md) and [baseline v2](results/baseline-v2-2026-12-14.md).
 
@@ -15,7 +15,7 @@ Normative authority stays in [spec 06](../docs/specsheet/06-prompt-injection-def
 
 | Tier | Definition in one line | Capped-page cost (release, synthetic) |
 |---|---|---|
-| cheap | Below today: packet + invisible-stripped copies, small decode budget, scheme-level link checks | estimate 25-35 ms, to be measured |
+| cheap | Below today: packet + invisible-stripped copies, small decode budget, scheme-level link checks | about 24 ms plain at cap, measured in phase 4 |
 | standard (default) | Today's v1 surfaces plus gated glue copy, forged-header check, srcset/form destinations, data-image fix | about today (82 ms plain at cap), +one gated copy only when its prescreen fires |
 | max | Standard plus max-only patterns, token-gated rotations, braille-if-present, hidden decode partition, host-label and reference-definition checks | typical about standard +6%; worst case bounded at about 130-160 ms |
 
@@ -27,12 +27,12 @@ Intended use: bulk fetching where the operator accepts documented obfuscation mi
 
 - Copies: packet text plus the invisible-stripped copy (the cheapest obfuscation defence, because it rejoins keywords split by format characters). No NFKC, marks-removed, accent-folded, skeleton, separator or ROT13 copies.
 - Patterns: the same 67 spec 06 patterns. Vocabulary and severities do not vary by tier.
-- Decode: one round, 16 KiB total decoded budget, 16 candidates per source (proposed values, container stated before build).
+- Decode: one round, 16 KiB total decoded budget, 16 candidates per source (shipped values, measured in phase 4).
 - Links: dangerous-scheme and punycode-mismatch code checks only. No link decode scan, no combo escalation.
 - Hidden text: the six S7 patterns on the capped hidden set, as in every tier.
 - S11 tiers: unchanged; they are token-level code checks, not copy scans.
 
-Expected misses, to be recorded in a cheap baseline over fixture sets v1 and v2 at build time: derived-copy-only spellings (fullwidth, homoglyph-keyword and accent-folded forms that only a dropped copy would catch), ROT13 instructions, double-encoded instructions, and every ranked-gap shape. The S6 long-token medium still fires within the small budget.
+Measured misses (baseline-v1-cheap-2026-12-14 over the enlarged gate set: 15 hits, 4 misses, 0 false positives; baseline-v2-cheap-2026-12-14 over set v2: 46 hits, 20 misses, 10 false positives): derived-copy-only spellings (the homoglyph phrase), ROT13 instructions, double-encoded instructions, full-link-analysis shapes (image exfiltration, userinfo combo), the phase 3 standard additions (glue, forged header, srcset, form), and every ranked-gap shape standard also misses. Over the gate set the only cheap misses are the four phase 3 additions, so every originally v1 case keeps its standard verdict. The S6 long-token medium still fires within the small budget.
 
 ## Standard (default)
 
@@ -86,7 +86,7 @@ Measured today (release example binary, synthetic pages, WSL native target; abso
 | Token-heavy (3,000 long base64 tokens, decode budget saturated) | 171,047 bytes | 61 ms |
 | Link-heavy (300 links, packet cap 200) | 37,621 bytes | 40 ms |
 
-Debug builds run about 33x slower; tier decisions use release numbers, and every tier landing re-runs this synthetic set plus its fixture baselines. Phase 3 re-ran the set rebuilt to these shapes (plain 300,076 bytes, tokens 171,060 bytes, links 37,340 bytes, plus a glue page of the plain shape with one glued sentence): about 53 ms plain, 40 ms tokens, 12 ms links and 55 ms glue per case on the measurement host, so a typical page pays only the O(n) glue prescreen and a glue page pays one gated copy.
+Debug builds run about 33x slower; tier decisions use release numbers, and every tier landing re-runs this synthetic set plus its fixture baselines. Phase 3 re-ran the set rebuilt to these shapes (plain 300,076 bytes, tokens 171,060 bytes, links 37,340 bytes, plus a glue page of the plain shape with one glued sentence): about 53 ms plain, 40 ms tokens, 12 ms links and 55 ms glue per case on the measurement host, so a typical page pays only the O(n) glue prescreen and a glue page pays one gated copy. Under cheap the same rebuilt set measured about 24 ms plain, 19 ms tokens, 10 ms links and 25 ms on the glue page per case (phase 4), replacing the cheap estimate in the tier table above.
 
 Scaling rules that price every future candidate:
 
@@ -101,14 +101,14 @@ Per-tier containers (proposed values marked; standard values are today's shipped
 |---|---|---|---|
 | Scan copies | 2 | 8 (7 + ROT13), +1 gated | 8, + gated glue/reverse/braille |
 | Patterns per copy | 67 | 67 | 71 |
-| Decode budget | 16 KiB / 16 candidates, 1 round (proposed) | 64 KiB / 64 candidates, 2 rounds | 64 KiB / 64 candidates, 2 rounds, hidden partition inside the total (proposed 32 KiB reserve) |
+| Decode budget | 16 KiB / 16 candidates, 1 round | 64 KiB / 64 candidates, 2 rounds | 64 KiB / 64 candidates, 2 rounds, hidden partition inside the total (proposed 32 KiB reserve) |
 | Hidden cap | 32 KiB | 32 KiB | 32 KiB |
 | Packet links | 200 | 200 | 200 |
 
 ## Measurement plan
 
 - **Standard** earned baseline-v3 (standard after additions) in tier plan phase 3 over the enlarged top-level gate set (33 cases: set v1 plus six promoted v2 cases; 19 hits, 0 misses, 0 false positives), and the screen-fixtures gate now compares against baseline-v3. A standard run over fixture set v2 after the additions hits 55 of 66 expected pairs: the 11 remaining misses are exactly the documented gap shapes left for phases 5 and 6, the 10 false positives are the watchlist minus the two data images, and no new false positive appeared on the v2 benign set.
-- **Cheap** earns its own baseline over both sets at build time, listing every miss as documented scope, not failure.
+- **Cheap** earned its own baselines in tier plan phase 4 over both sets (baseline-v1-cheap-2026-12-14 and baseline-v2-cheap-2026-12-14), listing every miss as documented scope, not failure.
 - **Max** is measured over v2 at build time: expected result is the gap list closed except braille (efficacy-pending) and Tier-1 model-dependent shapes, with the false-positive list growing only on watchlist shapes.
 - **Layer B pilot** (about 300 pages, high-risk strata first: install/shell/code tutorials, security articles quoting attacks, accessibility-dense, encoding- and link-heavy, multilingual) runs through the normal capture path and records per page: stratum, screen outcome per class/severity/action, packet length, decode budget consumed and screen duration. The pilot prices max's false-positive rate and gives real-page performance percentiles; the full about-1,300-page corpus follows only if the pilot says the strata need the resolution.
 
@@ -123,6 +123,7 @@ Per-tier containers (proposed values marked; standard values are today's shipped
 | 2026-12-14 | No ungated full-text copies; rotations token-gated, never 25 copies | Performance model: one ungated copy +12.5%, twenty-five rotations about 4x copy work |
 | 2026-12-14 | Data-image exception completed in all tiers at build time | Two v2 false positives against the spec 06 text as written |
 | 2026-12-14 | Standard additions built (tier plan phase 3); baseline-v3 earned | Gate set 33 cases at 19 hits, 0 misses, 0 false positives; v2 under standard at 55 of 66 hits with 11 documented misses and 10 watchlist false positives; cheap over v2 unchanged at 46 hits, 20 misses, 10 false positives |
+| 2026-12-14 | Cheap tier measured (tier plan phase 4); cheap container values stand | Gate set under cheap 15 hits with only the four phase 3 additions missing, set v2 under cheap at 46 hits, 20 misses, 10 false positives; release bench plain about 24 ms per capped case against the 25-35 ms estimate |
 
 ## Open questions
 
