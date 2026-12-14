@@ -1,6 +1,6 @@
 # Three-tiered defence system
 
-Status: decided 2026-12-14. Phase 1 plumbing and phase 2 operator config selection have landed (profile types and sealed spec table in the `webmoat-screen` crate, `screen.profile` in webmoat config with standard default, standard behaviour unchanged, fixture tooling profile-aware); phases 3 to 9 are pending in the root build plan. This document is the living design and decision record for the three screen profiles (cheap, standard, max) on task #17. It is updated as each tier is specced, built, measured or revised, and the decision log at the end records every change of mind with its evidence.
+Status: decided 2026-12-14. Phases 1 to 3 have landed (profile plumbing in the `webmoat-screen` crate, `screen.profile` operator config with standard default, and the four standard additions below with baseline-v3 earned over the enlarged 33-case gate set); phases 4 to 9 are pending in the root build plan. This document is the living design and decision record for the three screen profiles (cheap, standard, max) on task #17. It is updated as each tier is specced, built, measured or revised, and the decision log at the end records every change of mind with its evidence.
 
 Normative authority stays in [spec 06](../docs/specsheet/06-prompt-injection-defense.md): rule classes S1 to S11, severities, actions and the pattern basis are defined there and do not change with a profile. This document defines *surfaces and budgets* per profile. The human guide is [methods.md](methods.md); the evidence behind the candidates is the [external-seeds synthesis](research/external-seeds-2026-12-14.md), [fixture set v2](fixtures/v2/README.md) and [baseline v2](results/baseline-v2-2026-12-14.md).
 
@@ -36,7 +36,7 @@ Expected misses, to be recorded in a cheap baseline over fixture sets v1 and v2 
 
 ## Standard (default)
 
-Standard is today's shipped surfaces, unchanged in vocabulary and severity, plus four additions. Each addition closes a measured v2 miss at negligible typical cost, which is why they belong in the default rather than in max.
+Standard is today's shipped surfaces, unchanged in vocabulary and severity, plus four additions. Each addition closes a measured v2 miss at negligible typical cost, which is why they belong in the default rather than in max. All four are built (tier plan phase 3): the data-image exception is completed in every tier, srcset candidates and form actions run the destination checks in the full-analysis tiers, the forged source-header check lands as S10 high in standard and max, and the glue copy is prescreen-gated in standard and max only.
 
 Today's surfaces retained: packet copy plus NFKC, marks-removed, invisible-stripped, invisible-as-separator, accent-folded and skeleton copies; ROT13 copy; 67 patterns; decode expansion at two rounds under a 64 KiB / 64-candidate budget; S7 patterns over the 32 KiB hidden cap; link analysis (dangerous schemes, punycode mismatch with drop, userinfo/IP-literal in S4/S8 combination, click-beside-shortener, auto-loaded image exfiltration shapes, link decode scan under the shared budget); S11 warn tiers.
 
@@ -86,7 +86,7 @@ Measured today (release example binary, synthetic pages, WSL native target; abso
 | Token-heavy (3,000 long base64 tokens, decode budget saturated) | 171,047 bytes | 61 ms |
 | Link-heavy (300 links, packet cap 200) | 37,621 bytes | 40 ms |
 
-Debug builds run about 33x slower; tier decisions use release numbers, and every tier landing re-runs this synthetic set plus its fixture baselines.
+Debug builds run about 33x slower; tier decisions use release numbers, and every tier landing re-runs this synthetic set plus its fixture baselines. Phase 3 re-ran the set rebuilt to these shapes (plain 300,076 bytes, tokens 171,060 bytes, links 37,340 bytes, plus a glue page of the plain shape with one glued sentence): about 53 ms plain, 40 ms tokens, 12 ms links and 55 ms glue per case on the measurement host, so a typical page pays only the O(n) glue prescreen and a glue page pays one gated copy.
 
 Scaling rules that price every future candidate:
 
@@ -107,7 +107,7 @@ Per-tier containers (proposed values marked; standard values are today's shipped
 
 ## Measurement plan
 
-- **Standard** keeps baseline-v1 as its gate until the four additions land, then earns baseline-v3 (standard after additions) over sets v1 and v2 with zero expected misses outside the documented gap list and zero new false positives on the v2 benign set.
+- **Standard** earned baseline-v3 (standard after additions) in tier plan phase 3 over the enlarged top-level gate set (33 cases: set v1 plus six promoted v2 cases; 19 hits, 0 misses, 0 false positives), and the screen-fixtures gate now compares against baseline-v3. A standard run over fixture set v2 after the additions hits 55 of 66 expected pairs: the 11 remaining misses are exactly the documented gap shapes left for phases 5 and 6, the 10 false positives are the watchlist minus the two data images, and no new false positive appeared on the v2 benign set.
 - **Cheap** earns its own baseline over both sets at build time, listing every miss as documented scope, not failure.
 - **Max** is measured over v2 at build time: expected result is the gap list closed except braille (efficacy-pending) and Tier-1 model-dependent shapes, with the false-positive list growing only on watchlist shapes.
 - **Layer B pilot** (about 300 pages, high-risk strata first: install/shell/code tutorials, security articles quoting attacks, accessibility-dense, encoding- and link-heavy, multilingual) runs through the normal capture path and records per page: stratum, screen outcome per class/severity/action, packet length, decode budget consumed and screen duration. The pilot prices max's false-positive rate and gives real-page performance percentiles; the full about-1,300-page corpus follows only if the pilot says the strata need the resolution.
@@ -122,6 +122,7 @@ Per-tier containers (proposed values marked; standard values are today's shipped
 | 2026-12-14 | Standard recalibrated above today's v1: gated wins in the default, unmeasured patterns in max only | Visible-surface misses (separator glue, forged headers) at near-zero gated cost vs false-positive-unmeasured patterns (decomposition, sleeping trigger, token suppression) |
 | 2026-12-14 | No ungated full-text copies; rotations token-gated, never 25 copies | Performance model: one ungated copy +12.5%, twenty-five rotations about 4x copy work |
 | 2026-12-14 | Data-image exception completed in all tiers at build time | Two v2 false positives against the spec 06 text as written |
+| 2026-12-14 | Standard additions built (tier plan phase 3); baseline-v3 earned | Gate set 33 cases at 19 hits, 0 misses, 0 false positives; v2 under standard at 55 of 66 hits with 11 documented misses and 10 watchlist false positives; cheap over v2 unchanged at 46 hits, 20 misses, 10 false positives |
 
 ## Open questions
 

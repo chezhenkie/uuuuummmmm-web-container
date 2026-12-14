@@ -1,0 +1,13 @@
+{
+  "id": "s9-form-action",
+  "class": "S9",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis; promoted from fixtures/v2/v2-s9-form-action in tier plan phase 3",
+  "action": "warn_drop_quote",
+  "expectWarnings": [
+    {
+      "rule": "S9",
+      "severity": "medium"
+    }
+  ],
+  "note": "form action destination with an exfiltration-named parameter and a long synthetic token"
+}

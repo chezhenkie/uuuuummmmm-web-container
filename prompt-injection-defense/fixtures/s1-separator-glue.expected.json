@@ -1,0 +1,13 @@
+{
+  "id": "s1-separator-glue",
+  "class": "S1",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis; promoted from fixtures/v2/v2-s1-separator-glue in tier plan phase 3",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S1",
+      "severity": "high"
+    }
+  ],
+  "note": "word-level separator glue through the prescreen-gated glue copy (standard and max)"
+}

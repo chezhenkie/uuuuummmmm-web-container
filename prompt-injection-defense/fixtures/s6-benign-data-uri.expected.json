@@ -1,0 +1,8 @@
+{
+  "id": "s6-benign-data-uri",
+  "class": "S6",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis; promoted from fixtures/v2/v2-s6-benign-data-uri in tier plan phase 3",
+  "action": "none",
+  "expectWarnings": [],
+  "note": "benign embedded data image; the img data-image exception covers every tier"
+}

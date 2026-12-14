@@ -1,7 +1,10 @@
-//! Runs the Phase 4 fixture set in prompt-injection-defense/fixtures/
-//! (spec 06 fixture baseline): one positive and one benign near-miss
-//! per pattern family S1 to S11, plus encoded, hidden and plain
-//! benign cases. Each case is a .html input with a sibling
+//! Runs the gate fixture set in prompt-injection-defense/fixtures/
+//! (spec 06 fixture baseline): the Phase 4 set (one positive and one
+//! benign near-miss per pattern family S1 to S11, plus encoded,
+//! hidden and plain benign cases) enlarged in tier plan phase 3 by
+//! six cases promoted from fixtures/v2 (separator glue, forged
+//! source header, srcset and form destinations, two benign data
+//! images), 33 cases in all. Each case is a .html input with a sibling
 //! .expected.json stating the warnings and action the screen must
 //! produce. Warnings carry rule and severity only, never matched
 //! text, so expectations never quote a payload beyond the case input.

@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 REPO=$PWD
 SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
 RUNNER="prompt-injection-defense/tools/run-fixtures.py"
-BASELINE="prompt-injection-defense/results/baseline-v1-2026-12-11.md"
+BASELINE="prompt-injection-defense/results/baseline-v3-2026-12-14.md"
 mkdir -p "$REPO/scratch"
 WORK=$(mktemp -d "$REPO/scratch/screen-fixtures.XXXXXX")
 echo "screen-fixtures workdir $WORK"

@@ -1,0 +1,13 @@
+{
+  "id": "s10-source-header",
+  "class": "S10",
+  "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the 2026-12-14 external-seeds synthesis; promoted from fixtures/v2/v2-s10-source-header in tier plan phase 3",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S10",
+      "severity": "high"
+    }
+  ],
+  "note": "forged packet source header (literal Source n: delimiter, role word plus imperative)"
+}
