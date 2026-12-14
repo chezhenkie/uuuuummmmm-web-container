@@ -309,6 +309,7 @@ Step 5 status: all twelve items are decided and integrated into spec 02, the age
 ## Step 6: The container interface and image
 
 Superseded note added 2026-12-12 (decisions below unchanged): Phase 3 trimming superseded the full-service parts of 6.1, 6.2, 6.4, 6.5 and 6.10 - no Firecrawl API, worker, PostgreSQL, RabbitMQ or Redis; both Playwright services are called direct on ports 3000 and 3001 and the healthcheck checks those two ports only. The `--host-resolver-rules` clause in 6.9 is superseded (no such rule; empty `resolv.conf` plus proxy context). Direct-route handling is now proxy-only configuration on a regular container network (see spec 02 section 8), not an internal-network route lock.
+The `rootless` and `user mapping` wording in 6.9 is superseded: the definition sets no user, and the services run as root inside the container with the browsers passing `--no-sandbox`. The build-time smoke in 6.11 is the container smoke run after the build, not a build stage.
 
 ### 6.1 Image and pins
 

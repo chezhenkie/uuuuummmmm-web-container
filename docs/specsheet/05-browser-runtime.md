@@ -78,4 +78,4 @@ The output for the pinned build is `145.0.7632.159`. A wrong path produces a lau
 - `node -v` and `node -e "require('playwright')"` work inside the image.
 - `CHROMIUM_PATH` names an existing executable.
 - The verification launch prints a version.
-- Both engines launch headless and write one PNG in the build smoke test.
+- Both engines launch headless and write one PNG in the container smoke.

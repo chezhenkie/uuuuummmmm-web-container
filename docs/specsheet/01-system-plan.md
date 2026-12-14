@@ -1,7 +1,7 @@
 # 01-system-plan.md - system plan
 
 One Firecrawl container, run by Docker, holds everything which touches the public internet: Firecrawl, Playwright, ungoogled Chromium and a Firefox build. Firecrawl is the crawler and includes Playwright; Playwright drives the two browsers. The container holds no agent, model key, credential, screen code, task record or trusted logic.
-webmoat, a single Rust binary outside the container, owns the credentials, the screen, the model calls and the only route out. Gatehouse, a managed service process and the MCP server, owns the MCP entry, admission and task records.
+webmoat, a single Rust binary outside the container, owns the credentials, the screen, the model calls and the container's only configured route out. Gatehouse, a managed service process and the MCP server, owns the MCP entry, admission and task records.
 The stack runs standalone or under the bridge; bridged and standalone are install choices.
 
 ## Purpose
@@ -12,9 +12,9 @@ Research work arrives as subtasks: fetch these pages, answer this question, retu
 
 Three zones, one supervisor.
 
-The container is the untrusted zone. It runs Firecrawl with Playwright, ungoogled Chromium and Firefox, and reaches the internet only through webmoat's egress listener, a forward proxy for HTTP and HTTPS. That listener is part of webmoat's process: it is not a separate service and not a component inside the container.
+The container is the untrusted zone. It runs Firecrawl with Playwright, ungoogled Chromium and Firefox, and is configured to reach the internet only through webmoat's egress listener, a forward proxy for HTTP and HTTPS. That listener is part of webmoat's process: it is not a separate service and not a component inside the container.
 
-webmoat is the trusted zone: a single binary outside the container, split into isolated crates. It holds the model keys, makes the model calls, screens what comes back, owns the spool and runs the egress listener that is the container's only route out. In bridged mode it asks the bridge to start the container and calls release when a batch ends; in standalone it runs the same container commands itself.
+webmoat is the trusted zone: a single binary outside the container, split into isolated crates. It holds the model keys, makes the model calls, screens what comes back, owns the spool and runs the egress listener that is the container's only configured route out. In bridged mode it asks the bridge to start the container and calls release when a batch ends; in standalone it runs the same container commands itself.
 In bridged mode the bridge supervises it as a managed child carrying no expiry of its own and stops it only at whole-group idle stop under gatehouse `idleAfterMs` 900000; in standalone the OS service manager or the ensure command starts it.
 
 The agents sit outside both, behind `gatehouse`. `gatehouse` is the MCP entry: it authenticates each client's bearer token, admits and tracks tasks, and forwards work directly to webmoat over loopback in both modes. Nothing in the request or the reply names a container, a proxy or a bridge.
@@ -54,7 +54,7 @@ This is also why the container does not carry the injection scanner: a filter in
 
 ## Base image
 
-Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and the build smoke test writes PNG files, so a graphical stack would add image size and idle processes without serving this workload. Nothing outside the image runs a browser or Playwright.
+Minimal Ubuntu 26.04, headless. No desktop, no X server, no display manager: the browsers run headless and the container smoke writes PNG files, so a graphical stack would add image size and idle processes without serving this workload. Nothing outside the image runs a browser or Playwright.
 
 Firecrawl is the container's crawler. The image carries Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds. Its Playwright service runs on Node.js inside the container. Outside the container, webmoat and `gatehouse` are Rust binaries; a standalone install has no Node, Python, JavaScript runtime or package manager.
 
@@ -67,7 +67,7 @@ The base consumes no meaningful CPU at idle. Threads are consumed by the browser
 | Firecrawl | Playwright service on Node.js; includes Playwright |
 | Ungoogled Chromium | default engine; pinned portable build at a fixed path |
 | Firefox | second engine; Playwright's patched build at the pinned Playwright revision |
-| Playwright | drives both engines for Firecrawl's browser service; the build smoke test writes one PNG per engine |
+| Playwright | drives both engines for Firecrawl's browser service; the container smoke writes one PNG per engine |
 | webmoat | trusted single binary: model keys, control token, screen, model calls, spool, egress listener in the same process; owns the container in standalone, demands it from the bridge in bridged mode |
 | gatehouse | gatehouse, a managed service process and the MCP server: MCP entry, admission, client tokens, task records; on-demand in bridged mode, started and shut down by the bridge at expiry |
 
@@ -76,7 +76,7 @@ Egress runs inside webmoat; the container holds nothing that proxies traffic.
 Chromium is the default engine. Firefox exists because some sites behave differently by engine, and a second rendering path costs one pinned build rather than a second stack. Playwright receives Chromium through the `executablePath` launch option; `CHROMIUM_PATH` is this project's variable and the launcher maps it to that option, because Playwright has no lookup of its own.
 Firefox is Playwright's own build at the pinned revision; a stock Firefox package cannot be substituted, because Playwright's Firefox speaks a patched protocol.
 
-webmoat and `gatehouse` are specified in their own documents. This one describes only their place in the flow: webmoat holds the model keys, supplies the host list to its own egress listener, and is the only source of content for `gatehouse`, which reaches it over loopback in both modes. The listener is the container's only egress path, and the container is one of its clients.
+webmoat and `gatehouse` are specified in their own documents. This one describes only their place in the flow: webmoat holds the model keys, supplies the host list to its own egress listener, and is the only source of content for `gatehouse`, which reaches it over loopback in both modes. The listener is the only egress path the container's browsers are configured to use, and the container is one of its clients.
 
 ## Firecrawl
 
@@ -86,7 +86,7 @@ The image is specified in `docs/specsheet/04-firecrawl-container.md`.
 
 The test suite runs a fixture backend that returns recorded pages; it never enters the shipped image.
 
-Firecrawl returns rendered text or Markdown; webmoat screens it.
+Firecrawl returns the rendered HTML; webmoat screens it.
 
 ## Network behaviour
 
@@ -153,8 +153,7 @@ No screen detects every injected instruction. The design assumes some hostile te
 
 ## Runtime isolation
 
-- Rootless container, no privileges, all capabilities dropped, `no-new-privileges`.
-- Read-only root filesystem; temporary directories as tmpfs.
+- Unprivileged container: no added privileges, all capabilities dropped, `no-new-privileges`, a read-only root filesystem, and tmpfs for the writable directories. The services run as root inside the container and the browsers pass `--no-sandbox` (spec 05); the container is the process boundary.
 - One spool directory from the host, split into `in/` for task requests, read-only, and `out/` for results, writable. No other mount, no home directory, no repository, no container socket, no host credentials.
 - Memory, CPU and process limits, so a runaway browser cannot starve the host.
 - The browser profile lives in tmpfs and disappears with the container.
@@ -171,10 +170,10 @@ Build stages:
 1. System packages for the browsers, from a dated Ubuntu snapshot.
 2. The Firecrawl Playwright service and its Node.js dependencies at fixed versions.
 3. Ungoogled Chromium from a pinned portable archive at a fixed path, and Playwright's Firefox build at the revision matching the pinned Playwright package.
-4. A build-time smoke test: render a local data URL in both engines, write a PNG from each, compare each size against a threshold, and fail the build below it.
+4. The container smoke in `e2e-smoke-tests/`, run after the image is built: render the local test page in both engines, write a PNG from each, compare each size against a threshold, and fail the check below it.
 
 Versions are pinned, the Firefox build is the revision Playwright expects, and the finished image is referenced by digest.
-Two builds from the same pins give one digest only when the inputs and the image metadata are fixed: the apt sources point at a dated Ubuntu snapshot rather than the moving archive, every download (Firecrawl, Node.js, Playwright, the Chromium build and the Firefox build) is pinned by checksum, and the build passes `--source-date-epoch` and `--rewrite-timestamp` so the image configuration carries the snapshot date instead of the build time.
+Two builds from the same pins give one digest only when the inputs and the image metadata are fixed: the apt sources point at a dated Ubuntu snapshot rather than the moving archive, every download (Firecrawl, Node.js, Playwright, the Chromium build and the Firefox build) is pinned by checksum, and the build passes `SOURCE_DATE_EPOCH` as a build argument and `rewrite-timestamp=true` to the exporter so the image configuration carries the snapshot date instead of the build time.
 The build runs under its own network policy, separate from the runtime allowlist: it may reach the snapshot archive, the Node.js distribution host, the npm registry, and the Chromium and Firefox release hosts, and none of those is in the container's runtime list. The build runs detached with logs, since it exceeds a minute.
 
 ## Task flow
@@ -237,7 +236,7 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 - The listener log holds names and byte counts, and no page content.
 - The container holds no model key: its environment, its mounts and its image contain none.
 - Both engines launch from their configured paths and render the smoke page.
-- The root filesystem reports read-only; the spool result directory is the only writable path and the request directory is read-only.
+- The root filesystem reports read-only; the spool result directory is the only writable host path, `/tmp` and `/run` are tmpfs, and the request directory is read-only.
 - Resource limits hold under a deliberate browser loop.
 - A stopped container fails readiness while the egress listener still answers, so the probe cannot pass on the listener alone.
 - A fetch through the listener succeeds with the host name carried in the request.
@@ -262,5 +261,5 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 
 The deferred items are recorded with the responsible project named in PHASE-0-DISCUSSION.md step 8: the gate decision is settled bridge-side (fixed allow list by lane target project, no web-side gate code) and the undecided JSON hash fields stay open bridge-side and block only the hash fields;
 screen severities stay at v1 until a broader corpus changes them with a new baseline, quota values stay at the spec defaults (kept through the Phase 5 check run, unchanged) and parallel pages wait on further measurements, service trimming measured and landed in spec 04 and the three image proofs from the Phase 3 build under the previous runtime and the Docker rebuild, and a multi-user service token stays open here with loopback same-user authentication in v1.
-Names, install layout, the crate split, the common process shape, the two contracts, the container interface, supervision and bridge-facing work and the build sequence are decided in PHASE-0-DISCUSSION.md steps 1 to 9, Phase 0 is closed, and the decisions are integrated into specs 01 to 06. `docs/specsheet/04-firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the build smoke test writes PNGs.
+Names, install layout, the crate split, the common process shape, the two contracts, the container interface, supervision and bridge-facing work and the build sequence are decided in PHASE-0-DISCUSSION.md steps 1 to 9, Phase 0 is closed, and the decisions are integrated into specs 01 to 06. `docs/specsheet/04-firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the container smoke writes PNGs.
 The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `02-webmoat.md`, `03-gatehouse.md` and `06-prompt-injection-defense.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md`; bridge spec 10 is the relay control line only and adds no route to this group of programs.
