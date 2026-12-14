@@ -1,6 +1,6 @@
 # 07-mcp-surface.md - MCP surface and agent guidance
 
-Status: design specification. The gatehouse MCP surface is built (spec 03 section 6) and proven by the raw JSON-RPC and stdio shim drives of the Phase 5 standalone-roundtrip runner (Docker gate passes). This part is normative for what an MCP client discovers, how an agent is guided to the screened route only, and how the surface is reached in each deployment mode. It does not restate the wire contract: `03-gatehouse.md` section 6 is normative for the endpoint, authentication, limits, JSON-RPC and the two tool schemas, section 7 for the task flow, and section 11 for the stdio shim.
+Status: design specification. The gatehouse MCP surface is built (spec 03 section 6) and proven by the raw JSON-RPC and stdio shim drives of the Phase 5 standalone-roundtrip runner (Docker gate passes). This part is normative for what an MCP client discovers, how an agent is guided to the screened route only, and how the surface is reached in each deployment mode. It does not restate the endpoint contract: `03-gatehouse.md` section 6 is normative for the endpoint, authentication, limits, JSON-RPC and the two tool schemas, section 7 for the task flow, and section 11 for the stdio shim.
 
 ## 1. The surface in one view
 
