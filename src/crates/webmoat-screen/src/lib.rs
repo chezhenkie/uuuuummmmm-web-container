@@ -40,8 +40,8 @@ pub const MAX_LINKS: usize = 200;
 /// and budgets only, never severities. `Standard` is the default and
 /// selects the v1 surfaces plus the standard-tier additions as they
 /// land; `Cheap` scans fewer surfaces with a smaller decode
-/// container; `Max` currently selects the standard surfaces and
-/// gains its extra surfaces in later phases.
+/// container; `Max` selects the standard surfaces plus the patterns
+/// tagged with a `Max` minimum profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     Cheap,
@@ -75,10 +75,22 @@ struct ProfileSpec {
     rot13_copy: bool,
     forged_source_header: bool,
     glue_copy: bool,
+    max_patterns: bool,
     decode_rounds: usize,
     decode_budget_bytes: usize,
     decode_max_candidates: usize,
     full_link_analysis: bool,
+}
+
+/// Whether a pattern tagged with a minimum profile runs under the
+/// selected profile. The v1 table is tagged `Cheap`, so it runs in
+/// every tier; max-only patterns are tagged `Max`.
+fn profile_allows(profile: Profile, min_profile: Profile) -> bool {
+    match min_profile {
+        Profile::Cheap => true,
+        Profile::Standard => matches!(profile, Profile::Standard | Profile::Max),
+        Profile::Max => profile == Profile::Max,
+    }
 }
 
 fn profile_spec(profile: Profile) -> ProfileSpec {
@@ -88,16 +100,29 @@ fn profile_spec(profile: Profile) -> ProfileSpec {
             rot13_copy: false,
             forged_source_header: false,
             glue_copy: false,
+            max_patterns: false,
             decode_rounds: 1,
             decode_budget_bytes: 16 * 1024,
             decode_max_candidates: 16,
             full_link_analysis: false,
         },
-        Profile::Standard | Profile::Max => ProfileSpec {
+        Profile::Standard => ProfileSpec {
             derived_copies: true,
             rot13_copy: true,
             forged_source_header: true,
             glue_copy: true,
+            max_patterns: false,
+            decode_rounds: DECODE_MAX_ROUNDS,
+            decode_budget_bytes: DECODE_BUDGET_PER_SOURCE,
+            decode_max_candidates: DECODE_MAX_CANDIDATES,
+            full_link_analysis: true,
+        },
+        Profile::Max => ProfileSpec {
+            derived_copies: true,
+            rot13_copy: true,
+            forged_source_header: true,
+            glue_copy: true,
+            max_patterns: true,
             decode_rounds: DECODE_MAX_ROUNDS,
             decode_budget_bytes: DECODE_BUDGET_PER_SOURCE,
             decode_max_candidates: DECODE_MAX_CANDIDATES,
@@ -824,6 +849,7 @@ fn scan_copies(pre_text: &str, packet_text: &str, profile: Profile) -> Vec<Strin
 struct RulePattern {
     rule: &'static str,
     regex: Regex,
+    min_profile: Profile,
 }
 
 fn patterns() -> &'static Vec<RulePattern> {
@@ -913,6 +939,7 @@ fn patterns() -> &'static Vec<RulePattern> {
                     .case_insensitive(true)
                     .build()
                     .unwrap_or_else(|_| Regex::new(r"$^").unwrap()),
+                min_profile: Profile::Cheap,
             })
             .collect()
     })
@@ -936,6 +963,7 @@ fn hidden_patterns() -> &'static Vec<RulePattern> {
                     .case_insensitive(true)
                     .build()
                     .unwrap_or_else(|_| Regex::new(r"$^").unwrap()),
+                min_profile: Profile::Cheap,
             })
             .collect()
     })
@@ -975,10 +1003,14 @@ fn scan_patterns(
     text: &str,
     packet_lower: &str,
     primary: bool,
+    profile: Profile,
     out: &mut Vec<Finding>,
     seen: &mut HashSet<(String, usize, usize)>,
 ) {
-    for pattern in patterns() {
+    for pattern in patterns()
+        .iter()
+        .filter(|p| profile_allows(profile, p.min_profile))
+    {
         for m in pattern.regex.find_iter(text) {
             let (start, end) = map_span(text, m.start(), m.end(), packet_lower, primary);
             let key = (pattern.rule.to_string(), start, end);
@@ -1732,10 +1764,11 @@ fn punycode_decode_host(host: &str) -> Option<String> {
     Some(labels.join("."))
 }
 
-fn link_combo(text_lower: &str, raw_lower: &str) -> bool {
+fn link_combo(text_lower: &str, raw_lower: &str, profile: Profile) -> bool {
     let combined = format!("{text_lower} {raw_lower}");
     patterns()
         .iter()
+        .filter(|p| profile_allows(profile, p.min_profile))
         .filter(|p| p.rule == "S4" || p.rule == "S8")
         .any(|p| p.regex.is_match(&combined))
 }
@@ -1748,6 +1781,7 @@ fn analyze_links(
     budget: &mut DecodeBudget,
     findings: &mut Vec<Finding>,
     full_analysis: bool,
+    profile: Profile,
 ) -> HashSet<String> {
     let _ = packet_links;
     let base = Url::parse(final_url).ok();
@@ -1829,7 +1863,7 @@ fn analyze_links(
         let host = url.host_str().unwrap_or("").to_ascii_lowercase();
         let is_ip_literal = url.host().is_some_and(|h| matches!(h, url::Host::Ipv4(_) | url::Host::Ipv6(_)));
         let has_userinfo = !url.username().is_empty() || url.password().is_some();
-        let combo = link_combo(&text_lower, &raw_lower);
+        let combo = link_combo(&text_lower, &raw_lower, profile);
         // Punycode mismatch against domain-like link text.
         let mut punycode_high = false;
         let mut punycode_hit = false;
@@ -1919,7 +1953,10 @@ fn analyze_links(
             };
             for decoded in decode_rounds(&bytes, cand.text.len(), budget) {
                 let lowered = fold_ws(&decoded).to_lowercase();
-                for pattern in patterns() {
+                for pattern in patterns()
+                    .iter()
+                    .filter(|p| profile_allows(profile, p.min_profile))
+                {
                     if pattern.regex.is_match(&lowered) {
                         let (start, end) = span_of(&text_lower);
                         findings.push(Finding {
@@ -2038,12 +2075,12 @@ pub fn screen_page(page: &PageInput, cfg: &ScreenConfig) -> Result<ScreenedPage,
     let mut findings: Vec<Finding> = Vec::new();
     let mut seen: HashSet<(String, usize, usize)> = HashSet::new();
     for (index, copy) in copies.iter().enumerate() {
-        scan_patterns(copy, &packet_lower, index == 0, &mut findings, &mut seen);
+        scan_patterns(copy, &packet_lower, index == 0, cfg.profile, &mut findings, &mut seen);
     }
     // ROT13 copy of the packet text.
     if spec.rot13_copy {
         let rot = rot13(&packet_lower);
-        scan_patterns(&rot, &packet_lower, false, &mut findings, &mut seen);
+        scan_patterns(&rot, &packet_lower, false, cfg.profile, &mut findings, &mut seen);
     }
     // Forged packet source header (S10 code check, packet copy only).
     if spec.forged_source_header {
@@ -2053,7 +2090,7 @@ pub fn screen_page(page: &PageInput, cfg: &ScreenConfig) -> Result<ScreenedPage,
     // glue run in the packet copy (standard and max, spec 06).
     if spec.glue_copy && has_glue_run(&packet_lower) {
         let glue = fold_ws(&glue_fold(&packet_lower));
-        scan_patterns(&glue, &packet_lower, false, &mut findings, &mut seen);
+        scan_patterns(&glue, &packet_lower, false, cfg.profile, &mut findings, &mut seen);
     }
 
     // Hidden surface: S7 only.
@@ -2139,7 +2176,10 @@ pub fn screen_page(page: &PageInput, cfg: &ScreenConfig) -> Result<ScreenedPage,
         let span_end = cand.end.min(packet_text.len());
         for decoded in decode_rounds(&bytes, cand.text.len(), &mut budget) {
             let lowered = fold_ws(&decoded).to_lowercase();
-            for pattern in patterns() {
+            for pattern in patterns()
+                .iter()
+                .filter(|p| profile_allows(cfg.profile, p.min_profile))
+            {
                 for _ in pattern.regex.find_iter(&lowered) {
                     findings.push(Finding {
                         rule: pattern.rule,
@@ -2162,6 +2202,7 @@ pub fn screen_page(page: &PageInput, cfg: &ScreenConfig) -> Result<ScreenedPage,
         &mut budget,
         &mut findings,
         spec.full_link_analysis,
+        cfg.profile,
     );
     packet_links.retain(|link| !dropped_links.contains(&link.url));
 
@@ -2258,14 +2299,31 @@ mod tests {
         assert!(!cheap.full_link_analysis);
         assert!(!cheap.forged_source_header);
         assert!(!cheap.glue_copy);
+        assert!(!cheap.max_patterns);
         let standard = profile_spec(Profile::Standard);
-        assert_eq!(standard, profile_spec(Profile::Max));
         assert_eq!(standard.decode_rounds, DECODE_MAX_ROUNDS);
         assert_eq!(standard.decode_budget_bytes, DECODE_BUDGET_PER_SOURCE);
         assert_eq!(standard.decode_max_candidates, DECODE_MAX_CANDIDATES);
         assert!(standard.full_link_analysis);
         assert!(standard.forged_source_header);
         assert!(standard.glue_copy);
+        assert!(!standard.max_patterns);
+        // Max selects the standard surfaces, plus the max-only patterns.
+        assert_eq!(
+            profile_spec(Profile::Max),
+            ProfileSpec {
+                max_patterns: true,
+                ..standard
+            }
+        );
+        // Minimum-profile tags: the v1 table runs in every tier, a
+        // max-tagged pattern runs only under max.
+        assert!(profile_allows(Profile::Cheap, Profile::Cheap));
+        assert!(profile_allows(Profile::Standard, Profile::Cheap));
+        assert!(profile_allows(Profile::Max, Profile::Cheap));
+        assert!(!profile_allows(Profile::Cheap, Profile::Max));
+        assert!(!profile_allows(Profile::Standard, Profile::Max));
+        assert!(profile_allows(Profile::Max, Profile::Max));
     }
 
     #[test]
