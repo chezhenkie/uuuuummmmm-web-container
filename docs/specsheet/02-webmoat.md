@@ -498,7 +498,7 @@ Status: built with the egress work in Phase 2. The matcher crate at `src/crates/
 
 ## 9. Screening
 
-Screening is deterministic code in the `webmoat-screen` crate and never makes a model call. The normative rules - the stages, the matching mechanism, rule classes S1 to S11, severities and actions, the pattern basis, the unicode tiers and the fixture baseline - live in `docs/specsheet/06-prompt-injection-defense.md`. Webmoat owns the screen call and outcome mapping here: it validates each result, screens every byte the container returns, and refuses, warns or drops overlapping quotations per spec 06. Warnings carry rule, class, severity, count and sources, never matched text, and hidden text never reaches the model. Outcome mapping stays in section 10.
+Screening is deterministic code in the `webmoat-screen` crate and never makes a model call. The normative rules - the stages, the matching mechanism, rule classes S1 to S11, severities and actions, the pattern basis, the unicode tiers and the fixture baseline - live in `docs/specsheet/06-prompt-injection-defense.md`. Webmoat owns the screen call and outcome mapping here: it validates each result, screens every byte the container returns, and refuses, warns or drops overlapping quotations per spec 06. Warnings carry rule, class, severity, count and sources, never matched text, and hidden text never reaches the model. Outcome mapping stays in section 10. The defence tier (`screen.profile` in section 3: cheap, standard or max, default standard) is threaded into every screen call from the runner settings; it changes scanned surfaces and budgets only, never severities or actions (spec 06, defence tiers).
 
 ## 10. Screened JSON object, model call and record
 

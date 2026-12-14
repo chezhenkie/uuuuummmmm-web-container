@@ -33,7 +33,7 @@ The parts are numbered in reading order and cover one subject each. Section refe
 | [03-gatehouse.md](03-gatehouse.md) | gatehouse: root, lock and control endpoint, hashed client tokens and the token CLI, the MCP endpoint with `ask` and `result`, forwarding, task records and the result cache, quotas, status, and the stdio shim |
 | [04-firecrawl-container.md](04-firecrawl-container.md) | the container image: pinned base, Firecrawl, Node.js, Playwright, browsers, the two Playwright services, entrypoint, healthcheck, build and verification |
 | [05-browser-runtime.md](05-browser-runtime.md) | the browser runtime note: launch configuration, engine switch, sandbox flags, verification and troubleshooting |
-| [06-prompt-injection-defense.md](06-prompt-injection-defense.md) | prompt injection defense: screening stages, matching mechanism, rule classes S1 to S11, severities and actions, pattern basis, unicode tiers and fixture baseline |
+| [06-prompt-injection-defense.md](06-prompt-injection-defense.md) | prompt injection defense: screening stages, matching mechanism, rule classes S1 to S11, severities and actions, pattern basis, unicode tiers, defence tiers and fixture baseline |
 | [07-mcp-surface.md](07-mcp-surface.md) | MCP surface and agent guidance: what a client discovers, tool naming, the instructions field, guidance versus enforcement, and availability in each mode |
 
 ## Design rules
