@@ -121,7 +121,7 @@ Endpoint body:
 
 | block | rules |
 |---|---|
-| `spool` | `path` is the host parent of `in/` and `out/`; `perFileBytes` 1 to 64 MiB (1048576 to 67108864 bytes; no cross-check against the largest configured body is implemented) |
+| `spool` | `path` is the host parent of `in/` and `out/`; `perFileBytes` 1 to 64 MiB (1048576 to 67108864 bytes, and at least `task.maxBodyBytes` plus 4096 for the result JSON body) |
 | `egress.bind` | `host:port`; IPv4 or IPv6 literal or a name that resolves locally |
 | `egress.advertise` | `http://` prefix with no path, credentials or query; the container uses it as the proxy address; validation does not require or parse a port |
 | `egress.allowedSources` | 1 to 8 CIDRs; a source outside all of them is closed |
@@ -589,7 +589,7 @@ Caps, enforced by code after the model call:
 |---|---|
 | `answer` | 1200 characters |
 | `quotes` | 5, each 400 characters |
-| `sources` | one per ok page, up to `task.maxUrls` (1 to 10); `gatehouse` rejects a record with more than 8 sources |
+| `sources` | one per ok page, up to `task.maxUrls` (1 to 10); `gatehouse` rejects a record with more than 10 sources |
 | `warnings` | 32 entries |
 | `record` | 32768 bytes serialized |
 | `redirects` per source | 5 |

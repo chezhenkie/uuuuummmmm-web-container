@@ -4,6 +4,7 @@
 # render the local test page in both engines through the entrypoint
 # spool flow, write one PNG per engine, check the result envelopes,
 # then end the container through the end marker and expect exit 0.
+# Exit 0 pass, 1 check failed, 2 setup wrong.
 set -eu
 cd "$(dirname "$0")/.."
 REPO=$PWD
@@ -19,6 +20,15 @@ cleanup() {
   "$DOCKER" rm -f "$NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+
+if ! "$DOCKER" version >/dev/null 2>&1; then
+  echo "FAIL setup docker unreachable - start Docker Desktop first"
+  exit 2
+fi
+if ! "$DOCKER" image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "FAIL setup pinned image missing - build in container/ first"
+  exit 2
+fi
 
 task_deadline=$(date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
 batch_deadline=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%S.000Z)

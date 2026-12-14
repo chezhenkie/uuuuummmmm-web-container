@@ -187,6 +187,12 @@ fn range(field: &str, value: u64, min: u64, max: u64) -> Result<(), FieldError> 
     }
 }
 
+/// `spool.perFileBytes` must hold the largest configured body
+/// (`task.maxBodyBytes`) plus the result JSON body allowance.
+fn per_file_holds_largest_body(per_file_bytes: u64, max_body_bytes: u64) -> bool {
+    per_file_bytes >= max_body_bytes + 4096
+}
+
 pub fn validate(cfg: &WebmoatConfig) -> Result<(), FieldError> {
     if cfg.v != 1 {
         return Err(FieldError::new("v", format!("unknown config version {}", cfg.v)));
@@ -275,6 +281,12 @@ pub fn validate(cfg: &WebmoatConfig) -> Result<(), FieldError> {
     }
     if cfg.task.max_body_bytes > 16_777_216 {
         return Err(FieldError::new("task.maxBodyBytes", "value above 16777216"));
+    }
+    if !per_file_holds_largest_body(cfg.spool.per_file_bytes, cfg.task.max_body_bytes) {
+        return Err(FieldError::new(
+            "spool.perFileBytes",
+            "perFileBytes must hold the largest configured body plus the result JSON body",
+        ));
     }
     let endpoint_ok = cfg
         .model
@@ -400,5 +412,13 @@ mod tests {
         assert!(valid_cidr("127.0.0.1/32"));
         assert!(!valid_cidr("192.168.1.1/33"));
         assert!(!valid_cidr("example.com/24"));
+    }
+
+    #[test]
+    fn per_file_must_hold_largest_body() {
+        assert!(per_file_holds_largest_body(16_777_216, 8_388_608));
+        assert!(per_file_holds_largest_body(8_392_704, 8_388_608));
+        assert!(!per_file_holds_largest_body(8_388_608, 8_388_608));
+        assert!(!per_file_holds_largest_body(1_048_576, 8_388_608));
     }
 }

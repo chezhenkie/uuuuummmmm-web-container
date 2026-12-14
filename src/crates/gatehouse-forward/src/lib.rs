@@ -336,8 +336,8 @@ pub fn validate_record(record: &Value, task_id: &str, expected_client: &str) -> 
         .get("sources")
         .and_then(Value::as_array)
         .ok_or("record sources missing")?;
-    if sources.len() > 8 {
-        return Err("record sources over 8".to_string());
+    if sources.len() > 10 {
+        return Err("record sources over 10".to_string());
     }
     for s in sources {
         check_url(s.get("url").and_then(Value::as_str).ok_or("source url missing")?)?;
@@ -424,6 +424,13 @@ mod tests {
         let mut bad_outcome = record("local", "task-1");
         bad_outcome["outcome"] = json!("mystery");
         assert!(validate_record(&bad_outcome, "task-1", "local").is_err());
+        let src = record("local", "task-1")["sources"][0].clone();
+        let mut ten = record("local", "task-1");
+        ten["sources"] = Value::Array((0..10).map(|_| src.clone()).collect());
+        assert!(validate_record(&ten, "task-1", "local").is_ok());
+        let mut eleven = record("local", "task-1");
+        eleven["sources"] = Value::Array((0..11).map(|_| src.clone()).collect());
+        assert!(validate_record(&eleven, "task-1", "local").is_err());
     }
 
     /// One-shot scripted HTTP server: each queued reply answers one

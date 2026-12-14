@@ -25,14 +25,18 @@ foreach ($candidate in $candidates) {
     break
   }
 }
-if (-not $dockerExe) {
+if (-not $dockerExe -and $Check -ne "screen-fixtures") {
   Write-Host "FAIL setup no Docker binary found; set DOCKER_EXE to its full path"
   exit 2
 }
 
 $wslRoot = ConvertTo-WslPath $root
-$wslDocker = ConvertTo-WslPath $dockerExe
-$linuxCmd = "DOCKER='$wslDocker' bash '$wslRoot/e2e-smoke-tests/run-linux.sh'"
+$linuxCmd = if ($dockerExe) {
+  $wslDocker = ConvertTo-WslPath $dockerExe
+  "DOCKER='$wslDocker' bash '$wslRoot/e2e-smoke-tests/run-linux.sh'"
+} else {
+  "bash '$wslRoot/e2e-smoke-tests/run-linux.sh'"
+}
 if ($Check) { $linuxCmd += " '$Check'" }
 & wsl -- bash -c $linuxCmd
 exit $LASTEXITCODE
