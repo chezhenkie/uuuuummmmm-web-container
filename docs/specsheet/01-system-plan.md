@@ -84,7 +84,7 @@ Firecrawl is the container's crawler. It includes Playwright and runs ungoogled 
 
 The image is specified in `docs/specsheet/04-firecrawl-container.md`.
 
-The test suite runs a fixture backend that returns recorded pages; it never enters the shipped image.
+The container smokes serve a local test page from `e2e-smoke-tests/`; no test page server is built into the shipped image.
 
 Firecrawl returns the rendered HTML; webmoat screens it.
 
@@ -263,5 +263,5 @@ The installer writes its bridge definitions under each app root's `bridge/` dire
 
 The deferred items are recorded with the responsible project named in PHASE-0-DISCUSSION.md step 8: the gate decision is settled bridge-side (fixed allow list by lane target project, no web-side gate code) and the hash field pin has since settled bridge-side (`bodyHash`, BLAKE3), shipped on the loopback hop as a head field (spec 02 section 13) with keying, stream shape and file attachment still open bridge-side;
 screen severities stay at v1 until a broader corpus changes them with a new baseline, quota values stay at the spec defaults (kept through the Phase 5 check run, unchanged) and parallel pages wait on further measurements, service trimming measured and landed in spec 04 and the three image proofs from the Phase 3 build and the Docker rebuild, and a multi-user service token stays open here with loopback same-user authentication in v1.
-Names, install layout, the crate split, the common process shape, the two contracts, the container interface, supervision and bridge-facing work and the build sequence are decided in PHASE-0-DISCUSSION.md steps 1 to 9, Phase 0 is closed, and the decisions are integrated into specs 01 to 06. `docs/specsheet/04-firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the container smoke writes PNGs.
-The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `02-webmoat.md`, `03-gatehouse.md` and `06-prompt-injection-defense.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md`; bridge spec 10 is the relay control line only and adds no route to this group of programs.
+Names, install layout, the crate split, the common process shape, the two contracts, the container interface, supervision and bridge-facing work and the build sequence are decided in PHASE-0-DISCUSSION.md steps 1 to 9, Phase 0 is closed, and the decisions are integrated into specs 01 to 06; `07-mcp-surface.md` carries the MCP surface and agent guidance. `docs/specsheet/04-firecrawl-container.md` settles the image, its capture settings and its healthcheck. The runtime captures no screenshots; only the container smoke writes PNGs.
+The service-level decisions are in `AGENT-NOTES-WEBCONTAINER.md`, and the service internals are in `02-webmoat.md`, `03-gatehouse.md` and `06-prompt-injection-defense.md`. The bridge interfaces are `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md`; bridge spec 10 is the relay control line only and adds no route to this group of programs, and bridge spec 11 carries the `bodyHash` pin and carrier that specs 02 and 03 ship.

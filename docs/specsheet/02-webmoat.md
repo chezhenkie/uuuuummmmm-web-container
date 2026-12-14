@@ -2,7 +2,7 @@
 
 Status: design specification. Phase 1 startup commands and lock and endpoint handling is built (root, lock, endpoint, strict config, status, stop, ensure, installer) and Phase 2 is built (receiving task submissions, queue and batches, spool, standalone container lifecycle, egress protocol with the operator blocklist, screen per spec 06, model call and record); the Phase 3 container image is built per spec 04 under Docker and the Phase 5 end-to-end smoke gate passes under Docker; the bridged line client is built fake-first in Phase 6. This document is the normative home for webmoat's behaviour.
 `01-system-plan.md` remains the authority for the zones and for who runs the egress listener, and `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions.
-The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
+The bridge interface is `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md` for the definitions, `04-readiness-and-lifecycle.md` for identity and exit classification, and `06-web-stack.md` for the lifecycle. Bridge spec 11 carries the `bodyHash` pin and carrier that section 13 ships on loopback. Bridge spec 10 is the relay control line only and adds no webmoat route: the bridge calls no webmoat `/v1` route and reads no webmoat control token.
 
 ## 1. Place in the group of programs
 

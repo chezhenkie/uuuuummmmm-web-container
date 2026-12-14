@@ -498,7 +498,7 @@
 
       <rect class="card" x="540" y="300" width="220" height="70" rx="6"/>
       <text class="t" x="556" y="326">webmoat</text>
-      <text class="d" x="556" y="344">on demand, stops when idle</text>
+      <text class="d" x="556" y="344">on demand, stops at group TTL</text>
       <text class="d" x="556" y="359">batch, egress, model</text>
 
       <rect class="card" x="790" y="300" width="220" height="70" rx="6"/>
@@ -641,7 +641,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
           <td style="padding:8px 10px 8px 0">external, optional</td>
-          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task. Decides allow or forbid for the webmoat container before webmoat starts, settled as a fixed allow list keyed by the lane target project. Leases two capacity-1 toolchain slots and the host Firefox and ungoogled Chromium; <code>gatehouse</code> gets no Docker socket. Relay 0.7.9 lane and <code>frontAsleep</code> are live relay-side and never enter this stack.</td>
+          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task. Decides allow or forbid for the webmoat container before webmoat starts, settled as a fixed allow list keyed by the lane target project. Leases two capacity-1 toolchain slots and the host Firefox and ungoogled Chromium; <code>gatehouse</code> gets no Docker socket. Relay 0.7.11 lane, <code>bodyHash</code> carriers and <code>frontAsleep</code> are live relay-side and never enter this stack.</td>
         </tr>
       </tbody>
     </table>
@@ -651,7 +651,7 @@
     <div class="head">
       <h2>the code</h2>
     </div>
-    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-types</code> is the contract: the task JSON body and record types both sides must read the same way.</p>
+    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-types</code> holds the shared response envelope, lock and endpoint types both sides read the same way; <code>webstack-hash</code> holds the <code>bodyHash</code> digest and verify used on the loopback hop.</p>
     <p><code>webmoat-screen</code> is separate because screening stays deterministic and never calls a model.</p>
   </section>
 
@@ -659,9 +659,9 @@
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hash hooks sit in the spool read and write loops, the egress copy loop and the buffered task and record handlers, with no JSON hash fields until the bridge's hash field pin settles; the container holds no hasher webmoat trusts.
+    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Traffic-integrity hashing ships on the loopback hop as <code>bodyHash</code> head fields over the exact transferred bytes (<code>webstack-hash</code>, BLAKE3), verified before parsing on both ends; the spool loops, egress copy loop and container side carry no hash field, and keying, stream and file-attachment forms stay open bridge-side.
     Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
-    <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-types and webstack-definition crates, the webmoat feature crates, and the gatehouse feature crates">
+    <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-types, webstack-definition and webstack-hash crates, the webmoat feature crates, and the gatehouse feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -737,21 +737,25 @@
       <rect class="tag" x="32" y="374" width="180" height="26" rx="3"/>
       <text class="side" x="44" y="392">shared   lib</text>
 
-      <rect class="card" x="40" y="420" width="230" height="56" rx="3"/>
+      <rect class="card" x="40" y="420" width="185" height="56" rx="3"/>
       <text class="t" x="56" y="442">webstack-core</text>
       <text class="d" x="56" y="460">root, log, secret, time</text>
 
-      <rect class="card" x="290" y="420" width="230" height="56" rx="3"/>
-      <text class="t" x="306" y="442">webstack-control</text>
-      <text class="d" x="306" y="460">lock, endpoint, installer</text>
+      <rect class="card" x="233" y="420" width="185" height="56" rx="3"/>
+      <text class="t" x="249" y="442">webstack-control</text>
+      <text class="d" x="249" y="460">lock, endpoint, installer</text>
 
-      <rect class="focus" x="540" y="420" width="200" height="56" rx="3"/>
-      <text class="t" x="556" y="442">webstack-types</text>
-      <text class="d" x="556" y="460">task body, record</text>
+      <rect class="focus" x="426" y="420" width="185" height="56" rx="3"/>
+      <text class="t" x="442" y="442">webstack-types</text>
+      <text class="d" x="442" y="460">envelope, lock, endpoint</text>
 
-      <rect class="card" x="760" y="420" width="240" height="56" rx="3"/>
-      <text class="t" x="776" y="442">webstack-definition</text>
-      <text class="d" x="776" y="460">bridge and Firecrawl container</text>
+      <rect class="card" x="619" y="420" width="185" height="56" rx="3"/>
+      <text class="t" x="635" y="442">webstack-definition</text>
+      <text class="d" x="635" y="460">bridge and container</text>
+
+      <rect class="card" x="812" y="420" width="185" height="56" rx="3"/>
+      <text class="t" x="828" y="442">webstack-hash</text>
+      <text class="d" x="828" y="460">bodyHash, BLAKE3 verify</text>
 
       <line class="arrow" x1="556" y1="95" x2="504" y2="95" marker-end="url(#crateHead)"/>
       <text class="cap" x="510" y="85">task JSON</text>
