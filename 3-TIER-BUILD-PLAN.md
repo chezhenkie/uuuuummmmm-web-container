@@ -52,6 +52,8 @@ Make the profile selectable by the operator and nothing else:
 
 Evidence: `cargo test --workspace` green (config and runner tests included); `cargo check --tests --target x86_64-pc-windows-gnu` green; docs check passes; a scratch-root install-and-run shows standard behaviour from a config without the section and cheap behaviour (fixture-proven shapes only) with it set.
 
+Phase 2 is built: the `screen` config section carries `profile` (serde default `standard` on the section, so pre-tier configs load unchanged; the installer template ships `standard` explicitly), validation rejects any other value naming `screen.profile`, and unknown keys inside the section are rejected like everywhere. The runner settings snapshot carries the parsed profile into every screen call. `screen` joined the reload structural set (spool, egress, container, logging), so a profile change at reload answers restart-required and the tier applies on restart exactly as spec 02 section 3 states. Evidence as stated above, plus config unit tests (missing section defaults standard, each value validates, unknown value names the field) and process-test template assertions; scratch-root proof by install plus `check`: template config ok, section-removed config ok, cheap ok, luxe exits 2 with `FAIL screen.profile: unknown screen profile luxe`. Cheap screening behaviour at process level is the crate-level evidence from phase 1; no new shapes are claimed here.
+
 ## Phase 3: standard additions (the recalibration)
 
 Raise standard above today's floor with only the gated and code-only wins. Each item is a spec 06 text change plus code plus its promoted fixture, landed and committed as one phase with sub-commits per item preferred:

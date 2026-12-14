@@ -326,6 +326,10 @@ fn task_admission_and_container_start_failure() {
     // port so this test can run beside the process-form test.
     let mut text = std::fs::read_to_string(&config).expect("config");
     assert!(text.contains("\"clients\": {}"), "template clients row missing");
+    assert!(
+        text.contains("\"profile\": \"standard\""),
+        "template screen profile row missing"
+    );
     text = text.replace(
         "\"clients\": {}",
         "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
@@ -593,6 +597,10 @@ fn body_hash_carrier_verifies_and_fails_closed() {
     assert!(install.status.success(), "install failed: {install:?}");
     let mut text = std::fs::read_to_string(&config).expect("config");
     assert!(text.contains("\"clients\": {}"), "template clients row missing");
+    assert!(
+        text.contains("\"profile\": \"standard\""),
+        "template screen profile row missing"
+    );
     text = text.replace(
         "\"clients\": {}",
         "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",

@@ -578,6 +578,7 @@ fn template_config() -> String {
             "maxInputChars": 24000,
         },
         "container": {"definition": "bridge/webmoat-container.json", "memoryMiB": 4096},
+        "screen": {"profile": "standard"},
         "logging": {"file": "webmoat.log", "maxBytes": 5242880},
     });
     format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())

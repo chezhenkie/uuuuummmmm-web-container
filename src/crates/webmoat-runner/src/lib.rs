@@ -22,6 +22,7 @@ use webmoat_intake::TaskSpec;
 use webmoat_model::{ModelErrorKind, ModelSettings};
 use webmoat_queue::{BatchTask, Queue};
 use webmoat_screen::{HiddenInput, PageInput, ScreenError, ScreenedPage};
+pub use webmoat_screen::Profile;
 use webmoat_bridge::{BridgeClient, LineError};
 use webstack_core::{format_iso, now_iso, now_ms, random_hex, Logger};
 
@@ -47,6 +48,7 @@ pub struct RunnerSettings {
     pub model: ModelSettings,
     pub model_key: Option<String>,
     pub max_input_chars: usize,
+    pub screen_profile: Profile,
     pub blocklist: Arc<Blocklist>,
 }
 
@@ -1358,7 +1360,7 @@ async fn build_record<R: ContainerRuntime>(
             &input,
             &webmoat_screen::ScreenConfig {
                 client_hosts: hosts.clone(),
-                profile: webmoat_screen::Profile::Standard,
+                profile: settings.screen_profile,
             },
         ) {
             Ok(s) => screened.push(s),
@@ -1953,6 +1955,7 @@ mod tests {
                 },
                 model_key: model_key_owned.clone(),
                 max_input_chars: 24_000,
+                screen_profile: Profile::Standard,
                 blocklist: Arc::new(Blocklist::new()),
             })
         };
@@ -2150,6 +2153,7 @@ mod tests {
                 },
                 model_key: None,
                 max_input_chars: 24_000,
+                screen_profile: Profile::Standard,
                 blocklist: Arc::new(Blocklist::new()),
             }
         });
@@ -2287,6 +2291,7 @@ mod tests {
                 },
                 model_key: Some("test-key".to_string()),
                 max_input_chars: 24_000,
+                screen_profile: Profile::Standard,
                 blocklist: Arc::new(Blocklist::new()),
             })
         };

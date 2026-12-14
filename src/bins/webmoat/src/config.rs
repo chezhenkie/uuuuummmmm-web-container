@@ -23,6 +23,8 @@ pub struct WebmoatConfig {
     pub task: TaskCfg,
     pub model: ModelCfg,
     pub container: ContainerCfg,
+    #[serde(default)]
+    pub screen: ScreenCfg,
     pub logging: LoggingCfg,
 }
 
@@ -119,6 +121,23 @@ pub struct ContainerCfg {
     pub memory_mib: u64,
 }
 
+/// Screen defence tier selection (spec 06, defence tiers). The
+/// section is optional in existing configs and defaults to the
+/// standard profile, so a pre-tier config loads unchanged. Values
+/// are the canonical lowercase profile names the screen crate parses.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ScreenCfg {
+    #[serde(default = "d_profile")]
+    pub profile: String,
+}
+
+impl Default for ScreenCfg {
+    fn default() -> Self {
+        Self { profile: d_profile() }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LoggingCfg {
@@ -146,6 +165,7 @@ fn d_model_ms() -> u64 { 30_000 }
 fn d_tokens() -> u64 { 700 }
 fn d_input_chars() -> u64 { 24_000 }
 fn d_log_bytes() -> u64 { 5_242_880 }
+fn d_profile() -> String { "standard".to_string() }
 
 impl WebmoatConfig {
     pub fn spool_abs(&self, root: &Path) -> PathBuf {
@@ -316,6 +336,15 @@ pub fn validate(cfg: &WebmoatConfig) -> Result<(), FieldError> {
         return Err(FieldError::new("container.definition", "path must not be empty"));
     }
     range("container.memoryMiB", cfg.container.memory_mib, 512, 16_384)?;
+    if !matches!(cfg.screen.profile.as_str(), "cheap" | "standard" | "max") {
+        return Err(FieldError::new(
+            "screen.profile",
+            format!(
+                "unknown screen profile {}: want cheap, standard or max",
+                cfg.screen.profile
+            ),
+        ));
+    }
     if cfg.logging.file.trim().is_empty() {
         return Err(FieldError::new("logging.file", "path must not be empty"));
     }
@@ -412,6 +441,34 @@ mod tests {
         assert!(valid_cidr("127.0.0.1/32"));
         assert!(!valid_cidr("192.168.1.1/33"));
         assert!(!valid_cidr("example.com/24"));
+    }
+
+    #[test]
+    fn screen_profile_defaults_and_validates() {
+        // Missing section (pre-tier config shape) defaults to standard.
+        let mut text = crate::template_config();
+        let mut value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        value.as_object_mut().unwrap().remove("screen");
+        text = value.to_string();
+        let cfg: WebmoatConfig = serde_json::from_str(&text).unwrap();
+        assert_eq!(cfg.screen.profile, "standard");
+        assert!(validate(&cfg).is_ok(), "template without screen must validate");
+        // Every canonical value validates; anything else names the field.
+        for good in ["cheap", "standard", "max"] {
+            let mut cfg = cfg.clone();
+            cfg.screen.profile = good.to_string();
+            assert!(validate(&cfg).is_ok(), "{good} must validate");
+        }
+        let mut bad = cfg.clone();
+        bad.screen.profile = "luxe".to_string();
+        let err = validate(&bad).unwrap_err();
+        assert_eq!(err.field, "screen.profile");
+        // Unknown keys inside the section are rejected like everywhere.
+        assert!(serde_json::from_str::<ScreenCfg>(r#"{"profile":"cheap","bogus":1}"#).is_err());
+        assert_eq!(
+            serde_json::from_str::<ScreenCfg>(r#"{}"#).unwrap().profile,
+            "standard"
+        );
     }
 
     #[test]

@@ -266,6 +266,8 @@ pub async fn run_main(
             },
             model_key: provider_state.model_key.read().unwrap().clone(),
             max_input_chars: cfg.model.max_input_chars as usize,
+            screen_profile: webmoat_runner::Profile::parse(&cfg.screen.profile)
+                .unwrap_or(webmoat_runner::Profile::Standard),
             blocklist: provider_state.blocklist.read().unwrap().clone(),
         }
     });
@@ -493,6 +495,7 @@ async fn handle_reload(
             "spool": serde_json::to_value(&c.spool).unwrap_or(Value::Null),
             "egress": serde_json::to_value(&c.egress).unwrap_or(Value::Null),
             "container": serde_json::to_value(&c.container).unwrap_or(Value::Null),
+            "screen": serde_json::to_value(&c.screen).unwrap_or(Value::Null),
             "logging": serde_json::to_value(&c.logging).unwrap_or(Value::Null),
         })
     };
