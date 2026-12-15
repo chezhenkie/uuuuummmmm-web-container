@@ -1,0 +1,299 @@
+name: container
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Runner disk and docker
+        run: |
+          set -eu
+          df -h /
+          docker version --format '{{.Server.Version}}'
+          docker buildx version
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /usr/local/share/chromium || true
+          sudo apt-get clean
+          df -h /
+
+      - name: P17 build preflight and pin negative tests
+        run: |
+          set -eu
+          tmp=$(mktemp -d)
+          cp -a container "$tmp/container"
+          cd "$tmp/container"
+          mkdir -p "$tmp/bin"
+          cat > "$tmp/bin/df" <<'EOF'
+          #!/bin/sh
+          echo "Filesystem 1K-blocks Used Available Use% Mounted on"
+          echo "fake 1000 0 100 90% /"
+          EOF
+          chmod +x "$tmp/bin/df"
+          set +e
+          out=$(PATH="$tmp/bin:$PATH" DOCKER=docker bash build.sh 2>&1)
+          code=$?
+          set -e
+          test "$code" -eq 2
+          printf '%s\n' "$out" | grep -q "free disk space 100 KiB"
+          echo "PASS preflight under 10 GiB refuses"
+          cp build.lock build.lock.orig
+          grep -v '^FIREFOX_SHA256=' build.lock.orig > build.lock
+          set +e
+          out=$(DOCKER=docker bash build.sh 2>&1)
+          code=$?
+          set -e
+          test "$code" -eq 2
+          printf '%s\n' "$out" | grep -q "missing pin FIREFOX_SHA256"
+          mv build.lock.orig build.lock
+          echo "PASS missing pin refuses"
+          cp Containerfile Containerfile.orig
+          sed -i 's/^ARG UBUNTU_IMAGE=.*/ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:changed/' Containerfile
+          set +e
+          out=$(DOCKER=docker bash build.sh 2>&1)
+          code=$?
+          set -e
+          test "$code" -eq 2
+          printf '%s\n' "$out" | grep -q "Containerfile UBUNTU_IMAGE default differs"
+          mv Containerfile.orig Containerfile
+          echo "PASS UBUNTU_IMAGE mismatch refuses"
+
+      - name: P17 strict patch dry-run
+        run: |
+          set -eu
+          . container/build.lock
+          tmp=$(mktemp -d)
+          curl -fsSL --connect-timeout 15 --max-time 600 -o "$tmp/engine.tar.gz" "https://github.com/firecrawl/firecrawl/archive/refs/tags/${ENGINE_VERSION}.tar.gz"
+          echo "${ENGINE_SHA256}  $tmp/engine.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp/engine.tar.gz" -C "$tmp"
+          srcdir=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          cd "$srcdir"
+          out=$(patch -p1 --dry-run --fuzz=0 < "$GITHUB_WORKSPACE/container/patches/playwright-service.patch")
+          printf '%s\n' "$out"
+          if printf '%s\n' "$out" | grep -qiE 'offset|fuzz|fail'; then
+            echo "FAIL strict patch reported offset, fuzz or failure"
+            exit 1
+          fi
+          echo "PASS strict patch dry-run"
+
+      - name: Build image first time
+        run: |
+          set -eu
+          if ! DOCKER=docker bash container/build.sh > "$RUNNER_TEMP/build1.log" 2>&1; then
+            cat "$RUNNER_TEMP/build1.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build1.log"
+          id1=$(sed -n 's/^IMAGE_ID=//p' "$RUNNER_TEMP/build1.log")
+          test -n "$id1"
+          echo "FIRST_IMAGE_ID=$id1" >> "$GITHUB_ENV"
+
+      - name: Clean between reproducibility builds
+        run: |
+          set -eu
+          docker image rm webmoat-container:0.1.0
+          docker builder prune -af
+          docker system df
+          df -h /
+
+      - name: Build image second time and compare digest
+        run: |
+          set -eu
+          if ! DOCKER=docker bash container/build.sh > "$RUNNER_TEMP/build2.log" 2>&1; then
+            cat "$RUNNER_TEMP/build2.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build2.log"
+          id2=$(sed -n 's/^IMAGE_ID=//p' "$RUNNER_TEMP/build2.log")
+          test -n "$id2"
+          if [ "$id2" != "$FIRST_IMAGE_ID" ]; then
+            echo "FAIL digest differs: $FIRST_IMAGE_ID vs $id2"
+            exit 1
+          fi
+          echo "PASS two builds one digest $id2"
+          echo "IMAGE_ID=$id2" >> "$GITHUB_ENV"
+
+      - name: P17 built image pins and P18 image metadata
+        run: |
+          set -eu
+          echo "IMAGE_ID=$IMAGE_ID"
+          docker image inspect --format '{{.Id}} {{.Size}} {{index .Config.Labels "org.opencontainers.image.title"}}' webmoat-container:0.1.0
+          title=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.title"}}' webmoat-container:0.1.0)
+          test "$title" = "webmoat-container"
+          desc=$(docker run --rm --entrypoint node webmoat-container:0.1.0 -p "require('/opt/entrypoint/package.json').description")
+          echo "entrypoint description: $desc"
+          if printf '%s' "$desc" | grep -Eqi 'firecrawl|spec [0-9]'; then
+            echo "FAIL entrypoint description names the engine or spec number"
+            exit 1
+          fi
+          cheerio=$(docker run --rm --entrypoint node webmoat-container:0.1.0 -p "require('/opt/entrypoint/node_modules/cheerio/package.json').version")
+          want=$(sed -n 's/^CHEERIO_VERSION=//p' container/build.lock)
+          test "$cheerio" = "$want"
+          echo "PASS installed cheerio $cheerio matches CHEERIO_VERSION"
+          echo "PASS image metadata generic"
+
+      - name: Container smoke
+        run: |
+          set -eu
+          mkdir -p scratch
+          IMAGE=webmoat-container:0.1.0 DOCKER=docker bash e2e-smoke-tests/container-smoke.sh
+
+      - name: Container contract
+        run: |
+          set -eu
+          mkdir -p scratch
+          IMAGE=webmoat-container:0.1.0 DOCKER=docker bash e2e-smoke-tests/container-contract.sh
+
+      - name: P15 non-root processes and browser sandboxes
+        run: |
+          set -eu
+          mkdir -p scratch/p15/in scratch/p15/out scratch/p15/test
+          cat > scratch/p15/test/slow.mjs <<'EOF'
+          import { createServer } from 'node:http';
+          createServer((req, res) => {
+            if (req.url === '/test.html') {
+              res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+              res.end('ok');
+              return;
+            }
+            setTimeout(() => {
+              res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+              res.end('<!doctype html><title>ok</title><p>slow</p>');
+            }, 8000);
+          }).listen(8099, '127.0.0.1');
+          EOF
+          WORK=$PWD/scratch/p15
+          NAME=webmoat-p15
+          cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name "$NAME" \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --dns=127.0.0.1 \
+            --mount "type=bind,src=$WORK/in,dst=/spool/in,readonly" \
+            --mount "type=bind,src=$WORK/out,dst=/spool/out" \
+            --mount "type=bind,src=$WORK/test,dst=/p15-test,readonly" \
+            --mount "type=bind,src=$PWD/e2e-smoke-tests/smoke,dst=/smoke-test,readonly" \
+            --tmpfs /run:exec --tmpfs /tmp:exec \
+            --env NO_PROXY=localhost,127.0.0.1 --env no_proxy=localhost,127.0.0.1 \
+            webmoat-container:0.1.0 >/dev/null
+          docker exec -d -u 10001:10001 "$NAME" node /p15-test/slow.mjs
+          docker exec "$NAME" node /smoke-test/wait-test.mjs
+          deadline=$(date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
+          batch_deadline=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
+          printf '{"v":1,"batchId":"b-p15","tag":"p15-tag-0123456789abcdef0123","deadlineAt":"%s","maxTasks":2,"perFileBytes":16777216}\n' "$batch_deadline" > "$WORK/in/batch.json"
+          for engine in chromium firefox; do
+            printf '{"v":1,"taskId":"p15-%s","query":"p15","urls":["http://127.0.0.1:8099/slow.html"],"engine":"%s","deadlineAt":"%s","maxBytes":4194304}\n' "$engine" "$engine" "$deadline" > "$WORK/in/p15-$engine.json"
+          done
+          docker exec "$NAME" sh -c 'grep -q -- "--no-sandbox" /opt/playwright-service/dist/api.js && exit 1; grep -q "security.sandbox.content.level" /opt/playwright-service/dist/api.js && exit 1; exit 0'
+          echo "PASS browser sandbox overrides absent from installed service"
+          seen_chrome=0
+          seen_firefox=0
+          top=""
+          : > "$RUNNER_TEMP/p15-top.log"
+          for _ in $(seq 1 180); do
+            top=$(docker top "$NAME" -eo uid,pid,args 2>/dev/null || true)
+            printf '%s\n' "$top" >> "$RUNNER_TEMP/p15-top.log"
+            if printf '%s\n' "$top" | grep -q '/opt/ungoogled-chromium/chrome'; then seen_chrome=1; fi
+            if printf '%s\n' "$top" | grep -qi 'firefox'; then seen_firefox=1; fi
+            if [ "$seen_chrome" -eq 1 ] && [ "$seen_firefox" -eq 1 ]; then break; fi
+            sleep 0.5
+          done
+          test "$seen_chrome" -eq 1
+          test "$seen_firefox" -eq 1
+          echo "PASS observed chromium and firefox processes"
+          if awk '$1 == "0" && ($0 ~ /node/ || $0 ~ /chrome/ || $0 ~ /firefox/) { print; bad=1 } END { exit bad ? 1 : 0 }' "$RUNNER_TEMP/p15-top.log"; then
+            echo "PASS no service or browser process runs as root"
+          else
+            echo "FAIL root-owned node or browser process"
+            exit 1
+          fi
+          printf '%s\n' "$top" | awk '$1 == "10001"' | head -n 20
+          entry=$(printf '%s\n' "$top" | awk '$1 == "10001" && $0 ~ /entrypoint\.mjs/' | wc -l)
+          services=$(printf '%s\n' "$top" | awk '$1 == "10001" && $0 ~ /dist\/api\.js/' | wc -l)
+          test "$entry" -ge 1
+          test "$services" -ge 2
+          echo "PASS entrypoint and both services run as uid 10001"
+          : > "$WORK/in/end"
+          for _ in $(seq 1 30); do
+            state=$(docker inspect --format '{{.State.Status}}' "$NAME" 2>/dev/null || echo missing)
+            [ "$state" = "exited" ] && break
+            sleep 1
+          done
+          code=$(docker inspect --format '{{.State.ExitCode}}' "$NAME" 2>/dev/null || echo missing)
+          test "$code" = "0"
+          echo "PASS non-root container exited 0 on end marker"
+
+      - name: P16 exit code propagation and startup failure
+        run: |
+          set -eu
+          mkdir -p scratch/p16/empty-in scratch/p16/bad-in scratch/p16/fail-in scratch/p16/out
+          printf '{"tag":"broken' > scratch/p16/bad-in/batch.json
+          batch_deadline=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
+          printf '{"v":1,"batchId":"b-p16","tag":"p16-tag-0123456789abcdef0123","deadlineAt":"%s","maxTasks":1,"perFileBytes":16777216}\n' "$batch_deadline" > scratch/p16/fail-in/batch.json
+          cat > scratch/p16/fail-run <<'EOF'
+          #!/bin/sh
+          echo "forced failing test service" >&2
+          exit 1
+          EOF
+          chmod +x scratch/p16/fail-run
+          cat > scratch/p16/finish-test.sh <<'EOF'
+          #!/bin/sh
+          set -eu
+          mkdir -p /run/s6/basedir/bin
+          cat > /run/s6/basedir/bin/halt <<'INNER'
+          #!/bin/sh
+          echo "halt-called $(cat /run/s6-linux-init-container-results/exitcode 2>/dev/null || echo none)"
+          exit 0
+          INNER
+          chmod +x /run/s6/basedir/bin/halt
+          out=$(/bin/sh /etc/s6-overlay/s6-rc.d/entrypoint/finish 3)
+          echo "finish3=$out"
+          printf '%s' "$out" | grep -q "halt-called 3"
+          rm -rf /run/s6-linux-init-container-results
+          out=$(/bin/sh /etc/s6-overlay/s6-rc.d/entrypoint/finish 256 15)
+          echo "finish_signal=$out"
+          printf '%s' "$out" | grep -q "halt-called 143"
+          echo "PASS finish args propagate exit code"
+          EOF
+          docker run --rm --entrypoint sh --tmpfs /run:exec \
+            --mount "type=bind,src=$PWD/scratch/p16/finish-test.sh,dst=/finish-test.sh,readonly" \
+            webmoat-container:0.1.0 /finish-test.sh
+          run_case() {
+            name=$1
+            in=$2
+            shift 2
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            docker run -d --name "$name" \
+              --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --dns=127.0.0.1 \
+              --mount "type=bind,src=$PWD/$in,dst=/spool/in,readonly" \
+              --mount "type=bind,src=$PWD/scratch/p16/out,dst=/spool/out" \
+              --tmpfs /run:exec --tmpfs /tmp:exec \
+              --env NO_PROXY=localhost,127.0.0.1 --env no_proxy=localhost,127.0.0.1 \
+              "$@" webmoat-container:0.1.0 >/dev/null
+            for _ in $(seq 1 60); do
+              state=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$name" 2>/dev/null || echo missing)
+              case "$state" in
+                exited\ *) break ;;
+              esac
+              sleep 1
+            done
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            printf '%s' "$state"
+          }
+          state=$(run_case p16-missing scratch/p16/empty-in)
+          echo "missing batch: $state"
+          test "$state" = "exited 3"
+          state=$(run_case p16-malformed scratch/p16/bad-in)
+          echo "malformed batch: $state"
+          test "$state" = "exited 3"
+          state=$(run_case p16-failing scratch/p16/fail-in --mount "type=bind,src=$PWD/scratch/p16/fail-run,dst=/etc/s6-overlay/s6-rc.d/playwright-firefox/run,readonly")
+          echo "failing service: $state"
+          test "$state" = "exited 3"
+          echo "PASS P16 startup failures exit 3"
