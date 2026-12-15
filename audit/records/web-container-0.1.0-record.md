@@ -1,6 +1,6 @@
 # Audit record: web-container 0.1.0
 
-Status: open (step 0 pre-prep complete; step 1 code-first pass complete; step 2 document cross-check complete; step 3 triage run complete, awaiting owner acceptance and phase go-ahead; plan audit/audit-web-container-0.1.0-plan.md).
+Status: open (step 0 pre-prep complete; step 1 code-first pass complete; step 2 document cross-check complete; step 3 triage run complete; owner accepted plan audit/audit-web-container-0.1.0-plan.md and named phase 1 P01-P19 on 2026-12-15; step 4 not started).
 Authority: `audit/audit-process-manual.md`.
 
 ## Scope
