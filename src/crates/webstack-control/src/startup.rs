@@ -139,10 +139,11 @@ fn remove_windows(binary: &str, root: &Path, config: &Path) -> Result<(), i32> {
     let arg = windows_task_argument(config);
     let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
     let script = format!(
-        "$t = Get-ScheduledTask -TaskName {name} -ErrorAction SilentlyContinue; \
+        "$t = $null; try {{ $t = Get-ScheduledTask -TaskName {name} -ErrorAction Stop }} \
+         catch {{ if ($_.CategoryInfo.Category -ne 'ObjectNotFound') {{ throw }} }}; \
          if ($null -ne $t) {{ foreach ($a in $t.Actions) {{ \
            if ($a.Execute -eq {exe} -and $a.Arguments -eq {arg}) {{ Write-Output 'match' }} \
-         }} }}",
+         }} }}; exit 0",
         name = lit(&task_name),
         exe = lit(&exe_s),
         arg = lit(&arg),
