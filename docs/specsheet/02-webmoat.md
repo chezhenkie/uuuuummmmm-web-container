@@ -68,7 +68,7 @@ Endpoint body:
 ```
 
 - Bound on `127.0.0.1:0`, port assigned by the OS. The token is 32 lowercase hex from OS randomness, fresh per process, never logged and never placed in argv.
-- Written `0600` after the bind, replaced atomically on every start, removed on clean exit. Stop, reload and cancel verify the endpoint pid against a live lock pid before sending; the plain `status` snapshot fetch is a single attempt gated on the endpoint file being present, with no pid-liveness check and no re-read on a 401.
+- Written `0600` after the bind, replaced atomically on every start, removed on clean exit. Stop and reload verify the endpoint pid against a live lock pid and the lock exe before sending; `cancel` checks that the endpoint pid is alive and sends nothing to a dead pid. The plain `status` snapshot fetch is a single attempt gated on the endpoint file being present, with no pid-liveness check and no re-read on a 401.
 - The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads it for control routes, re-reads the file once on a 401 and retries the request once, because a restart writes a new token.
 - The JSON status snapshot is the machine read for the CLI. The plain `status` command composes its rows from files and, when an endpoint file is present, one snapshot fetch for display; the bridge runs it off the supervisor loop and never gates readiness on it.
 
@@ -168,7 +168,7 @@ Config writes belong to the installer and the operator. webmoat never rewrites `
 
 ### Reload
 
-`POST /v1/reload` and `webmoat reload` re-read and validate the file. Host lists, per-client `pendingMax`, `queue.maxPending`, `batch` and `task` caps apply at the next batch boundary; the running batch keeps its list and caps. `model` endpoint, name, key and timeouts apply to the next task. A change to `spool`, the whole `egress` block (including `maxTunnels`, `connectTimeoutMs` and `idleTimeoutMs`), `container` or `logging` returns HTTP 400 `restart_required` and applies nothing.
+`POST /v1/reload` and `webmoat reload` re-read and validate the file. Host lists, per-client `pendingMax`, `queue.maxPending`, `batch` and `task` caps apply at the next batch boundary; the running batch keeps its list and caps. `model` endpoint, name, key and timeouts apply to the next task. A change to `spool`, the whole `egress` block (including `maxTunnels`, `connectTimeoutMs` and `idleTimeoutMs`), `container`, `screen` or `logging` returns HTTP 400 `restart_required` and applies nothing.
 A validation failure returns 400 and keeps the old values.
 
 ## 4. Local surfaces and CLI
