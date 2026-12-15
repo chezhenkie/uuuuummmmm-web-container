@@ -187,6 +187,8 @@ def find_screen_metrics(log_path, task_id, tries=10):
                             "decodeBytesConsumed": as_int("decodeBytes"),
                             "decodeCandidatesConsumed": as_int("decodeCandidates"),
                             "hiddenDecodeBytesConsumed": as_int("hiddenDecodeBytes"),
+                            "hiddenDecodeCandidatesConsumed": as_int("hiddenDecodeCandidates"),
+                            "packetBytesPreTruncation": as_int("packetBytesPreTruncation"),
                             "screenMs": as_int("screenMs"),
                             "contentHash": fields.get("bodyHash", ""),
                         }
@@ -268,6 +270,8 @@ def build_row(frame, record, metrics, profile, engine, tool_outcome="", tool_rea
         "decodeBytesConsumed": (metrics or {}).get("decodeBytesConsumed"),
         "decodeCandidatesConsumed": (metrics or {}).get("decodeCandidatesConsumed"),
         "hiddenDecodeBytesConsumed": (metrics or {}).get("hiddenDecodeBytesConsumed"),
+        "hiddenDecodeCandidatesConsumed": (metrics or {}).get("hiddenDecodeCandidatesConsumed"),
+        "packetBytesPreTruncation": (metrics or {}).get("packetBytesPreTruncation"),
         "screenMs": (metrics or {}).get("screenMs"),
         "taskId": str(record.get("taskId", "") or ""),
         "elapsedMs": record.get("elapsedMs"),

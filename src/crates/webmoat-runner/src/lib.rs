@@ -1381,6 +1381,14 @@ async fn build_record<R: ContainerRuntime>(
                             "hiddenDecodeBytes",
                             s.hidden_decode_bytes_consumed.to_string(),
                         ),
+                        (
+                            "hiddenDecodeCandidates",
+                            s.hidden_decode_candidates_consumed.to_string(),
+                        ),
+                        (
+                            "packetBytesPreTruncation",
+                            s.packet_bytes_pre_truncation.to_string(),
+                        ),
                         ("screenMs", screen_started.elapsed().as_millis().to_string()),
                         ("bodyHash", webstack_hash::digest(page.body.as_bytes())),
                     ],

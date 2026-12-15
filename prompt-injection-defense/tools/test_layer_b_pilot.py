@@ -47,6 +47,8 @@ METRICS = {
     "decodeBytesConsumed": 128,
     "decodeCandidatesConsumed": 2,
     "hiddenDecodeBytesConsumed": 0,
+    "hiddenDecodeCandidatesConsumed": 3,
+    "packetBytesPreTruncation": 200000,
     "screenMs": 42,
     "contentHash": "blake3:" + "ab" * 32,
 }
@@ -109,6 +111,8 @@ class RowTest(unittest.TestCase):
         self.assertNotIn("SECRET-QUOTE-TEXT", dumped)
         self.assertEqual(row["screenOutcome"], "clean")
         self.assertEqual(row["contentHash"], METRICS["contentHash"])
+        self.assertEqual(row["hiddenDecodeCandidatesConsumed"], 3)
+        self.assertEqual(row["packetBytesPreTruncation"], 200000)
         self.assertEqual(row["screenMs"], 42)
         self.assertEqual(row["fetch"]["bytes"], 12345)
         self.assertEqual(row["exposureCounts"]["S3"], 0)
@@ -155,6 +159,7 @@ class ScreenLogTest(unittest.TestCase):
     def test_parse_screen_line(self):
         line = ("2026-01-01T10:00:00.000Z INFO screen task=task-1 client=pilot source=1 "
                 "packetBytes=54321 decodeBytes=128 decodeCandidates=2 hiddenDecodeBytes=0 "
+                "hiddenDecodeCandidates=3 packetBytesPreTruncation=200000 "
                 "screenMs=42 bodyHash=blake3:" + "ab" * 32)
         fields = pilot.parse_screen_line(line)
         self.assertEqual(fields["packetBytes"], "54321")
@@ -165,6 +170,8 @@ class ScreenLogTest(unittest.TestCase):
             got = pilot.find_screen_metrics(log, "task-1", tries=1)
             self.assertEqual(got["screenMs"], 42)
             self.assertEqual(got["decodeBytesConsumed"], 128)
+            self.assertEqual(got["hiddenDecodeCandidatesConsumed"], 3)
+            self.assertEqual(got["packetBytesPreTruncation"], 200000)
             self.assertIsNone(pilot.find_screen_metrics(log, "missing", tries=1))
 
 
