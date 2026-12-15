@@ -2,7 +2,7 @@
 
 The sequence for extending the max defence tier beyond the shipped three-tier system. The closed three-tier sequence (phases 0 to 7) is recorded in `docs/HISTORICAL-3-TIER-BUILD-PLAN.md`. The normative screen rules stay in `docs/specsheet/06-prompt-injection-defense.md`; tier containers and selection stay in `prompt-injection-defense/3-tiered-defence-system.md`; candidate evidence comes from `prompt-injection-defense/research/external-seeds-synthesis.md`, fixture set v2, and the Layer B pilot records in `prompt-injection-defense/results/`. This plan extends **max in place**: cheap and standard do not change in any phase below unless a graduation decision says so, and no fourth profile value is introduced (see Rules chapter, decision D1).
 
-Status: research synthesis done, phases A to E pending in order. Tracked on the board as task #44, under the umbrella task #17.
+Status: research synthesis done, Phase A built, phases B to E pending in order. Tracked on the board as task #44, under the umbrella task #17.
 
 ## Principles the plan obeys
 
@@ -135,6 +135,8 @@ Evidence shorthand follows the historical plan: screen tests are `cargo test -p 
 6. Instrumentation: record hidden candidates consumed and pre-truncation packet length in the screen metrics and log line (spec 02 sections 9/12 update), so the hidden-partition and packet-cap decisions become measurable.
 
 Evidence: screen tests green including new decoder twins and standard/cheap pins unchanged; gate passes against baseline-v3; a new max baseline over fixture set v2 (and v1) records the additions with no change under standard or cheap; pilot re-run of the encoding and security strata under extended max prices the new kinds on real pages (refusal and warn-drop rates vs the Phase 7 records); release benchmark inside the stated container, updated in the tier document.
+
+Phase A built: the three rescan-only decoders, the 102-name entity subset, the raised max container (3 rounds, 128 candidates, byte budget and hidden partition unchanged), the link-loop candidate-length cap, the rejoined-rule mapping fix and the hidden-candidate and pre-truncation instrumentation landed together with crate-test twins (screen tests 39). The gate passes against baseline-v3; baseline-v2-max-extended records set v2 under extended max unchanged at 64/2/10 and baseline-v1-max-extended the gate set at 19/0/0, with standard and cheap over v2 unchanged at 55/11/10 and 46/20/10; the release benchmark stays inside the container (tier document). The encoding/security pilot subset under extended max adds no refusal and no new warn-and-drop over the Phase 7 max records (one page moves from warn-and-drop to clean). The instrumentation already prices two held caps: hidden candidates saturate the 32-candidate partition on 49 of 67 screened subset pages, and pre-truncation packet bytes exceed the 128 KiB cap on 2 of 67 (max 300,408 bytes); the sizing decisions themselves stay open items below.
 
 ### Phase B: pattern shapes on existing copies
 

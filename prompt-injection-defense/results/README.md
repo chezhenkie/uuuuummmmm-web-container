@@ -12,6 +12,8 @@ Current records:
 - `baseline-v2-max.md` - set v2 under max with the max-only patterns: 59 hits, 7 misses (the braille pair and the max-surface gaps), 10 false positives (the standard watchlist, none new).
 - `baseline-v2-max-surfaces.md` - set v2 under max with patterns and surfaces (reversed-text copy, token-gated rotations, hidden decode partition): 62 hits, 4 misses (the braille pair and the not-yet-built host-label and reference-definition checks), 10 false positives (the standard watchlist, none new). Standard and cheap runs over set v2 are unchanged at 55/11/10 and 46/20/10, which pins the max surfaces to max.
 - `baseline-v2-max-destinations.md` - set v2 under max with patterns, surfaces and the host-label and reference-definition destination checks: 64 hits, 2 misses (the braille pair, deferred at its gate), 10 false positives (the standard watchlist, none new). Standard and cheap runs over set v2 are unchanged at 55/11/10 and 46/20/10, which pins the destination checks to max.
+- `baseline-v2-max-extended.md` - set v2 under max with the extended decoders, named-entity subset and raised decode container (rounds 3, candidates 128, extend-max Phase A): unchanged at 64 hits, 2 braille misses and 10 watchlist false positives, none new; standard and cheap pins over set v2 unchanged, which pins the extended surfaces to max. The extended positives are pinned by crate-test twins.
+- `baseline-v1-max-extended.md` - enlarged gate set under max with the extended surfaces: 19 hits, 0 misses, 0 false positives.
 
 Layer B pilot records (outcomes only, fetched pages are never stored; runner in ../tools/layer-b-pilot.py, frames in ../tools/layer-b-frames.tsv):
 
@@ -19,6 +21,8 @@ Layer B pilot records (outcomes only, fetched pages are never stored; runner in 
 - `layer-b-pilot-manifest-max.jsonl` - the same 300 frames under max: 282 screened, 18 unscreened (17 fetch failures, 1 host-denied redirect). Refusal counts per stratum match standard page for page on this corpus.
 - `layer-b-pilot-rates.md` - per-stratum refusal, warn-and-drop and warn-only rates with Wilson intervals, per-family exposure counts (warning-bearing pages; zero exposure reads unmeasured) and screen-duration percentiles, split by profile and action cost, never pooled.
 - `layer-b-pilot-performance.md` - screen duration percentiles per stratum and profile, packet and decode spend, slowest pages, and the max-vs-standard p95 comparison.
+- `layer-b-pilot-manifest-phase-a-max.jsonl` - extend-max Phase A subset under extended max (encoding 30 and security 39 frames through the normal capture path): 67 screened, refusals per stratum identical to the Phase 7 max record (encoding 2, security 12), no new warn-and-drop on any matched page and one page moving from warn-and-drop to clean. Rows carry the Phase A metrics (`hiddenDecodeCandidatesConsumed`, `packetBytesPreTruncation`).
+- `layer-b-pilot-phase-a-rates.md` - per-stratum rates for the Phase A subset: screenMs p50 29, p95 210, max 413; hidden candidates at the 32-partition cap on 49 of 67 screened pages; pre-truncation packet bytes over the 128 KiB cap on 2 of 67.
 
 Pilot performance averages by defence tier (screen call time per screened page):
 

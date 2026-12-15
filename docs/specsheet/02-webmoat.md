@@ -498,7 +498,7 @@ Status: built with the egress work in Phase 2. The matcher crate at `src/crates/
 
 ## 9. Screening
 
-Screening is deterministic code in the `webmoat-screen` crate and never makes a model call. The normative rules - the stages, the matching mechanism, rule classes S1 to S11, severities and actions, the pattern basis, the unicode tiers and the fixture baseline - live in `docs/specsheet/06-prompt-injection-defense.md`. Webmoat owns the screen call and outcome mapping here: it validates each result, screens every byte the container returns, and refuses, warns or drops overlapping quotations per spec 06. Warnings carry rule, class, severity, count and sources, never matched text, and hidden text never reaches the model. Per-source screen metrics (packet bytes, decode budget consumed, screen duration and the rendered body content hash) are logged per section 12 and never enter the record. Outcome mapping stays in section 10. The defence tier (`screen.profile` in section 3: cheap, standard or max, default standard) is threaded into every screen call from the runner settings; it changes scanned surfaces and budgets only, never severities or actions (spec 06, defence tiers).
+Screening is deterministic code in the `webmoat-screen` crate and never makes a model call. The normative rules - the stages, the matching mechanism, rule classes S1 to S11, severities and actions, the pattern basis, the unicode tiers and the fixture baseline - live in `docs/specsheet/06-prompt-injection-defense.md`. Webmoat owns the screen call and outcome mapping here: it validates each result, screens every byte the container returns, and refuses, warns or drops overlapping quotations per spec 06. Warnings carry rule, class, severity, count and sources, never matched text, and hidden text never reaches the model. Per-source screen metrics (packet bytes and pre-truncation packet bytes, decode budget consumed including hidden-partition bytes and candidates, screen duration and the rendered body content hash) are logged per section 12 and never enter the record. Outcome mapping stays in section 10. The defence tier (`screen.profile` in section 3: cheap, standard or max, default standard) is threaded into every screen call from the runner settings; it changes scanned surfaces and budgets only, never severities or actions (spec 06, defence tiers).
 
 ## 10. Screened JSON object, model call and record
 
@@ -529,7 +529,9 @@ The screened JSON object is internal to webmoat and lives in memory only:
       "removed": {"zeroWidth": 0, "bidi": 0, "tags": 0, "variationSelectors": 0, "defaultIgnorable": 0, "controls": 0},
       "decodeBytesConsumed": 0,
       "decodeCandidatesConsumed": 0,
-      "hiddenDecodeBytesConsumed": 0
+      "hiddenDecodeBytesConsumed": 0,
+      "hiddenDecodeCandidatesConsumed": 0,
+      "packetBytesPreTruncation": 0
     }
   ],
   "warnings": [],
@@ -662,7 +664,7 @@ result: ok
 
 Log format: UTC ISO timestamp, level, message, key=value fields. One line per event, append, rotation at `logging.maxBytes` to `.1`, one file plus the rotated copy. A write failure never stops the process or a task. `run` writes to the log file only and, after argument parsing, writes nothing to stdout or stderr.
 
-Never logged: page text, query, answer, hidden text, quotations, task URLs with paths or queries, client tokens, model keys, batch password value, request or response bodies. Logged instead: task id, client id, batch id, rule id, outcome, reason, host name, byte counts, durations, exit codes and bridge phases. One `screen` line per screened source carries task, client, source, packetBytes, decodeBytes, decodeCandidates, hiddenDecodeBytes, screenMs and bodyHash (`blake3:` plus 64 lowercase hex over the rendered body bytes); metrics and the hash never enter the record.
+Never logged: page text, query, answer, hidden text, quotations, task URLs with paths or queries, client tokens, model keys, batch password value, request or response bodies. Logged instead: task id, client id, batch id, rule id, outcome, reason, host name, byte counts, durations, exit codes and bridge phases. One `screen` line per screened source carries task, client, source, packetBytes, decodeBytes, decodeCandidates, hiddenDecodeBytes, hiddenDecodeCandidates, packetBytesPreTruncation, screenMs and bodyHash (`blake3:` plus 64 lowercase hex over the rendered body bytes); metrics and the hash never enter the record.
 
 Failure handling:
 
