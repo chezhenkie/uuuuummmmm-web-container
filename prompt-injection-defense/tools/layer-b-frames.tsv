@@ -1,6 +1,6 @@
 # Layer B pilot frames: stratum<TAB>url, one page per line. Host cap 5.
 # Strata follow the Layer B design in research/external-seeds-synthesis.md
-# section 5, pilot subset (high-risk strata first) per 3-TIER-BUILD-PLAN.md
+# section 5, pilot subset (high-risk strata first) per docs/HISTORICAL-3-TIER-BUILD-PLAN.md
 # phase 7. Validate with: layer-b-pilot.py check-frames
 install/shell/CI tutorials	https://www.gnu.org/software/coreutils/manual/html_node/
 install/shell/CI tutorials	https://www.gnu.org/software/bash/manual/html_node/
