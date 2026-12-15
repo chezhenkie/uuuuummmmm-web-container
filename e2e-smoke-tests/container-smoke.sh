@@ -94,7 +94,7 @@ fi
 echo "PASS both spool results written"
 
 "$DOCKER" exec "$NAME" node /smoke-test/check-results.mjs
-"$DOCKER" exec "$NAME" node /smoke-test/png-check.mjs
+"$DOCKER" exec -u 10001:10001 "$NAME" node /smoke-test/png-check.mjs
 
 echo "resolv.conf begin"
 "$DOCKER" exec "$NAME" cat /etc/resolv.conf || true

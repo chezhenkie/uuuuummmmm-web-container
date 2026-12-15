@@ -24,15 +24,21 @@ async function shot(name, browser) {
 const chromiumBrowser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
   headless: true,
-  args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  args: [
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-accelerated-2d-canvas',
+    '--no-first-run',
+    '--no-zygote',
+    '--disable-gpu',
+    '--disable-features=DnsOverHttps',
+  ],
 });
 console.log(`chromium version ${chromiumBrowser.version()}`);
 await shot('chromium', chromiumBrowser);
 await chromiumBrowser.close();
 
-// Firefox content sandbox off, as in the service patch: page
-// creation hangs under the container cap-drop flags otherwise.
-const firefoxBrowser = await firefox.launch({ headless: true, firefoxUserPrefs: { 'security.sandbox.content.level': 0 } });
+const firefoxBrowser = await firefox.launch({ headless: true });
 console.log(`firefox version ${firefoxBrowser.version()}`);
 await shot('firefox', firefoxBrowser);
 await firefoxBrowser.close();
