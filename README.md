@@ -39,7 +39,7 @@ The engine runs before the first batch and the container network exists once, cr
 docker network create webmoat-net
 ```
 
-A missing network fails the standalone container start with `container_start` and names that command in the log. On Docker Desktop apply the VM resources first (Settings > Resources: the CPU and memory limits for the machine) and keep the dashboard from opening: skip the sign-in once or sign in, leave `Open Docker Dashboard when Docker Desktop starts` off, and start from a command line with `docker desktop start`. The engine comes up with a tray icon and no window. The setting is `"OpenUIOnStartupDisabled": true` in `settings-store.json`; edit that file only while Docker Desktop is stopped, because it rewrites the file on exit. If the sign-in window returns after an update or a sign-out, skip it once more.
+A missing network fails the standalone container start with `container_start` and names that command in the log. On Docker Desktop apply the VM resources first (Settings > Resources: the CPU and memory limits for the machine) and start the engine with `docker desktop start`.
 
 ## Firewall rule for the egress listener
 

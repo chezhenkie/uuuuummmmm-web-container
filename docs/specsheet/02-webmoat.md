@@ -316,7 +316,7 @@ A batch is one client, one container, one spool fill and up to `batch.maxTasks` 
 The container runs on Docker. The container definition carries the full `docker` start, probe, state, remove, stop and repair commands.
 
 When the standalone start path runs the declared start command, webmoat first checks the container network with `docker network inspect webmoat-net`; it never creates or changes anything. A missing network fails the tasks `failed` with reason `container_start`, and the run log carries the network name, Docker's first stderr line and the `docker network create webmoat-net` command; a Docker CLI that cannot be started fails the same way naming `docker`.
-In bridged mode the bridge runs the declared start command, so the failure comes from the bridge and webmoat maps the end record. That check is the only part of the host prerequisite in code (section 4); the network and the Docker Desktop settings stay operator steps (spec 01 Deployment modes: `docker desktop start` with the sign-in skipped or done once and the dashboard-on-startup setting off, so the engine start shows no window).
+In bridged mode the bridge runs the declared start command, so the failure comes from the bridge and webmoat maps the end record. That check is the only part of the host prerequisite in code (section 4); the engine starts with `docker desktop start` (spec 01 Deployment modes) and the network is created once by `docker network create webmoat-net`.
 
 Batch states:
 
