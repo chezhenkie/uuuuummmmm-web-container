@@ -8,7 +8,7 @@ Firecrawl uses this browser stack inside a Docker container. Firecrawl, Playwrig
 The image build installs fixed versions of Firecrawl, which includes Playwright, and the ungoogled Chromium and Firefox builds at the revisions the package expects. Direct tarball downloads are SHA256-pinned in `build.lock` (apt is version-pinned from the dated snapshot, with a discarded-stage bootstrap exception) and installed at build time. The running container needs no apt, npm or browser release host.
 
 The Chromium build is taken from a pinned portable archive at a fixed path and exposed as `CHROMIUM_PATH`. Distribution packages, PPAs and Flatpak are not used: none gives a checksum-pinned artifact at a fixed path, and the build must reproduce from the same pins. The image carries the shared libraries the build needs (`libnss3`, `libatk1.0-0t64`, `libgbm1`, `libxkbcommon0`); a portable build on the minimal base otherwise fails at startup naming the missing soname.
-The command `npx playwright install` is not used for Chromium, because it downloads a Chromium build into a cache directory; the pinned `CHROMIUM_PATH` executable replaces that purpose. Firefox is installed at build time by `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright pnpm exec playwright install firefox` at the pinned Playwright revision, because Playwright 1.58.1 registers no ubuntu26.04 Firefox host.
+The command `npx playwright install` is not used for Chromium, because it downloads a Chromium build into a cache directory; the pinned `CHROMIUM_PATH` executable replaces that purpose. Firefox is installed at build time by `PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright pnpm exec playwright install firefox` at the pinned Playwright revision, because Playwright 1.58.1 registers no ubuntu26.04 Firefox host; the installed browser tree is SHA256-pinned in `build.lock` (`FIREFOX_SHA256`) and a mismatch fails the build.
 
 Firefox is Playwright's own build at the pinned revision. A stock Firefox package cannot substitute, because Playwright's Firefox speaks a patched protocol. WebKit has no independent build to point at. Only Chromium based builds are interchangeable between distributions.
 
@@ -22,7 +22,7 @@ const { chromium } = require("playwright");
 const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
   headless: true,
-  args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-features=DnsOverHttps"]
+  args: ["--disable-dev-shm-usage", "--disable-features=DnsOverHttps"]
 });
 ```
 
@@ -34,14 +34,14 @@ Changing the engine is a change of import and launch call:
 
 ```js
 const { firefox } = require("playwright");
-const browser = await firefox.launch({ headless: true, firefoxUserPrefs: { 'security.sandbox.content.level': 0 } });
+const browser = await firefox.launch({ headless: true });
 ```
 
 Firefox runs from the Playwright package, so it needs no path. Chromium takes `executablePath`; the image sets `CHROMIUM_PATH`, the `playwright-chromium` s6 service exports it, and the patched Playwright service passes `process.env.CHROMIUM_PATH` as the launch option.
 
 ## Sandbox
 
-Chromium sandboxes itself with unprivileged user namespaces. A kernel or distribution that disables them makes the browser refuse to start. Enable the namespaces where possible. Inside this disposable container, `--no-sandbox` is acceptable because the container is the process boundary; `--disable-dev-shm-usage` is required because the default shared memory mount is small. Root requires `--no-sandbox`; a dedicated user avoids that requirement.
+Chromium sandboxes itself with unprivileged user namespaces. A kernel or distribution that disables them makes the browser refuse to start. Enable the namespaces where possible. The container runs the entrypoint, init-proxy and both Playwright services as the dedicated non-root user `webmoat` (uid 10001); s6-overlay init and supervision stay root and drop privileges per service. The Chromium namespace sandbox and the Firefox content sandbox stay enabled, with no `--no-sandbox` flag and no `security.sandbox.content.level` override. `--disable-dev-shm-usage` is required because the default shared memory mount is small, and Playwright profiles and `/tmp` are kept on the tmpfs mounted at `/tmp`.
 
 ## Verification
 
@@ -54,7 +54,7 @@ const { chromium } = require("playwright");
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
     headless: true,
-    args: ["--no-sandbox", "--disable-dev-shm-usage"]
+    args: ["--disable-dev-shm-usage"]
   });
   console.log(browser.version());
   await browser.close();

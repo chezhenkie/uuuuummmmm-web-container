@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the webmoat Firecrawl image (spec 04) with docker.
+# Build the webmoat container image with docker.
 # The build runs detached with logs by the caller when it exceeds a
 # minute, for example from the repo root:
 #   DOCKER=docker bash container/build.sh
@@ -27,14 +27,14 @@ command -v "$DOCKER" >/dev/null 2>&1 || {
   echo "FAIL no container binary found at DOCKER=$DOCKER" >&2
   exit 2
 }
-for k in UBUNTU_IMAGE UBUNTU_SNAPSHOT SOURCE_DATE_EPOCH IMAGE_TAG NODE_VERSION NODE_TARBALL NODE_SHA256 PNPM_VERSION PNPM_SHA256 FIRECRAWL_VERSION FIRECRAWL_SHA256 PLAYWRIGHT_VERSION UNGOOGLED_VERSION UNGOOGLED_SHA256 S6_VERSION S6_NOARCH_SHA256 S6_X86_64_SHA256 S6_SYMLINKS_NOARCH_SHA256 S6_SYMLINKS_ARCH_SHA256 CHEERIO_VERSION APT_BUILD_PINS APT_RUNTIME_PINS; do
+for k in UBUNTU_IMAGE UBUNTU_SNAPSHOT SOURCE_DATE_EPOCH IMAGE_TAG NODE_VERSION NODE_TARBALL NODE_SHA256 PNPM_VERSION PNPM_SHA256 ENGINE_VERSION ENGINE_SHA256 PLAYWRIGHT_VERSION FIREFOX_SHA256 UNGOOGLED_VERSION UNGOOGLED_SHA256 S6_VERSION S6_NOARCH_SHA256 S6_X86_64_SHA256 S6_SYMLINKS_NOARCH_SHA256 S6_SYMLINKS_ARCH_SHA256 CHEERIO_VERSION APT_BUILD_PINS APT_RUNTIME_PINS; do
   grep -q "^$k=" build.lock || {
     echo "FAIL build.lock missing pin $k" >&2
     exit 2
   }
 done
 . ./build.lock
-grep -q "^ARG UBUNTU_IMAGE=${UBUNTU_IMAGE}\$" Containerfile || {
+grep -qxF "ARG UBUNTU_IMAGE=${UBUNTU_IMAGE}" Containerfile || {
   echo "FAIL Containerfile UBUNTU_IMAGE default differs from build.lock" >&2
   exit 2
 }
@@ -42,9 +42,9 @@ echo "building $IMAGE_TAG"
 echo "base $UBUNTU_IMAGE snapshot $UBUNTU_SNAPSHOT epoch $SOURCE_DATE_EPOCH"
 # The Docker build keeps the HEALTHCHECK instruction in the image
 # config, and the declared probe reads the health status it
-# produces (spec 04). BuildKit takes the pinned epoch as the
-# SOURCE_DATE_EPOCH build argument and rewrites layer timestamps
-# from it through the image exporter.
+# produces. BuildKit takes the pinned epoch as the SOURCE_DATE_EPOCH
+# build argument and rewrites layer timestamps from it through the
+# image exporter.
 export SOURCE_DATE_EPOCH
 "$DOCKER" buildx build --no-cache --provenance=false --sbom=false --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" --output "type=image,name=$IMAGE_TAG,rewrite-timestamp=true" --file Containerfile .
 echo "IMAGE_ID=$("$DOCKER" image inspect --format '{{.Id}}' "$IMAGE_TAG")"

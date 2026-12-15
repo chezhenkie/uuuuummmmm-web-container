@@ -1,8 +1,8 @@
-# webmoat Firecrawl container image (spec 04). Direct downloads are
-# SHA256-pinned in build.lock; build.sh fails when a required pin is
-# missing. Apt packages are version-pinned from the dated snapshot.
-# Build with build.sh, which
-# passes SOURCE_DATE_EPOCH and rewrite-timestamp=true from the lock.
+# webmoat container image. Direct downloads are SHA256-pinned in
+# build.lock; build.sh fails when a required pin is missing. Apt
+# packages are version-pinned from the dated snapshot. Build with
+# build.sh, which passes SOURCE_DATE_EPOCH and rewrite-timestamp=true
+# from the lock.
 ARG UBUNTU_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 FROM ${UBUNTU_IMAGE} AS build
@@ -49,12 +49,14 @@ ENV CI=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 # and no-new-privileges flags while the sandbox is on).
 COPY patches/playwright-service.patch /tmp/playwright-service.patch
 RUN set -eu; . /tmp/build.lock; \
-    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/firecrawl.tar.gz "https://github.com/firecrawl/firecrawl/archive/refs/tags/${FIRECRAWL_VERSION}.tar.gz"; \
-    echo "${FIRECRAWL_SHA256}  /tmp/firecrawl.tar.gz" | sha256sum -c -; \
-    mkdir -p /tmp/firecrawl; \
-    tar -xzf /tmp/firecrawl.tar.gz -C /tmp/firecrawl --strip-components=1; \
-    rm /tmp/firecrawl.tar.gz; \
-    cd /tmp/firecrawl && patch -p1 < /tmp/playwright-service.patch; \
+    curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/engine-src.tar.gz "https://github.com/firecrawl/firecrawl/archive/refs/tags/${ENGINE_VERSION}.tar.gz"; \
+    echo "${ENGINE_SHA256}  /tmp/engine-src.tar.gz" | sha256sum -c -; \
+    mkdir -p /tmp/engine-src; \
+    tar -xzf /tmp/engine-src.tar.gz -C /tmp/engine-src --strip-components=1; \
+    rm /tmp/engine-src.tar.gz; \
+    cd /tmp/engine-src && patch -p1 < /tmp/playwright-service.patch; \
+    grep -q "process.on('SIGTERM', shutdown)" apps/playwright-service-ts/api.ts; \
+    grep -q "finalUrl: page.url()" apps/playwright-service-ts/api.ts; \
     mkdir -p /build; \
     cp -a apps/playwright-service-ts /build/service; \
     cd /build/service; \
@@ -65,9 +67,15 @@ RUN set -eu; . /tmp/build.lock; \
     pnpm prune --prod --ignore-scripts
 # Playwright 1.58.1 registers no ubuntu26.04 firefox download host, so
 # install the ubuntu24.04 build by platform override; it runs on the
-# newer 26.04 libraries in the runtime stage.
-RUN set -eu; cd /build/service; \
+# newer 26.04 libraries in the runtime stage. The installed browser tree
+# SHA256 is pinned in build.lock and a mismatch fails the build.
+RUN set -eu; . /tmp/build.lock; cd /build/service; \
     PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64 PLAYWRIGHT_BROWSERS_PATH=/opt/playwright pnpm exec playwright install firefox; \
+    got=$(find /opt/playwright -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}'); \
+    if [ "$got" != "${FIREFOX_SHA256}" ]; then \
+      echo "FAIL firefox installed tree sha256 ${got} differs from build.lock ${FIREFOX_SHA256}" >&2; \
+      exit 1; \
+    fi; \
     ls /opt/playwright
 # pnpm stamps the prune time and its validation time into two
 # metadata files in node_modules. Rewrite both to the pinned epoch
@@ -123,9 +131,14 @@ COPY --from=build /build/service/node_modules /opt/playwright-service/node_modul
 COPY --from=build /build/service/package.json /opt/playwright-service/package.json
 COPY --from=build /opt/playwright /opt/playwright
 COPY entrypoint/package.json entrypoint/package-lock.json /opt/entrypoint/
+# The service user runs the entrypoint, init-proxy and both Playwright
+# services with the browser sandboxes enabled (spec 04).
+RUN groupadd --gid 10001 webmoat && \
+    useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin webmoat
 # Remove the npm cache and the Node compile cache in the same step:
 # the compile cache bytes differ between builds and must not ship.
-RUN cd /opt/entrypoint && NPM_CONFIG_CACHE=/tmp/npm-cache npm ci --omit=dev --ignore-scripts && rm -rf /tmp/npm-cache /tmp/node-compile-cache
+RUN set -eu; . /tmp/build.lock; cd /opt/entrypoint && NPM_CONFIG_CACHE=/tmp/npm-cache npm ci --omit=dev --ignore-scripts && rm -rf /tmp/npm-cache /tmp/node-compile-cache; \
+    test "$(node -p "require('/opt/entrypoint/node_modules/cheerio/package.json').version")" = "${CHEERIO_VERSION}"
 COPY entrypoint/entrypoint.mjs /opt/entrypoint/entrypoint.mjs
 COPY init-proxy.mjs /usr/local/bin/init-proxy.mjs
 COPY init-proxy-run /usr/local/bin/init-proxy-run
@@ -137,12 +150,13 @@ RUN chmod +x /usr/local/bin/healthcheck /usr/local/bin/init-proxy-run \
       /etc/s6-overlay/s6-rc.d/entrypoint/run \
       /etc/s6-overlay/s6-rc.d/entrypoint/finish; \
     mkdir -p /spool/in /spool/out; \
+    chown webmoat:webmoat /spool/out; \
     printf '' > /etc/resolv.conf; \
     printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' > /etc/hosts; \
     rm -f /tmp/build.lock; \
     rm -rf /var/log/apt; \
     rm -f /var/log/dpkg.log
 ENV HOME=/tmp CHROMIUM_PATH=/opt/ungoogled-chromium/chrome PLAYWRIGHT_BROWSERS_PATH=/opt/playwright NODE_ENV=production
-LABEL org.opencontainers.image.title="webmoat-firecrawl"
+LABEL org.opencontainers.image.title="webmoat-container"
 HEALTHCHECK --interval=5s --timeout=2s --start-period=10s --retries=3 CMD ["/usr/local/bin/healthcheck"]
 ENTRYPOINT ["/init"]

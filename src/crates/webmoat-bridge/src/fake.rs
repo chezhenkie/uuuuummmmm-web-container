@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-pub const FAKE_VERSION: &str = "foton-test-1";
+pub const FAKE_VERSION: &str = "test-bridge-1";
 pub const GENERATION: &str = "1234-5678";
 pub const CONTAINER_ID: &str = "webmoat-container";
 

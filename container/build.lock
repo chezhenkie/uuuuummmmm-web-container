@@ -1,21 +1,23 @@
-# Image build pins (spec 04). KEY=value lines, sourced by build.sh and by
-# the Containerfile RUN steps. A build fails when a pin is missing or a
+# Image build pins. KEY=value lines, sourced by build.sh and by the
+# Containerfile RUN steps. A build fails when a pin is missing or a
 # downloaded checksum does not match. Apt packages come from the dated
 # snapshot below at the exact versions listed; transitive dependencies
 # resolve inside the same snapshot.
 UBUNTU_IMAGE=ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 UBUNTU_SNAPSHOT=20261201T000000Z
 SOURCE_DATE_EPOCH=1796083200
-IMAGE_TAG=webmoat-firecrawl:0.1.0
+IMAGE_TAG=webmoat-container:0.1.0
 NODE_VERSION=22.24.0
 NODE_TARBALL=node-v22.24.0-linux-x64.tar.xz
 NODE_SHA256=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
 PNPM_VERSION=11.4.0
 PNPM_SHA256=e74106a5a0eb2569f4583504420ead5fc1c263e417a3216cab1cbe0ccdcb4eae
-FIRECRAWL_VERSION=v2.11.162
-FIRECRAWL_COMMIT=7666c1f9ae8720a6bba271e0f60b6a217f8a5210
-FIRECRAWL_SHA256=c44774093aa0be9813f86000203c67dc275e30c11b2be22a2f872d6846378d77
+ENGINE_VERSION=v2.11.162
+ENGINE_SHA256=c44774093aa0be9813f86000203c67dc275e30c11b2be22a2f872d6846378d77
 PLAYWRIGHT_VERSION=1.58.1
+# SHA256 over the installed Playwright browser tree under /opt/playwright
+# (every file name and content, sorted).
+FIREFOX_SHA256=9e0ca4eb57ac74197726ff81fc4e07a08e2ef0cdb5ae56d8942ebe15a85a4add
 UNGOOGLED_VERSION=145.0.7632.159-1
 UNGOOGLED_SHA256=b682aade02d7e0b9390f2477abbd1ae7df6e3d5a210e64023f8d93f750e66872
 S6_VERSION=3.2.1.0

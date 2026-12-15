@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(reply["phase"], "starting");
         assert_eq!(
             fake.requests()[0],
-            "foton-test-1 1234-5678 demand webmoat-container a1b2c3d4e5f60718"
+            "test-bridge-1 1234-5678 demand webmoat-container a1b2c3d4e5f60718"
         );
         let first = c.status_entry("webmoat-container").await.unwrap().unwrap();
         assert_eq!(first.phase, "starting");
@@ -521,7 +521,7 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         let discovery = dir.join("endpoint");
-        std::fs::write(&discovery, format!("foton-test-1 {port} 1234-5678\n")).unwrap();
+        std::fs::write(&discovery, format!("test-bridge-1 {port} 1234-5678\n")).unwrap();
         let c = BridgeClient::with_instance(
             discovery,
             "a1b2c3d4e5f60718".to_string(),

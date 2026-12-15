@@ -1,8 +1,9 @@
 // init-proxy (spec 04): runs once at start, reads in/batch.json and
 // writes /run/proxy.env for the Playwright services. PROXY_SERVER
 // comes from the container environment the definition carries (the
-// advertised egress host and port). A missing batch file after 15 s
-// is exit 3. The batch tag is never logged.
+// advertised egress host and port). A missing or unreadable batch
+// file exits 3 and the wrapper halts the container with that code.
+// The batch tag is never logged.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 

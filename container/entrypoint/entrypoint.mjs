@@ -2,8 +2,10 @@
 // URL serially through the Playwright services in a fresh browser
 // context per call, extracts hidden text with cheerio, writes one
 // result file per task atomically, ticks the tmpfs heartbeat every
-// 2 s and exits 0 when in/end appears. It never deletes spool files
-// and never logs the batch tag or page text.
+// 2 s and exits 0 when in/end appears. A startup failure (missing or
+// unreadable batch, or services not answering in time) exits 3; the
+// finish hook carries that code to the container exit status. It never
+// deletes spool files and never logs the batch tag or page text.
 
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -58,13 +60,15 @@ function tcpAnswer(port) {
   });
 }
 
-async function waitForServices() {
+async function waitForServices(deadlineMs) {
   let tries = 0;
+  const deadline = Date.now() + deadlineMs;
   for (;;) {
     const [a, b] = await Promise.all([tcpAnswer(3000), tcpAnswer(3001)]);
-    if (a && b) return;
+    if (a && b) return true;
     tries += 1;
     if (tries % 20 === 1) log('waiting for playwright services on 3000 and 3001');
+    if (Date.now() >= deadline) return false;
     await sleep(500);
   }
 }
@@ -232,7 +236,11 @@ async function main() {
     return;
   }
 
-  await waitForServices();
+  if (!(await waitForServices(15000))) {
+    console.error('entrypoint playwright services not answering after 15 s');
+    process.exitCode = 3;
+    return;
+  }
   log('playwright services answering');
 
   const taskFiles = readdirSync(IN_DIR)

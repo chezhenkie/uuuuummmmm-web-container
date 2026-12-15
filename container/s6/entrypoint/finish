@@ -1,8 +1,15 @@
 #!/bin/sh
-# Halt the whole container when the entrypoint exits, on the end
-# marker or on a fatal error, so the owner records the container
-# end and its exit code.
+# Halt the whole container when the entrypoint exits and carry its
+# exit code to the container exit status (s6 passes the exit code as
+# $1, or 256 plus the signal number as $2).
+if [ "$1" = "256" ]; then
+  code=$((128 + ${2:-0}))
+else
+  code="${1:-0}"
+fi
+mkdir -p /run/s6-linux-init-container-results
+printf '%s\n' "$code" > /run/s6-linux-init-container-results/exitcode
 if [ -x /run/s6/basedir/bin/halt ]; then
   exec /run/s6/basedir/bin/halt
 fi
-exec s6-svscanctl -t /run/s6-rc
+exec s6-svscanctl -t /run/service

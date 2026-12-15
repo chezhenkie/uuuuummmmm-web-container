@@ -14,4 +14,6 @@ export ALLOW_LOCAL_WEBHOOKS=TRUE
 export MAX_CONCURRENT_PAGES=1
 unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
 cd /opt/playwright-service
-exec node dist/api.js
+SUID=/command/s6-setuidgid
+[ -x "$SUID" ] || SUID=s6-setuidgid
+exec "$SUID" webmoat node dist/api.js

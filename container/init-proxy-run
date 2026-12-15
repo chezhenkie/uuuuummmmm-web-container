@@ -1,10 +1,33 @@
 #!/bin/sh
-# Load the container environment s6-overlay recorded, then run
-# init-proxy. Oneshots do not inherit it on their own.
+# Load the container environment s6-overlay recorded, prepare the tmpfs
+# paths for the non-root service user, then run init-proxy as webmoat.
+# A failed init-proxy writes its exit code and halts the container.
+set -u
+mkdir -p /run/webmoat
+chown webmoat:webmoat /run/webmoat
+chmod 1777 /tmp
+: > /run/proxy.env
+chown webmoat:webmoat /run/proxy.env
+chmod 0600 /run/proxy.env
 if [ -d /run/s6/container_environment ]; then
   for f in /run/s6/container_environment/*; do
     [ -f "$f" ] || continue
     export "$(basename "$f")=$(cat "$f")"
   done
 fi
-exec node /usr/local/bin/init-proxy.mjs
+SUID=/command/s6-setuidgid
+[ -x "$SUID" ] || SUID=s6-setuidgid
+"$SUID" webmoat node /usr/local/bin/init-proxy.mjs
+code=$?
+if [ "$code" -ne 0 ]; then
+  echo "init-proxy exited $code; halting container" >&2
+  mkdir -p /run/s6-linux-init-container-results
+  printf '%s\n' "$code" > /run/s6-linux-init-container-results/exitcode
+  if [ -x /run/s6/basedir/bin/halt ]; then
+    exec /run/s6/basedir/bin/halt
+  fi
+  if [ -x /command/s6-svscanctl ]; then
+    exec /command/s6-svscanctl -t /run/service
+  fi
+fi
+exit "$code"

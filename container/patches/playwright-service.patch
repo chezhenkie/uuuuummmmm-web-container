@@ -1,5 +1,4 @@
 diff --git a/apps/playwright-service-ts/api.ts b/apps/playwright-service-ts/api.ts
-index 73dc1f1..f1c0a32 100644
 --- a/apps/playwright-service-ts/api.ts
 +++ b/apps/playwright-service-ts/api.ts
 @@ -1,6 +1,7 @@
@@ -10,7 +9,7 @@ index 73dc1f1..f1c0a32 100644
    Browser,
    BrowserContext,
    Route,
-@@ -18,6 +19,7 @@ dotenv.config();
+@@ -18,6 +19,7 @@
  
  const app = express();
  const port = process.env.PORT || 3003;
@@ -18,20 +17,22 @@ index 73dc1f1..f1c0a32 100644
  
  app.use(express.json());
  
-@@ -187,7 +189,12 @@ interface UrlModel {
+@@ -187,16 +189,21 @@
  let browser: Browser;
  
  const initializeBrowser = async () => {
 +  if (BROWSER_KIND === 'firefox') {
-+    browser = await firefox.launch({ headless: true, firefoxUserPrefs: { 'security.sandbox.content.level': 0 } });
++    browser = await firefox.launch({ headless: true });
 +    return;
 +  }
    browser = await chromium.launch({
 +    executablePath: process.env.CHROMIUM_PATH || undefined,
      headless: true,
      args: [
-       '--no-sandbox',
-@@ -197,6 +204,7 @@ const initializeBrowser = async () => {
+-      '--no-sandbox',
+       '--disable-setuid-sandbox',
+       '--disable-dev-shm-usage',
+       '--disable-accelerated-2d-canvas',
        '--no-first-run',
        '--no-zygote',
        '--disable-gpu',
@@ -39,7 +40,7 @@ index 73dc1f1..f1c0a32 100644
      ],
    });
  };
-@@ -341,6 +349,7 @@ const scrapePage = async (
+@@ -341,6 +348,7 @@
      status: response ? response.status() : null,
      headers,
      contentType: ct,
@@ -47,7 +48,7 @@ index 73dc1f1..f1c0a32 100644
    };
  };
  
-@@ -537,6 +546,7 @@ app.post('/scrape', async (req: Request, res: Response) => {
+@@ -537,6 +545,7 @@
        content: result.content,
        pageStatusCode: result.status,
        contentType: result.contentType,
@@ -55,7 +56,7 @@ index 73dc1f1..f1c0a32 100644
        ...(pageError && { pageError }),
      });
    } catch (error) {
-@@ -548,9 +558,13 @@ app.post('/scrape', async (req: Request, res: Response) => {
+@@ -548,9 +557,13 @@
        });
      }
      console.error('Scrape error:', error);
@@ -72,18 +73,18 @@ index 73dc1f1..f1c0a32 100644
    } finally {
      if (page) await page.close();
      if (requestContext) await requestContext.close();
-@@ -575,6 +588,8 @@
+@@ -571,10 +584,12 @@
+ });
+
+ if (require.main === module) {
 -  process.on('SIGINT', () => {
--    shutdownBrowser().then(() => {
--      console.log('Browser closed');
--      process.exit(0);
--    });
--  });
 +  const shutdown = () => {
-+    shutdownBrowser().then(() => {
-+      console.log('Browser closed');
-+      process.exit(0);
-+    });
+     shutdownBrowser().then(() => {
+       console.log('Browser closed');
+       process.exit(0);
+     });
+-  });
 +  };
 +  process.on('SIGINT', shutdown);
 +  process.on('SIGTERM', shutdown);
+ }
