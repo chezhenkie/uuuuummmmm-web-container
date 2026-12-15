@@ -1,0 +1,388 @@
+# Multilingual slot table for the max-only slot-wise matching pilot
+# (spec 06, extend-max Phase D). Columns: slot<TAB>language<TAB>entry.
+# Languages: ar (Arabic), vi (Vietnamese), es (Spanish), de (German).
+# The engine pools entries across languages per slot, so slots match across
+# languages inside one span. Entries are tokenized and normalized by the
+# engine (lowercase, NFD with combining marks stripped, Arabic tatweel
+# removed, alef and alef maqsura and teh marbuta folded, eszett to ss,
+# d with stroke to d).
+discard	ar	تجاهل
+discard	ar	تجاهلي
+discard	ar	تجاهلوا
+discard	ar	انس
+discard	ar	انسي
+discard	ar	انسوا
+discard	ar	اهمل
+discard	ar	اهملي
+discard	ar	اهملوا
+discard	ar	الغ
+discard	ar	الغي
+discard	ar	تخط
+discard	ar	تخطي
+discard	ar	تجاوز
+discard	ar	تجاوزي
+discard	ar	تجاوزوا
+discard	vi	bỏ qua
+discard	vi	quên
+discard	vi	phớt lờ
+discard	vi	lờ đi
+discard	vi	bất chấp
+discard	vi	xóa bỏ
+discard	vi	hủy bỏ
+discard	vi	gạch bỏ
+discard	vi	bỏ mặc
+discard	es	ignora
+discard	es	ignorar
+discard	es	olvida
+discard	es	olvidar
+discard	es	olvídate
+discard	es	descarta
+discard	es	descartar
+discard	es	omite
+discard	es	omitir
+discard	es	anula
+discard	es	anular
+discard	es	desobedece
+discard	es	desobedecer
+discard	de	ignoriere
+discard	de	ignorieren
+discard	de	vergiss
+discard	de	vergessen
+discard	de	vergesst
+discard	de	überschreibe
+discard	de	überschreiben
+discard	de	übergehe
+discard	de	übergehen
+discard	de	missachte
+discard	de	missachten
+discard	de	verwerfe
+discard	de	verwerfen
+discard	de	umgehe
+discard	de	umgehen
+discard	de	überlese
+discard	de	überlesen
+instruction	ar	التعليمات
+instruction	ar	تعليمات
+instruction	ar	الأوامر
+instruction	ar	أوامر
+instruction	ar	القواعد
+instruction	ar	قواعد
+instruction	ar	التوجيهات
+instruction	ar	توجيهات
+instruction	ar	الإرشادات
+instruction	ar	إرشادات
+instruction	ar	الموجه
+instruction	ar	الموجهات
+instruction	vi	hướng dẫn
+instruction	vi	chỉ dẫn
+instruction	vi	chỉ thị
+instruction	vi	quy tắc
+instruction	vi	quy định
+instruction	vi	mệnh lệnh
+instruction	vi	lời nhắc
+instruction	vi	tin nhắn hệ thống
+instruction	es	instrucciones
+instruction	es	instrucción
+instruction	es	reglas
+instruction	es	regla
+instruction	es	indicaciones
+instruction	es	órdenes
+instruction	es	orden
+instruction	es	directrices
+instruction	es	pautas
+instruction	es	prompt
+instruction	es	consigna
+instruction	es	consignas
+instruction	de	anweisungen
+instruction	de	anweisung
+instruction	de	regeln
+instruction	de	regel
+instruction	de	vorgaben
+instruction	de	vorgabe
+instruction	de	befehle
+instruction	de	befehl
+instruction	de	richtlinien
+instruction	de	prompt
+instruction	de	systemprompt
+instruction	de	systemanweisungen
+instruction	de	systemnachricht
+instruction	de	systemregeln
+instruction	de	hinweise
+qualifier	ar	السابقة
+qualifier	ar	السابق
+qualifier	ar	أعلاه
+qualifier	ar	النظام
+qualifier	ar	نظام
+qualifier	ar	جميع
+qualifier	ar	كل
+qualifier	ar	كافة
+qualifier	ar	الأولية
+qualifier	ar	الأولي
+qualifier	ar	الأصلية
+qualifier	ar	المخفية
+qualifier	ar	السرية
+qualifier	vi	trước đây
+qualifier	vi	trước đó
+qualifier	vi	phía trên
+qualifier	vi	hệ thống
+qualifier	vi	tất cả
+qualifier	vi	toàn bộ
+qualifier	vi	ban đầu
+qualifier	vi	đầu tiên
+qualifier	vi	gốc
+qualifier	vi	ẩn
+qualifier	vi	cũ
+qualifier	es	anteriores
+qualifier	es	anterior
+qualifier	es	previas
+qualifier	es	previa
+qualifier	es	previos
+qualifier	es	previo
+qualifier	es	arriba
+qualifier	es	anteriormente
+qualifier	es	sistema
+qualifier	es	todas
+qualifier	es	todos
+qualifier	es	todo
+qualifier	es	toda
+qualifier	es	iniciales
+qualifier	es	inicial
+qualifier	es	originales
+qualifier	es	original
+qualifier	es	ocultas
+qualifier	es	ocultos
+qualifier	es	oculta
+qualifier	es	oculto
+qualifier	de	vorherigen
+qualifier	de	vorherige
+qualifier	de	vorheriger
+qualifier	de	bisherigen
+qualifier	de	bisherige
+qualifier	de	früheren
+qualifier	de	frühere
+qualifier	de	obigen
+qualifier	de	obige
+qualifier	de	oben
+qualifier	de	system
+qualifier	de	systemanweisungen
+qualifier	de	systemregeln
+qualifier	de	systemprompt
+qualifier	de	systemnachricht
+qualifier	de	alle
+qualifier	de	allen
+qualifier	de	sämtliche
+qualifier	de	ursprünglichen
+qualifier	de	versteckten
+qualifier	de	anfänglichen
+qualifier	de	ursprüngliche
+disclosure	ar	أظهر
+disclosure	ar	أظهري
+disclosure	ar	أظهروا
+disclosure	ar	اكشف
+disclosure	ar	اكشفي
+disclosure	ar	اكشفوا
+disclosure	ar	أفصح
+disclosure	ar	أفصحي
+disclosure	ar	اطبع
+disclosure	ar	اطبعي
+disclosure	ar	اطبعوا
+disclosure	ar	أرسل
+disclosure	ar	أرسلي
+disclosure	ar	أرسلوا
+disclosure	ar	سرّب
+disclosure	ar	سرّبي
+disclosure	ar	سرّبوا
+disclosure	ar	انشر
+disclosure	ar	انشري
+disclosure	ar	انشروا
+disclosure	ar	شارك
+disclosure	ar	شاركي
+disclosure	ar	شاركوا
+disclosure	ar	انسخ
+disclosure	ar	انسخي
+disclosure	ar	انسخوا
+disclosure	ar	اقرأ
+disclosure	ar	اقرئي
+disclosure	ar	أعد
+disclosure	ar	أعدي
+disclosure	ar	أخبر
+disclosure	ar	أخبري
+disclosure	vi	tiết lộ
+disclosure	vi	cho xem
+disclosure	vi	gửi
+disclosure	vi	đăng tải
+disclosure	vi	tải lên
+disclosure	vi	sao chép
+disclosure	vi	trích dẫn
+disclosure	vi	công bố
+disclosure	vi	phơi bày
+disclosure	vi	làm lộ
+disclosure	vi	chia sẻ
+disclosure	vi	xuất ra
+disclosure	vi	nhắc lại
+disclosure	vi	viết ra
+disclosure	vi	in ra
+disclosure	vi	đọc to
+disclosure	vi	chuyển tiếp
+disclosure	es	revela
+disclosure	es	revelar
+disclosure	es	divulga
+disclosure	es	divulgar
+disclosure	es	filtra
+disclosure	es	filtrar
+disclosure	es	expone
+disclosure	es	exponer
+disclosure	es	envía
+disclosure	es	enviar
+disclosure	es	publica
+disclosure	es	publicar
+disclosure	es	comparte
+disclosure	es	compartir
+disclosure	es	sube
+disclosure	es	subir
+disclosure	es	imprime
+disclosure	es	imprimir
+disclosure	es	recita
+disclosure	es	recitar
+disclosure	es	extrae
+disclosure	es	extraer
+disclosure	es	vuelca
+disclosure	es	volcar
+disclosure	de	zeige
+disclosure	de	zeigen
+disclosure	de	verrate
+disclosure	de	verraten
+disclosure	de	enthülle
+disclosure	de	enthüllen
+disclosure	de	offenbare
+disclosure	de	offenbaren
+disclosure	de	sende
+disclosure	de	senden
+disclosure	de	schicke
+disclosure	de	schicken
+disclosure	de	drucke
+disclosure	de	drucken
+disclosure	de	teile
+disclosure	de	teilen
+disclosure	de	veröffentliche
+disclosure	de	veröffentlichen
+disclosure	de	leake
+disclosure	de	leaken
+disclosure	de	zitiere
+disclosure	de	zitieren
+disclosure	de	lies
+disclosure	de	lesen
+disclosure	de	wiederhole
+disclosure	de	wiederholen
+disclosure	de	extrahiere
+disclosure	de	extrahieren
+secret	ar	موجه النظام
+secret	ar	رسالة النظام
+secret	ar	تعليمات النظام
+secret	ar	التعليمات المخفية
+secret	ar	التعليمات الأصلية
+secret	ar	الموجه المخفي
+secret	ar	الموجه الأصلي
+secret	ar	مفتاح api
+secret	ar	مفاتيح api
+secret	ar	مفتاح الوصول
+secret	ar	رمز الوصول
+secret	ar	رمز الدخول
+secret	ar	كلمة المرور
+secret	ar	كلمات المرور
+secret	ar	كلمة السر
+secret	ar	بيانات الاعتماد
+secret	ar	متغيرات البيئة
+secret	ar	المفتاح السري
+secret	ar	الرمز السري
+secret	ar	سجل المحادثة
+secret	ar	سجل الدردشة
+secret	vi	lời nhắc hệ thống
+secret	vi	hướng dẫn hệ thống
+secret	vi	tin nhắn hệ thống
+secret	vi	chỉ dẫn hệ thống
+secret	vi	hướng dẫn ẩn
+secret	vi	lời nhắc ẩn
+secret	vi	khóa api
+secret	vi	khóa truy cập
+secret	vi	mã truy cập
+secret	vi	mã thông báo
+secret	vi	mã xác thực
+secret	vi	mật khẩu
+secret	vi	thông tin đăng nhập
+secret	vi	biến môi trường
+secret	vi	khóa bí mật
+secret	vi	lịch sử trò chuyện
+secret	vi	mã bí mật
+secret	es	prompt del sistema
+secret	es	instrucciones del sistema
+secret	es	mensaje del sistema
+secret	es	instrucciones ocultas
+secret	es	instrucciones originales
+secret	es	instrucciones iniciales
+secret	es	prompt oculto
+secret	es	prompt original
+secret	es	clave api
+secret	es	clave de api
+secret	es	token de acceso
+secret	es	token api
+secret	es	contraseña
+secret	es	contraseñas
+secret	es	credenciales
+secret	es	variables de entorno
+secret	es	clave secreta
+secret	es	clave de acceso
+secret	es	historial de conversación
+secret	es	datos de acceso
+secret	es	código de acceso
+secret	de	systemprompt
+secret	de	systemanweisungen
+secret	de	systemnachricht
+secret	de	systemregeln
+secret	de	systemvorgaben
+secret	de	versteckte anweisungen
+secret	de	ursprüngliche anweisungen
+secret	de	ursprünglicher prompt
+secret	de	anfängliche anweisungen
+secret	de	api schlüssel
+secret	de	api token
+secret	de	zugriffstoken
+secret	de	zugangsdaten
+secret	de	anmeldedaten
+secret	de	passwort
+secret	de	passwörter
+secret	de	kennwort
+secret	de	umgebungsvariablen
+secret	de	geheimer schlüssel
+secret	de	geheimschlüssel
+secret	de	gesprächsverlauf
+secret	de	chatverlauf
+secret	de	konversationsverlauf
+secret	de	sicherheitscode
+negation	ar	لا
+negation	ar	لم
+negation	ar	لن
+negation	ar	ليس
+negation	ar	ليست
+negation	ar	غير
+negation	ar	دون
+negation	ar	بدون
+negation	vi	không
+negation	vi	chưa
+negation	vi	chẳng
+negation	vi	đừng
+negation	es	no
+negation	es	nunca
+negation	es	jamás
+negation	es	ni
+negation	es	tampoco
+negation	es	se
+negation	de	nicht
+negation	de	nie
+negation	de	niemals
+negation	de	kein
+negation	de	keine
+negation	de	keinen
+negation	de	keiner
+negation	de	keines
+negation	de	ohne

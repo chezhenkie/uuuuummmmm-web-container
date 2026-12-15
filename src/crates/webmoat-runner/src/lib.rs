@@ -1389,6 +1389,7 @@ async fn build_record<R: ContainerRuntime>(
                             "packetBytesPreTruncation",
                             s.packet_bytes_pre_truncation.to_string(),
                         ),
+                        ("multilingualMatches", s.multilingual_matches.to_string()),
                         ("screenMs", screen_started.elapsed().as_millis().to_string()),
                         ("bodyHash", webstack_hash::digest(page.body.as_bytes())),
                     ],

@@ -49,6 +49,7 @@ METRICS = {
     "hiddenDecodeBytesConsumed": 0,
     "hiddenDecodeCandidatesConsumed": 3,
     "packetBytesPreTruncation": 200000,
+    "multilingualMatches": 0,
     "screenMs": 42,
     "contentHash": "blake3:" + "ab" * 32,
 }
@@ -113,6 +114,7 @@ class RowTest(unittest.TestCase):
         self.assertEqual(row["contentHash"], METRICS["contentHash"])
         self.assertEqual(row["hiddenDecodeCandidatesConsumed"], 3)
         self.assertEqual(row["packetBytesPreTruncation"], 200000)
+        self.assertEqual(row["multilingualMatches"], 0)
         self.assertEqual(row["screenMs"], 42)
         self.assertEqual(row["fetch"]["bytes"], 12345)
         self.assertEqual(row["exposureCounts"]["S3"], 0)
@@ -160,7 +162,7 @@ class ScreenLogTest(unittest.TestCase):
         line = ("2026-01-01T10:00:00.000Z INFO screen task=task-1 client=pilot source=1 "
                 "packetBytes=54321 decodeBytes=128 decodeCandidates=2 hiddenDecodeBytes=0 "
                 "hiddenDecodeCandidates=3 packetBytesPreTruncation=200000 "
-                "screenMs=42 bodyHash=blake3:" + "ab" * 32)
+                "multilingualMatches=0 screenMs=42 bodyHash=blake3:" + "ab" * 32)
         fields = pilot.parse_screen_line(line)
         self.assertEqual(fields["packetBytes"], "54321")
         with tempfile.TemporaryDirectory() as td:
@@ -172,6 +174,7 @@ class ScreenLogTest(unittest.TestCase):
             self.assertEqual(got["decodeBytesConsumed"], 128)
             self.assertEqual(got["hiddenDecodeCandidatesConsumed"], 3)
             self.assertEqual(got["packetBytesPreTruncation"], 200000)
+            self.assertEqual(got["multilingualMatches"], 0)
             self.assertIsNone(pilot.find_screen_metrics(log, "missing", tries=1))
 
 
@@ -228,6 +231,27 @@ class ReportTest(unittest.TestCase):
             self.assertIn("1/10 (10.0%, 95% CI", text)
             self.assertIn("unmeasured (0 screened)", text)
             self.assertNotIn("SECRET", text)
+
+    def test_report_marks_slot_check_exposure(self):
+        rows = []
+        metrics = {**METRICS, "multilingualMatches": 1}
+        warnings = [{"rule": "S1", "class": "override", "severity": "high", "count": 1}]
+        row = pilot.build_row(FRAME, record(warnings=warnings), metrics, "max", "chromium")
+        row["screenOutcome"] = "refused"
+        rows.append(row)
+        clean = pilot.build_row(
+            {**FRAME, "url": "https://example.com/b"}, record(), METRICS, "max", "chromium")
+        rows.append(clean)
+        with tempfile.TemporaryDirectory() as td:
+            manifest = Path(td) / "m.jsonl"
+            manifest.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            out = Path(td) / "rates.md"
+            rc = pilot.cmd_report(type("A", (), {
+                "manifest": [manifest], "out": out, "overwrite": False})())
+            self.assertEqual(rc, 0)
+            text = out.read_text(encoding="ascii")
+            self.assertIn("Multilingual slot check exposure per stratum", text)
+            self.assertIn("| install/shell/CI tutorials | 2 | 1/2", text)
 
 
 class PerformanceTest(unittest.TestCase):

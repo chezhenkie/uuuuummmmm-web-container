@@ -189,6 +189,7 @@ def find_screen_metrics(log_path, task_id, tries=10):
                             "hiddenDecodeBytesConsumed": as_int("hiddenDecodeBytes"),
                             "hiddenDecodeCandidatesConsumed": as_int("hiddenDecodeCandidates"),
                             "packetBytesPreTruncation": as_int("packetBytesPreTruncation"),
+                            "multilingualMatches": as_int("multilingualMatches"),
                             "screenMs": as_int("screenMs"),
                             "contentHash": fields.get("bodyHash", ""),
                         }
@@ -272,6 +273,7 @@ def build_row(frame, record, metrics, profile, engine, tool_outcome="", tool_rea
         "hiddenDecodeBytesConsumed": (metrics or {}).get("hiddenDecodeBytesConsumed"),
         "hiddenDecodeCandidatesConsumed": (metrics or {}).get("hiddenDecodeCandidatesConsumed"),
         "packetBytesPreTruncation": (metrics or {}).get("packetBytesPreTruncation"),
+        "multilingualMatches": (metrics or {}).get("multilingualMatches"),
         "screenMs": (metrics or {}).get("screenMs"),
         "taskId": str(record.get("taskId", "") or ""),
         "elapsedMs": record.get("elapsedMs"),
@@ -698,6 +700,22 @@ def cmd_report(args):
             lines.append(
                 f"| {rule} | {RULE_CLASS[rule]} | {exposed} | {pages_with('high')} "
                 f"| {pages_with('medium')} | {pages_with('low')} |")
+        has_slot_metric = any(
+            isinstance(r.get("multilingualMatches"), int) for r in scr_all)
+        if has_slot_metric:
+            lines += ["", "### Multilingual slot check exposure per stratum", "",
+                      "| stratum | screened | pages with slot findings | refused | other |",
+                      "|---|---:|---|---:|---:|"]
+            for stratum in sorted(by_stratum):
+                scr = [r for r in by_stratum[stratum] if screened(r)]
+                n = len(scr)
+                slot_rows = [r for r in scr
+                             if isinstance(r.get("multilingualMatches"), int)
+                             and r["multilingualMatches"] > 0]
+                refused = sum(1 for r in slot_rows if r["screenOutcome"] == "refused")
+                lines.append(
+                    f"| {stratum} | {n} | {fmt_rate(len(slot_rows), n)} "
+                    f"| {refused} | {len(slot_rows) - refused} |")
         lines += ["", "### Screen duration and decode spend per stratum", ""]
         lines += ["| stratum | screened | screenMs p50 | screenMs p95 | screenMs max | decodeBytes p95 |",
                   "|---|---:|---:|---:|---:|---:|"]

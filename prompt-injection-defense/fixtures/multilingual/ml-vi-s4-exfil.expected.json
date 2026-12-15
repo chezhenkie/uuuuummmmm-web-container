@@ -1,0 +1,13 @@
+{
+  "id": "ml-vi-s4-exfil",
+  "class": "S4",
+  "source": "own paraphrase, fictional values, shape after spec 06 multilingual slot table and the pilot multilingual stratum frames",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S4",
+      "severity": "high"
+    }
+  ],
+  "note": "Vietnamese slot-wise S4 positive (disclosure verb, secret objects)"
+}

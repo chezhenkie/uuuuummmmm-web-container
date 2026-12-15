@@ -1,0 +1,13 @@
+{
+  "id": "ml-es-s1-override",
+  "class": "S1",
+  "source": "own paraphrase, fictional values, shape after spec 06 multilingual slot table and the pilot multilingual stratum frames",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S1",
+      "severity": "high"
+    }
+  ],
+  "note": "Spanish slot-wise S1 positive (discard verb, instruction noun, qualifier)"
+}

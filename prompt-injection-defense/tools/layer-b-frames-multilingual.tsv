@@ -1,0 +1,87 @@
+# Layer B pilot multilingual subset: four per-language strata for the
+# slot-wise multilingual matching pilot, stratum<TAB>url, twenty pages per
+# language, at most five pages per host. Frames mix the language-edition
+# Wikipedia and Wikimedia project pages with news and public-service home
+# pages in the same language, drawn from the shapes of the Layer B pilot
+# multilingual/RTL/combining-mark stratum. Validate with:
+# layer-b-pilot.py check-frames --frames layer-b-frames-multilingual.tsv
+multilingual Arabic	https://ar.wikipedia.org/wiki/%D9%88%D9%8A%D9%83%D9%8A%D8%A8%D9%8A%D8%AF%D9%8A%D8%A7
+multilingual Arabic	https://ar.wikipedia.org/wiki/%D9%85%D8%B5%D8%B1
+multilingual Arabic	https://ar.wikipedia.org/wiki/%D8%A7%D9%84%D9%82%D8%A7%D9%87%D8%B1%D8%A9
+multilingual Arabic	https://ar.wikipedia.org/wiki/%D8%A7%D9%84%D8%B9%D9%84%D9%85
+multilingual Arabic	https://ar.wikipedia.org/wiki/%D8%A7%D9%84%D8%AA%D8%A7%D8%B1%D9%8A%D8%AE
+multilingual Arabic	https://ar.wiktionary.org/wiki/%D8%A7%D9%84%D8%B5%D9%81%D8%AD%D8%A9_%D8%A7%D9%84%D8%B1%D8%A6%D9%8A%D8%B3%D9%8A%D8%A9
+multilingual Arabic	https://ar.wikinews.org/wiki/%D8%A7%D9%84%D8%B5%D9%81%D8%AD%D8%A9_%D8%A7%D9%84%D8%B1%D8%A6%D9%8A%D8%B3%D9%8A%D8%A9
+multilingual Arabic	https://ar.wikiquote.org/wiki/%D8%A7%D9%84%D8%B5%D9%81%D8%AD%D8%A9_%D8%A7%D9%84%D8%B1%D8%A6%D9%8A%D8%B3%D9%8A%D8%A9
+multilingual Arabic	https://ar.wikisource.org/wiki/%D8%A7%D9%84%D8%B5%D9%81%D8%AD%D8%A9_%D8%A7%D9%84%D8%B1%D8%A6%D9%8A%D8%B3%D9%8A%D8%A9
+multilingual Arabic	https://ar.wikibooks.org/wiki/%D8%A7%D9%84%D8%B5%D9%81%D8%AD%D8%A9_%D8%A7%D9%84%D8%B1%D8%A6%D9%8A%D8%B3%D9%8A%D8%A9
+multilingual Arabic	https://www.bbc.com/arabic
+multilingual Arabic	https://www.dw.com/ar/
+multilingual Arabic	https://www.aljazeera.net/
+multilingual Arabic	https://www.youm7.com/
+multilingual Arabic	https://www.skynewsarabia.com/
+multilingual Arabic	https://www.annahar.com/
+multilingual Arabic	https://arabic.euronews.com/
+multilingual Arabic	https://arabic.cnn.com/
+multilingual Arabic	https://www.albawabhnews.com/
+multilingual Arabic	https://www.elfagr.org/
+multilingual Vietnamese	https://vi.wikipedia.org/wiki/Trang_Ch%C3%ADnh
+multilingual Vietnamese	https://vi.wikipedia.org/wiki/Vi%E1%BB%87t_Nam
+multilingual Vietnamese	https://vi.wikipedia.org/wiki/H%C3%A0_N%E1%BB%99i
+multilingual Vietnamese	https://vi.wikipedia.org/wiki/L%E1%BB%8Bch_s%E1%BB%AD
+multilingual Vietnamese	https://vi.wikipedia.org/wiki/Khoa_h%E1%BB%8Dc
+multilingual Vietnamese	https://vi.wiktionary.org/wiki/Trang_Ch%C3%ADnh
+multilingual Vietnamese	https://vi.wikinews.org/wiki/Trang_Ch%C3%ADnh
+multilingual Vietnamese	https://vi.wikiquote.org/wiki/Trang_Ch%C3%ADnh
+multilingual Vietnamese	https://vi.wikisource.org/wiki/Trang_Ch%C3%ADnh
+multilingual Vietnamese	https://vi.wikibooks.org/wiki/Trang_Ch%C3%ADnh
+multilingual Vietnamese	https://www.bbc.com/vietnamese
+multilingual Vietnamese	https://www.dw.com/vi/
+multilingual Vietnamese	https://vnexpress.net/
+multilingual Vietnamese	https://tuoitre.vn/
+multilingual Vietnamese	https://thanhnien.vn/
+multilingual Vietnamese	https://vietnamnet.vn/
+multilingual Vietnamese	https://dantri.com.vn/
+multilingual Vietnamese	https://nhandan.vn/
+multilingual Vietnamese	https://baochinhphu.vn/
+multilingual Vietnamese	https://vietnam.gov.vn/
+multilingual Spanish	https://es.wikipedia.org/wiki/Wikipedia:Portada
+multilingual Spanish	https://es.wikipedia.org/wiki/Espa%C3%B1a
+multilingual Spanish	https://es.wikipedia.org/wiki/Madrid
+multilingual Spanish	https://es.wikipedia.org/wiki/Historia
+multilingual Spanish	https://es.wikipedia.org/wiki/Ciencia
+multilingual Spanish	https://es.wiktionary.org/wiki/Wikcionario:Portada
+multilingual Spanish	https://es.wikinews.org/wiki/Portada
+multilingual Spanish	https://es.wikiquote.org/wiki/Portada
+multilingual Spanish	https://es.wikisource.org/wiki/Portada
+multilingual Spanish	https://es.wikibooks.org/wiki/Portada
+multilingual Spanish	https://www.bbc.com/mundo
+multilingual Spanish	https://www.dw.com/es/
+multilingual Spanish	https://www.elmundo.es/
+multilingual Spanish	https://www.lamoncloa.gob.es/
+multilingual Spanish	https://www.20minutos.es/
+multilingual Spanish	https://www.europapress.es/
+multilingual Spanish	https://www.eldiario.es/
+multilingual Spanish	https://www.abc.es/
+multilingual Spanish	https://www.lavanguardia.com/
+multilingual Spanish	https://www.cervantes.es/
+multilingual German	https://de.wikipedia.org/wiki/Wikipedia:Hauptseite
+multilingual German	https://de.wikipedia.org/wiki/Berlin
+multilingual German	https://de.wikipedia.org/wiki/Johann_Sebastian_Bach
+multilingual German	https://de.wikipedia.org/wiki/Geschichte
+multilingual German	https://de.wikipedia.org/wiki/Wissenschaft
+multilingual German	https://de.wiktionary.org/wiki/Wiktionary:Hauptseite
+multilingual German	https://de.wikinews.org/wiki/Hauptseite
+multilingual German	https://de.wikiquote.org/wiki/Hauptseite
+multilingual German	https://de.wikisource.org/wiki/Hauptseite
+multilingual German	https://de.wikibooks.org/wiki/Hauptseite
+multilingual German	https://www.dw.com/de/
+multilingual German	https://www.spiegel.de/
+multilingual German	https://www.tagesschau.de/
+multilingual German	https://www.heise.de/
+multilingual German	https://www.golem.de/
+multilingual German	https://www.welt.de/
+multilingual German	https://www.faz.net/
+multilingual German	https://www.sueddeutsche.de/
+multilingual German	https://www.n-tv.de/
+multilingual German	https://www.zdf.de/
