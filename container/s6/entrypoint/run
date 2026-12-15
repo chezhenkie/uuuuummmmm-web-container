@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 022
 export HOME=/tmp
 unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy
 SUID=/command/s6-setuidgid

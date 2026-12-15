@@ -131,6 +131,8 @@ pub fn container_definition(spool_abs: &Path, advertise: &str, memory_mib: u64) 
                     "--dns", "127.0.0.1",
                     "--read-only",
                     "--cap-drop", "ALL",
+                    "--cap-add", "SETUID",
+                    "--cap-add", "SETGID",
                     "--security-opt", "no-new-privileges",
                     "--mount", in_mount,
                     "--mount", out_mount,
@@ -407,6 +409,9 @@ mod tests {
         assert!(start_args
             .windows(2)
             .any(|w| w[0] == "--add-host" && w[1] == "host.docker.internal:host-gateway"));
+        assert!(start_args.windows(2).any(|w| w[0] == "--cap-drop" && w[1] == "ALL"));
+        assert!(start_args.windows(2).any(|w| w[0] == "--cap-add" && w[1] == "SETUID"));
+        assert!(start_args.windows(2).any(|w| w[0] == "--cap-add" && w[1] == "SETGID"));
         // A different spool path must fail with the field name.
         let err = validate_container_definition(&path, &root.join("elsewhere"), advertise, 4096)
             .unwrap_err();

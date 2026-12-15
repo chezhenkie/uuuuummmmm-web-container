@@ -65,6 +65,7 @@ host_path() {
 
 setup_env
 mkdir -p "$WORK/in" "$WORK/out"
+chmod 0777 "$WORK/out"
 task_deadline=$(date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
 batch_deadline=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
 printf '{"v":1,"batchId":"b-contract","tag":"contract-tag-0123456789abcdef0123","deadlineAt":"%s","maxTasks":2,"perFileBytes":16777216}\n' "$batch_deadline" > "$WORK/in/batch.json"
@@ -79,7 +80,8 @@ done
 
 start_ts=$(date +%s)
 "$DOCKER" run -d --name "$NAME" \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+  --security-opt no-new-privileges \
   --dns=127.0.0.1 \
   --mount "type=bind,src=$(host_path "$WORK/in"),dst=/spool/in,readonly" \
   --mount "type=bind,src=$(host_path "$WORK/out"),dst=/spool/out" \

@@ -2,13 +2,14 @@
 # Load the container environment s6-overlay recorded, prepare the tmpfs
 # paths for the non-root service user, then run init-proxy as webmoat.
 # A failed init-proxy writes its exit code and halts the container.
+# The container drops all capabilities, so root cannot chown; tmpfs
+# paths root creates are opened to webmoat by mode instead.
 set -u
 mkdir -p /run/webmoat
-chown webmoat:webmoat /run/webmoat
+chmod 1777 /run/webmoat
 chmod 1777 /tmp
 : > /run/proxy.env
-chown webmoat:webmoat /run/proxy.env
-chmod 0600 /run/proxy.env
+chmod 0666 /run/proxy.env
 if [ -d /run/s6/container_environment ]; then
   for f in /run/s6/container_environment/*; do
     [ -f "$f" ] || continue

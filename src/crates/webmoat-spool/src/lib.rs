@@ -1,7 +1,9 @@
 //! Spool layout helpers: `in/` requests read-only in the container,
-//! `out/` results writable. The spool is swept on every start and at
-//! the end of every batch; a `.part` file is never read. Batch file
-//! writes and the container lifecycle land in Phase 2.
+//! `out/` results writable. The parent spool stays owner-only while
+//! `in/` is readable and `out/` is writable by the non-root container
+//! user; the bind mount sees the directory modes directly. The spool
+//! is swept on every start and at the end of every batch; a `.part`
+//! file is never read.
 
 use serde_json::{json, Value};
 use std::io::{self, Read, Write};
@@ -22,7 +24,31 @@ pub fn out_dir(spool: &Path) -> PathBuf {
 
 pub fn ensure_layout(spool: &Path) -> io::Result<()> {
     create_dir_private(&in_dir(spool))?;
-    create_dir_private(&out_dir(spool))
+    create_dir_private(&out_dir(spool))?;
+    set_spool_dir_modes(&in_dir(spool), &out_dir(spool))
+}
+
+#[cfg(unix)]
+fn set_spool_dir_modes(in_dir: &Path, out_dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(in_dir, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::set_permissions(out_dir, std::fs::Permissions::from_mode(0o777))
+}
+
+#[cfg(not(unix))]
+fn set_spool_dir_modes(_in_dir: &Path, _out_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_in_file_mode(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644))
+}
+
+#[cfg(not(unix))]
+fn set_in_file_mode(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 pub fn layout_writable(spool: &Path) -> bool {
@@ -81,6 +107,8 @@ fn write_part_rename(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let mut file = std::fs::File::create(&part)?;
         file.write_all(bytes)?;
         file.flush()?;
+        drop(file);
+        set_in_file_mode(&part)?;
         std::fs::rename(&part, path)
     })();
     if write.is_err() {
@@ -145,7 +173,9 @@ pub fn write_task(
 
 /// The `in/end` marker that ends a batch drain.
 pub fn write_end(spool: &Path) -> io::Result<()> {
-    std::fs::write(in_dir(spool).join("end"), b"")
+    let path = in_dir(spool).join("end");
+    std::fs::write(&path, b"")?;
+    set_in_file_mode(&path)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -203,6 +233,24 @@ mod tests {
         std::fs::write(out_dir(&spool).join("t1.json.part"), b"x").unwrap();
         assert_eq!(sweep(&spool), 2);
         assert_eq!(count_entries(&in_dir(&spool)), 0);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn layout_modes_reach_the_container_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("webmoat-spool-modes-{}", std::process::id()));
+        let spool = base.join("spool");
+        ensure_layout(&spool).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&spool), 0o700);
+        assert_eq!(mode(&in_dir(&spool)), 0o755);
+        assert_eq!(mode(&out_dir(&spool)), 0o777);
+        write_part_rename(&in_dir(&spool).join("batch.json"), b"{}").unwrap();
+        write_end(&spool).unwrap();
+        assert_eq!(mode(&in_dir(&spool).join("batch.json")), 0o644);
+        assert_eq!(mode(&in_dir(&spool).join("end")), 0o644);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

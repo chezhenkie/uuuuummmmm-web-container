@@ -15,6 +15,7 @@ NAME=webmoat-smoke
 WORK=$(mktemp -d "$REPO/scratch/smoke.XXXXXX")
 echo "smoke workdir $WORK"
 mkdir -p "$WORK/in" "$WORK/out"
+chmod 0777 "$WORK/out"
 
 cleanup() {
   "$DOCKER" rm -f "$NAME" >/dev/null 2>&1 || true
@@ -45,7 +46,8 @@ host_path() {
   esac
 }
 "$DOCKER" run -d --name "$NAME" \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+  --security-opt no-new-privileges \
   --dns=127.0.0.1 \
   --mount "type=bind,src=$(host_path "$WORK/in"),dst=/spool/in,readonly" \
   --mount "type=bind,src=$(host_path "$WORK/out"),dst=/spool/out" \

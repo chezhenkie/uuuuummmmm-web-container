@@ -169,11 +169,13 @@ jobs:
           }).listen(8099, '127.0.0.1');
           EOF
           WORK=$PWD/scratch/p15
+          chmod 0777 "$WORK/out"
           NAME=webmoat-p15
           cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           docker run -d --name "$NAME" \
-            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+            --security-opt no-new-privileges \
             --dns=127.0.0.1 \
             --mount "type=bind,src=$WORK/in,dst=/spool/in,readonly" \
             --mount "type=bind,src=$WORK/out,dst=/spool/out" \
@@ -233,6 +235,7 @@ jobs:
         run: |
           set -eu
           mkdir -p scratch/p16/empty-in scratch/p16/bad-in scratch/p16/fail-in scratch/p16/out
+          chmod 0777 scratch/p16/out
           printf '{"tag":"broken' > scratch/p16/bad-in/batch.json
           batch_deadline=$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%S.000Z)
           printf '{"v":1,"batchId":"b-p16","tag":"p16-tag-0123456789abcdef0123","deadlineAt":"%s","maxTasks":1,"perFileBytes":16777216}\n' "$batch_deadline" > scratch/p16/fail-in/batch.json
@@ -270,7 +273,8 @@ jobs:
             shift 2
             docker rm -f "$name" >/dev/null 2>&1 || true
             docker run -d --name "$name" \
-              --read-only --cap-drop ALL --security-opt no-new-privileges \
+              --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+              --security-opt no-new-privileges \
               --dns=127.0.0.1 \
               --mount "type=bind,src=$PWD/$in,dst=/spool/in,readonly" \
               --mount "type=bind,src=$PWD/scratch/p16/out,dst=/spool/out" \
