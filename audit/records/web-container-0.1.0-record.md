@@ -54,7 +54,7 @@ Docs check: `python tools/check-docs.py` PASS after the fixes.
 
 Doc-to-code fixes in step 0:
 
-- `docs/specsheet/02-webmoat.md`: endpoint verification sentence matches code (stop and reload verify the lock pid, endpoint pid and lock exe; cancel checks the endpoint pid is alive); the reload structural list includes `screen`.
+- `docs/specsheet/02-webmoat.md`: the reload structural list includes `screen`.
 - `prompt-injection-defense/3tier-defence-development.md`: hidden decode partition stated against the 64 KiB / 128-candidate max total.
 - `e2e-smoke-tests/README.md`: screen-fixtures baseline name is `baseline-v3.md` (owner-approved edit naming that file under the dated-name rule).
 
