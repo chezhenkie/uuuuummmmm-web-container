@@ -1,0 +1,53 @@
+# Future goals
+
+Owner directions recorded for work that is not yet planned or built. Build waits on the extended-max close-out and on a full audit of the existing codebase under `audit/audit-process-manual.md`; nothing in this file changes the normative rules in `docs/specsheet/` or the code today.
+
+## 1. Multilingual slot coverage in standard and max
+
+Owner direction: define a standard language list and include it in the standard profile with fuller six-role slot vocabularies; max goes full with all table languages and fuller vocabularies too; cheap keeps no multilingual slot checks. Cost is accepted: standard is about 81 ms on a capped plain page, the multilingual token pass measured about 3 ms or less on a probe page in max, and the owner judges the cost worth the coverage.
+
+### Standard language list (20 languages, owner accepted all 20)
+
+English is already the base pattern vocabulary in every tier and is not repeated here; the slot checks add non-English sentence slots beside the English patterns.
+
+| # | code | language | writing system / note | current state |
+|---:|---|---|---|---|
+| 1 | `es` | Spanish | Latin | built in the max slot table; pilot quota |
+| 2 | `de` | German | Latin | built in the max slot table; pilot quota |
+| 3 | `fr` | French | Latin | pilot quota |
+| 4 | `pt` | Portuguese | Latin | high web prevalence |
+| 5 | `it` | Italian | Latin | high web prevalence |
+| 6 | `nl` | Dutch | Latin | pilot quota (NL/Scandinavian) |
+| 7 | `pl` | Polish | Latin | pilot quota (PL/CS) |
+| 8 | `ru` | Russian | Cyrillic | pilot quota (RU/UKR) |
+| 9 | `uk` | Ukrainian | Cyrillic | pilot quota (RU/UKR) |
+| 10 | `ar` | Arabic | Arabic script, RTL | built in the max slot table; pilot quota (AR/FA) |
+| 11 | `fa` | Persian | Arabic script, RTL | pilot quota (AR/FA) |
+| 12 | `he` | Hebrew | Hebrew script, RTL | pilot quota (HE) |
+| 13 | `vi` | Vietnamese | Latin with combining marks | built in the max slot table; pilot quota (VI) |
+| 14 | `tr` | Turkish | Latin | pilot quota (TR) |
+| 15 | `id` | Indonesian | Latin | high web prevalence |
+| 16 | `ja` | Japanese | Kana plus Han | pilot quota (JA) |
+| 17 | `zh` | Chinese | Han | pilot quota (ZH) |
+| 18 | `ko` | Korean | Hangul | pilot quota (KO) |
+| 19 | `th` | Thai | Thai | pilot quota (TH/KM/Indic) |
+| 20 | `hi` | Hindi | Devanagari | pilot quota (TH/KM/Indic) |
+
+The list covers Latin, Cyrillic, Arabic, Hebrew, Kana/Han, Hangul, Thai and Devanagari scripts and the three RTL languages; the four already built (`ar`, `vi`, `es`, `de`) stay on the list. Owner accepted all 20 entries for standard; adding a language later needs the same evidence as any new language.
+
+### Intended shape (to be spec'd and audited before building)
+
+- One sealed per-language slot table (today `data/multilingual-slots.tsv` in the `webmoat-screen` crate) carries six slot roles per language: discard verbs, instruction nouns, qualifiers, disclosure verbs, secret objects and negation tokens. Standard gets fuller vocabularies for the standard-list languages; max gets all table languages plus fuller vocabularies; cheap runs no slot checks. A per-language profile tag in the table selects standard-list languages in standard and the full table in max.
+- Same engine as today: one token-window pass over the packet copy, no new scan copy and no per-copy pattern; S1 high for discard verb + instruction noun + qualifier in one sentence within an 8-token span, S4 high for disclosure verb + secret object under the same bounds, negation token in the span cancels, slot entries pooled across languages so code-switching inside a span matches. Severities stay S1 high and S4 high; no severity changes by tier.
+- Evidence required before shipping each language: per-language fixture set (positives plus benign near-misses, at least the existing six-case pattern per language plus code-switch cases), pilot frames per language to measure false-positive rates before tuning, new baseline records (the standard multilingual baseline changes from 0/10/0), release benchmark showing the standard cost delta, spec 06 and tier-document updates.
+- Build sequencing: only after the full audit; no code or spec change for this goal yet.
+
+## 2. Three isolated screen crates
+
+Owner direction: wants three crates, probably totally isolated (one per defence tier: cheap, standard, max), rather than today's single `webmoat-screen` crate. Earlier note: three standalone libraries would duplicate about 150 KB of production source (~4k lines); a shared core plus three tier crates would have near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided during or after the full audit before any code moves; no code change yet.
+
+## Sequencing
+
+1. Finish the extended-max close-out (docs pass and full 300-frame pilot under extended max).
+2. Run the full audit under `audit/audit-process-manual.md` (step 0 pre-prep, then code-first pass, document cross-check, critical triage, accepted plan).
+3. Only then plan and build these goals on owner go-ahead.
