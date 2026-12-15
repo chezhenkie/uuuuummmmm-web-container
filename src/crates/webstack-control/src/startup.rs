@@ -387,7 +387,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let root = Path::new("/srv/webmoat");
         let config = root.join("custom.json");
-        let exe = root.join("webmoat");
+        let exe = root.join(binary_file_name("webmoat"));
         let exec = systemd_command_line(&exe, &config);
         for name in ["webmoat-startup.service", "webmoat-ensure.service"] {
             let text = format!("[Service]\nType=oneshot\nExecStart={exec}\n");
