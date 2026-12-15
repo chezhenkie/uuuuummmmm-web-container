@@ -18,6 +18,7 @@ webmoat-egress = { path = "../webmoat-egress" }
 webmoat-blocklist = { path = "../webmoat-blocklist" }
 webmoat-bridge = { path = "../webmoat-bridge" }
 webstack-definition = { path = "../webstack-definition" }
+webstack-hash = { path = "../webstack-hash" }
 
 [dev-dependencies]
 webmoat-bridge = { path = "../webmoat-bridge", features = ["test-support"] }

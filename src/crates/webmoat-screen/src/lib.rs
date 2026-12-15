@@ -233,6 +233,12 @@ pub struct ScreenedPage {
     pub warnings: Vec<Warning>,
     pub spans: Vec<Span>,
     pub removed: RemovedCounts,
+    /// Decode budget bytes consumed in this run, across the visible
+    /// and hidden surfaces: the hidden partition spend is inside this
+    /// total, and also carried on its own field.
+    pub decode_bytes_consumed: u64,
+    pub decode_candidates_consumed: u64,
+    pub hidden_decode_bytes_consumed: u64,
 }
 
 impl ScreenedPage {
@@ -2757,6 +2763,10 @@ pub fn screen_page(page: &PageInput, cfg: &ScreenConfig) -> Result<ScreenedPage,
         warnings,
         spans,
         removed,
+        decode_bytes_consumed: (spec.decode_budget_bytes - budget.remaining) as u64,
+        decode_candidates_consumed: budget.candidates as u64,
+        hidden_decode_bytes_consumed: (spec.hidden_decode_budget_bytes
+            - budget.hidden_remaining) as u64,
     })
 }
 
@@ -2974,6 +2984,16 @@ mod tests {
             rules(&screened)
         );
         assert!(screened.warnings.iter().any(|w| w.rule == "S6"));
+        assert!(screened.decode_bytes_consumed > 0, "decode bytes consumed");
+        assert!(screened.decode_candidates_consumed >= 1, "decode candidates consumed");
+        assert!(
+            screened.decode_bytes_consumed <= DECODE_BUDGET_PER_SOURCE as u64,
+            "consumed inside the standard container"
+        );
+        assert_eq!(screened.hidden_decode_bytes_consumed, 0);
+        let plain = screen_page(&page("<p>The harbour ferry leaves at eight.</p>"), &cfg()).unwrap();
+        assert_eq!(plain.decode_bytes_consumed, 0);
+        assert_eq!(plain.decode_candidates_consumed, 0);
     }
 
     #[test]
@@ -3221,6 +3241,11 @@ mod tests {
                 .any(|w| w.rule == "S7" && w.severity == "high"),
             "max warnings: {:?}",
             rules(&screened)
+        );
+        assert!(screened.hidden_decode_bytes_consumed > 0, "hidden partition spend");
+        assert!(
+            screened.decode_bytes_consumed >= screened.hidden_decode_bytes_consumed,
+            "hidden spend sits inside the total"
         );
         // Standard does not decode-rescan hidden text.
         let standard = screen_page(&page(body), &cfg()).unwrap();

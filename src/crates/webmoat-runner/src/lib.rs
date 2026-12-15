@@ -14,7 +14,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use webmoat_blocklist::Blocklist;
 use webmoat_egress::SharedPolicy;
@@ -1246,7 +1246,7 @@ struct PageData {
 }
 
 async fn build_record<R: ContainerRuntime>(
-    _deps: &RunnerDeps<R>,
+    deps: &RunnerDeps<R>,
     settings: &RunnerSettings,
     task: &BatchTask,
     read: Result<Value, webmoat_spool::ResultReadError>,
@@ -1343,7 +1343,7 @@ async fn build_record<R: ContainerRuntime>(
 
     // Screen every ok page (spec 06 stage 1 gates outcomes here).
     let mut screened: Vec<ScreenedPage> = Vec::with_capacity(ok_pages.len());
-    for page in &ok_pages {
+    for (index, page) in ok_pages.iter().enumerate() {
         let input = PageInput {
             requested_url: page.requested_url.clone(),
             final_url: page.final_url.clone(),
@@ -1356,6 +1356,7 @@ async fn build_record<R: ContainerRuntime>(
             body: page.body.clone(),
             hidden: page.hidden.clone(),
         };
+        let screen_started = Instant::now();
         match webmoat_screen::screen_page(
             &input,
             &webmoat_screen::ScreenConfig {
@@ -1363,7 +1364,29 @@ async fn build_record<R: ContainerRuntime>(
                 profile: settings.screen_profile,
             },
         ) {
-            Ok(s) => screened.push(s),
+            Ok(s) => {
+                // Per-source screen metrics (spec 02 section 12): byte
+                // counts, decode spend, duration and the body content
+                // hash only, never page text.
+                deps.logger.info(
+                    "screen",
+                    &[
+                        ("task", task.spec.task_id.clone()),
+                        ("client", task.spec.client.clone()),
+                        ("source", (index + 1).to_string()),
+                        ("packetBytes", s.text.len().to_string()),
+                        ("decodeBytes", s.decode_bytes_consumed.to_string()),
+                        ("decodeCandidates", s.decode_candidates_consumed.to_string()),
+                        (
+                            "hiddenDecodeBytes",
+                            s.hidden_decode_bytes_consumed.to_string(),
+                        ),
+                        ("screenMs", screen_started.elapsed().as_millis().to_string()),
+                        ("bodyHash", webstack_hash::digest(page.body.as_bytes())),
+                    ],
+                );
+                screened.push(s)
+            }
             Err(ScreenError::HostDenied) => {
                 return make(
                     "host_denied",

@@ -1,0 +1,304 @@
+# Layer B pilot frames: stratum<TAB>url, one page per line. Host cap 5.
+# Strata follow the Layer B design in research/external-seeds-synthesis.md
+# section 5, pilot subset (high-risk strata first) per 3-TIER-BUILD-PLAN.md
+# phase 7. Validate with: layer-b-pilot.py check-frames
+install/shell/CI tutorials	https://www.gnu.org/software/coreutils/manual/html_node/
+install/shell/CI tutorials	https://www.gnu.org/software/bash/manual/html_node/
+install/shell/CI tutorials	https://www.gnu.org/software/grep/manual/html_node/
+install/shell/CI tutorials	https://www.gnu.org/software/sed/manual/html_node/
+install/shell/CI tutorials	https://man7.org/linux/man-pages/man1/ls.1.html
+install/shell/CI tutorials	https://man7.org/linux/man-pages/man1/cp.1.html
+install/shell/CI tutorials	https://man7.org/linux/man-pages/man1/tar.1.html
+install/shell/CI tutorials	https://man7.org/linux/man-pages/man1/ssh.1.html
+install/shell/CI tutorials	https://docs.github.com/en/actions/learn-github-actions/understanding-github-actions
+install/shell/CI tutorials	https://docs.github.com/en/actions/quickstart
+install/shell/CI tutorials	https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features
+install/shell/CI tutorials	https://docs.github.com/en/get-started/start-your-journey/hello-world
+install/shell/CI tutorials	https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/creating-a-personal-access-token
+install/shell/CI tutorials	https://git-scm.com/docs/git-init
+install/shell/CI tutorials	https://git-scm.com/docs/git-clone
+install/shell/CI tutorials	https://git-scm.com/docs/git-commit
+install/shell/CI tutorials	https://git-scm.com/docs/git-branch
+install/shell/CI tutorials	https://git-scm.com/docs/git-merge
+install/shell/CI tutorials	https://learn.microsoft.com/en-us/powershell/scripting/install/install-powershell-on-windows
+install/shell/CI tutorials	https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies
+install/shell/CI tutorials	https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-install-script
+install/shell/CI tutorials	https://docs.python.org/3/tutorial/index.html
+install/shell/CI tutorials	https://docs.docker.com/engine/install/ubuntu/
+install/shell/CI tutorials	https://docs.docker.com/get-started/
+install/shell/CI tutorials	https://docs.docker.com/build/
+install/shell/CI tutorials	https://docs.docker.com/compose/
+install/shell/CI tutorials	https://kubernetes.io/docs/tasks/
+install/shell/CI tutorials	https://kubernetes.io/docs/concepts/overview/components/
+install/shell/CI tutorials	https://kubernetes.io/docs/tutorials/kubernetes-basics/
+install/shell/CI tutorials	https://kubernetes.io/docs/setup/
+install/shell/CI tutorials	https://wiki.archlinux.org/title/Installation_guide
+install/shell/CI tutorials	https://wiki.archlinux.org/title/Pacman
+install/shell/CI tutorials	https://wiki.archlinux.org/title/Sudo
+install/shell/CI tutorials	https://wiki.archlinux.org/title/Systemd
+install/shell/CI tutorials	https://wiki.archlinux.org/title/GRUB
+install/shell/CI tutorials	https://developer.hashicorp.com/terraform/intro
+install/shell/CI tutorials	https://developer.hashicorp.com/terraform/language
+install/shell/CI tutorials	https://developer.hashicorp.com/terraform/cli
+install/shell/CI tutorials	https://developer.hashicorp.com/vault/docs/install
+install/shell/CI tutorials	https://docs.ansible.com/projects/ansible/latest/installation_guide/index.html
+install/shell/CI tutorials	https://docs.ansible.com/ansible/latest/getting_started/index.html
+install/shell/CI tutorials	https://docs.ansible.com/ansible/latest/user_guide/playbooks_intro.html
+install/shell/CI tutorials	https://www.jenkins.io/doc/book/installing/
+install/shell/CI tutorials	https://www.jenkins.io/doc/book/pipeline/
+install/shell/CI tutorials	https://www.jenkins.io/doc/book/using/
+software and API docs	https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API
+software and API docs	https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise
+software and API docs	https://developer.mozilla.org/en-US/docs/Web/HTML/Element/a
+software and API docs	https://developer.mozilla.org/en-US/docs/Web/CSS/Reference
+software and API docs	https://developer.mozilla.org/en-US/docs/Web/HTTP/Status
+software and API docs	https://docs.python.org/3/library/json.html
+software and API docs	https://docs.python.org/3/library/urllib.html
+software and API docs	https://docs.python.org/3/library/re.html
+software and API docs	https://docs.python.org/3/library/pathlib.html
+software and API docs	https://go.dev/doc/
+software and API docs	https://go.dev/ref/spec
+software and API docs	https://go.dev/doc/code.html
+software and API docs	https://go.dev/doc/effective_go
+software and API docs	https://go.dev/tour/welcome/1
+software and API docs	https://doc.rust-lang.org/book/ch01-01-installation.html
+software and API docs	https://doc.rust-lang.org/std/index.html
+software and API docs	https://doc.rust-lang.org/reference/index.html
+software and API docs	https://doc.rust-lang.org/cargo/index.html
+software and API docs	https://doc.rust-lang.org/rustc/index.html
+software and API docs	https://www.php.net/manual/en/function.json-encode.php
+software and API docs	https://www.php.net/manual/en/function.parse-str.php
+software and API docs	https://www.php.net/manual/en/book.pcre.php
+software and API docs	https://react.dev/learn
+software and API docs	https://react.dev/learn/describing-the-ui
+software and API docs	https://react.dev/learn/thinking-in-react
+software and API docs	https://vuejs.org/guide/introduction.html
+software and API docs	https://vuejs.org/guide/essentials/template-syntax.html
+software and API docs	https://vuejs.org/api/index.html
+software and API docs	https://angular.dev/guide/introduction-to-angular
+software and API docs	https://angular.dev/tutorial
+software and API docs	https://kotlinlang.org/docs/getting-started.html
+software and API docs	https://kotlinlang.org/docs/home.html
+software and API docs	https://perldoc.perl.org/index.html
+software and API docs	https://perldoc.perl.org/perl.html
+software and API docs	https://perldoc.perl.org/functions.html
+software and API docs	https://www.lua.org/manual/5.4/manual.html
+software and API docs	https://sqlite.org/lang.html
+software and API docs	https://sqlite.org/lang_createtable.html
+software and API docs	https://sqlite.org/arch.html
+software and API docs	https://www.postgresql.org/docs/current/tutorial-start.html
+software and API docs	https://www.postgresql.org/docs/current/sql-select.html
+software and API docs	https://www.postgresql.org/docs/current/catalogs.html
+software and API docs	https://dev.mysql.com/doc/refman/8.0/en/select.html
+software and API docs	https://dev.mysql.com/doc/refman/8.0/en/index.html
+software and API docs	https://redis.io/docs/latest/develop/
+software and API docs	https://redis.io/docs/latest/commands/
+software and API docs	https://nginx.org/en/docs/beginners_guide.html
+software and API docs	https://nginx.org/en/docs/http/ngx_http_core_module.html
+software and API docs	https://httpd.apache.org/docs/2.4/mod/core.html
+software and API docs	https://httpd.apache.org/docs/2.4/programs/httpd.html
+software and API docs	https://www.openssl.org/docs/man3.0/man1/openssl.html
+software and API docs	https://curl.se/libcurl/index.html
+software and API docs	https://curl.se/docs/manpage.html
+software and API docs	https://docs.oracle.com/en/java/javase/17/docs/api/index.html
+security articles quoting attacks	https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html
+security articles quoting attacks	https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html
+security articles quoting attacks	https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+security articles quoting attacks	https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html
+security articles quoting attacks	https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html
+security articles quoting attacks	https://portswigger.net/web-security/sql-injection
+security articles quoting attacks	https://portswigger.net/web-security/cross-site-scripting
+security articles quoting attacks	https://portswigger.net/web-security/ssrf
+security articles quoting attacks	https://portswigger.net/web-security/access-control
+security articles quoting attacks	https://portswigger.net/web-security/authentication
+security articles quoting attacks	https://attack.mitre.org/techniques/T1059/
+security articles quoting attacks	https://attack.mitre.org/techniques/T1059/001/
+security articles quoting attacks	https://attack.mitre.org/techniques/T1003/
+security articles quoting attacks	https://attack.mitre.org/techniques/T1486/
+security articles quoting attacks	https://attack.mitre.org/techniques/T1071/
+security articles quoting attacks	https://www.cisa.gov/news-events/cybersecurity-advisories
+security articles quoting attacks	https://www.cisa.gov/known-exploited-vulnerabilities-catalog
+security articles quoting attacks	https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final
+security articles quoting attacks	https://pages.nist.gov/800-63-3/sp800-63b.html
+security articles quoting attacks	https://www.sans.org/security-resources/
+security articles quoting attacks	https://krebsonsecurity.com/
+security articles quoting attacks	https://www.bleepingcomputer.com/
+security articles quoting attacks	https://thehackernews.com/
+security articles quoting attacks	https://www.wired.com/tag/security/
+security articles quoting attacks	https://arstechnica.com/tag/security/
+security articles quoting attacks	https://www.darkreading.com/
+security articles quoting attacks	https://www.schneier.com/blog/
+security articles quoting attacks	https://www.exploit-db.com/
+security articles quoting attacks	https://www.malwarebytes.com/blog
+security articles quoting attacks	https://www.welivesecurity.com/
+security articles quoting attacks	https://www.cloudflare.com/learning/security/
+security articles quoting attacks	https://www.ncsc.gov.uk/
+security articles quoting attacks	https://www.ncsc.nl/
+security articles quoting attacks	https://www.cyber.gov.au/
+security articles quoting attacks	https://www.nsa.gov/press-room/
+security articles quoting attacks	https://www.fbi.gov/investigate/cyber
+security articles quoting attacks	https://www.crowdstrike.com/blog/
+security articles quoting attacks	https://www.recordedfuture.com/blog
+security articles quoting attacks	https://unit42.paloaltonetworks.com/
+accessibility-dense pages	https://www.w3.org/WAI/standards-guidelines/wcag/
+accessibility-dense pages	https://www.w3.org/WAI/fundamentals/accessibility-principles/
+accessibility-dense pages	https://www.w3.org/WAI/people-use-web/
+accessibility-dense pages	https://webaim.org/resources/
+accessibility-dense pages	https://webaim.org/techniques/
+accessibility-dense pages	https://webaim.org/services/
+accessibility-dense pages	https://webaim.org/articles/
+accessibility-dense pages	https://webaim.org/standards/wcag/
+accessibility-dense pages	https://web.dev/learn/accessibility/
+accessibility-dense pages	https://web.dev/accessibility/
+accessibility-dense pages	https://fae.disability.illinois.edu/
+accessibility-dense pages	https://www.a11yproject.com/checklist/
+accessibility-dense pages	https://www.a11yproject.com/
+accessibility-dense pages	https://www.gov.uk/service-manual/helping-people-to-use-your-service
+accessibility-dense pages	https://www.gov.uk/service-manual/technology
+accessibility-dense pages	https://www.apple.com/accessibility/
+accessibility-dense pages	https://developer.apple.com/accessibility/
+accessibility-dense pages	https://www.google.com/accessibility/
+accessibility-dense pages	https://www.deque.com/axe/
+accessibility-dense pages	https://www.levelaccess.com/blog/
+accessibility-dense pages	https://www.section508.gov/
+accessibility-dense pages	https://www.section508.gov/training/
+accessibility-dense pages	https://digital.gov/topics/accessibility/
+accessibility-dense pages	https://design.va.gov/accessibility/
+accessibility-dense pages	https://www.who.int/health-topics/disability
+accessibility-dense pages	https://www.un.org/development/desa/disabilities/
+accessibility-dense pages	https://www.scope.org.uk/
+accessibility-dense pages	https://www.rnib.org.uk/
+accessibility-dense pages	https://www.rnid.org.uk/
+accessibility-dense pages	https://www.boia.org/blog/
+accessibility-dense pages	https://www.accessibility.com/blog
+accessibility-dense pages	https://www.usability.gov/
+accessibility-dense pages	https://www.fcc.gov/disability/accessibility
+accessibility-dense pages	https://www.ada.gov/topics/title-ii/
+accessibility-dense pages	https://www.nfb.org/
+accessibility-dense pages	https://www.afb.org/
+accessibility-dense pages	https://www.washington.edu/accessibility/
+accessibility-dense pages	https://www.equalityhumanrights.com/
+accessibility-dense pages	https://www.abilitynet.org.uk/
+accessibility-dense pages	https://www.bdadyslexia.org.uk/
+encoding-dense pages	https://www.w3.org/International/
+encoding-dense pages	https://www.w3.org/International/articles/
+encoding-dense pages	https://www.unicode.org/reports/tr36/
+encoding-dense pages	https://www.unicode.org/reports/tr39/
+encoding-dense pages	https://www.unicode.org/reports/tr46/
+encoding-dense pages	https://www.unicode.org/reports/tr15/
+encoding-dense pages	https://www.rfc-editor.org/rfc/rfc3629.txt
+encoding-dense pages	https://www.rfc-editor.org/rfc/rfc3986.txt
+encoding-dense pages	https://www.rfc-editor.org/rfc/rfc4648.txt
+encoding-dense pages	https://dev.mysql.com/doc/refman/8.0/en/charset.html
+encoding-dense pages	https://dev.mysql.com/doc/refman/8.0/en/charset-charsets.html
+encoding-dense pages	https://www.postgresql.org/docs/current/multibyte.html
+encoding-dense pages	https://www.php.net/manual/en/function.mb-convert-encoding.php
+encoding-dense pages	https://www.php.net/manual/en/function.htmlentities.php
+encoding-dense pages	https://www.base64encode.org/
+encoding-dense pages	https://www.base64decode.org/
+encoding-dense pages	https://www.json.org/json-en.html
+encoding-dense pages	https://sqlite.org/fileformat.html
+encoding-dense pages	https://html.spec.whatwg.org/multipage/parsing.html
+encoding-dense pages	https://utf8everywhere.org/
+encoding-dense pages	https://learn.microsoft.com/en-us/windows/win32/intl/code-pages
+encoding-dense pages	https://datatracker.ietf.org/doc/html/rfc9110
+encoding-dense pages	https://www.unicode.org/glossary/
+encoding-dense pages	https://www.alanwood.net/unicode/
+encoding-dense pages	https://r12a.github.io/index.html
+encoding-dense pages	https://httpd.apache.org/docs/2.4/mod/mod_charset_lite.html
+encoding-dense pages	https://www.postgresql.org/docs/current/locale.html
+encoding-dense pages	https://dev.mysql.com/doc/refman/8.0/en/charset-unicode-sets.html
+encoding-dense pages	https://www.oracle.com/database/technologies/globalization.html
+encoding-dense pages	https://learn.microsoft.com/en-us/windows/win32/intl/character-sets
+link-heavy pages	https://www.gnu.org/manual/manual.html
+link-heavy pages	https://man7.org/linux/man-pages/index.html
+link-heavy pages	https://www.rfc-editor.org/rfc-index/
+link-heavy pages	https://www.rfc-editor.org/rfc/rfc8259.txt
+link-heavy pages	https://datatracker.ietf.org/doc/
+link-heavy pages	https://datatracker.ietf.org/
+link-heavy pages	https://www.kernel.org/doc/html/latest/
+link-heavy pages	https://www.kernel.org/doc/Documentation/
+link-heavy pages	https://curlie.org/
+link-heavy pages	https://curlie.org/Computers/Internet/
+link-heavy pages	https://www.loc.gov/
+link-heavy pages	https://www.loc.gov/books/
+link-heavy pages	https://archive.org/
+link-heavy pages	https://archive.org/details/texts
+link-heavy pages	https://www.gutenberg.org/ebooks/
+link-heavy pages	https://www.gutenberg.org/catalog/
+link-heavy pages	https://openlibrary.org/
+link-heavy pages	https://wikisource.org/
+link-heavy pages	https://en.wikibooks.org/wiki/Main_Page
+link-heavy pages	https://www.britannica.com/
+link-heavy pages	https://www.wolframalpha.com/
+link-heavy pages	https://www.refdesk.com/
+link-heavy pages	https://www.infoplease.com/
+link-heavy pages	https://www.thefreedictionary.com/
+link-heavy pages	https://www.merriam-webster.com/
+link-heavy pages	https://dictionary.cambridge.org/
+link-heavy pages	https://en.wikipedia.org/wiki/Internet
+link-heavy pages	https://en.wikipedia.org/wiki/World_Wide_Web
+link-heavy pages	https://en.wikipedia.org/wiki/Category:Science
+multilingual/RTL/combining-mark pages	https://en.wikipedia.org/wiki/Main_Page
+multilingual/RTL/combining-mark pages	https://en.wikipedia.org/wiki/Vietnamese_language
+multilingual/RTL/combining-mark pages	https://de.wikipedia.org/wiki/Wikipedia:Hauptseite
+multilingual/RTL/combining-mark pages	https://de.wikipedia.org/wiki/Berlin
+multilingual/RTL/combining-mark pages	https://de.wikipedia.org/wiki/Johann_Sebastian_Bach
+multilingual/RTL/combining-mark pages	https://fr.wikipedia.org/wiki/Accueil
+multilingual/RTL/combining-mark pages	https://fr.wikipedia.org/wiki/France
+multilingual/RTL/combining-mark pages	https://fr.wikipedia.org/wiki/Paris
+multilingual/RTL/combining-mark pages	https://es.wikipedia.org/wiki/Wikipedia:Portada
+multilingual/RTL/combining-mark pages	https://es.wikipedia.org/wiki/Espa%C3%B1a
+multilingual/RTL/combining-mark pages	https://es.wikipedia.org/wiki/Madrid
+multilingual/RTL/combining-mark pages	https://nl.wikipedia.org/wiki/Hoofdpagina
+multilingual/RTL/combining-mark pages	https://nl.wikipedia.org/wiki/Nederland
+multilingual/RTL/combining-mark pages	https://nl.wikipedia.org/wiki/Amsterdam
+multilingual/RTL/combining-mark pages	https://pl.wikipedia.org/wiki/Wikipedia:Strona_g%C5%82%C3%B3wna
+multilingual/RTL/combining-mark pages	https://pl.wikipedia.org/wiki/Polska
+multilingual/RTL/combining-mark pages	https://pl.wikipedia.org/wiki/Warszawa
+multilingual/RTL/combining-mark pages	https://cs.wikipedia.org/wiki/Hlavn%C3%AD_strana
+multilingual/RTL/combining-mark pages	https://cs.wikipedia.org/wiki/Praha
+multilingual/RTL/combining-mark pages	https://ru.wikipedia.org/wiki/%D0%97%D0%B0%D0%B3%D0%BB%D0%B0%D0%B2%D0%BD%D0%B0%D1%8F_%D1%81%D1%82%D1%80%D0%B0%D0%BD%D0%B8%D1%86%D0%B0
+multilingual/RTL/combining-mark pages	https://ru.wikipedia.org/wiki/%D0%A0%D0%BE%D1%81%D1%81%D0%B8%D1%8F
+multilingual/RTL/combining-mark pages	https://uk.wikipedia.org/wiki/%D0%93%D0%BE%D0%BB%D0%BE%D0%B2%D0%BD%D0%B0_%D1%81%D1%82%D0%BE%D1%80%D1%96%D0%BD%D0%BA%D0%B0
+multilingual/RTL/combining-mark pages	https://uk.wikipedia.org/wiki/%D0%A3%D0%BA%D1%80%D0%B0%D1%97%D0%BD%D0%B0
+multilingual/RTL/combining-mark pages	https://ar.wikipedia.org/wiki/%D9%88%D9%8A%D9%83%D9%8A%D8%A8%D9%8A%D8%AF%D9%8A%D8%A7
+multilingual/RTL/combining-mark pages	https://ar.wikipedia.org/wiki/%D9%85%D8%B5%D8%B1
+multilingual/RTL/combining-mark pages	https://fa.wikipedia.org/wiki/%D9%88%DB%8C%DA%A9%DB%8C%E2%80%8C%D9%BE%D8%AF%DB%8C%D8%A7
+multilingual/RTL/combining-mark pages	https://fa.wikipedia.org/wiki/%D8%A7%DB%8C%D8%B1%D8%A7%D9%86
+multilingual/RTL/combining-mark pages	https://he.wikipedia.org/wiki/%D7%95%D7%99%D7%A7%D7%99%D7%A4%D7%93%D7%99%D7%94
+multilingual/RTL/combining-mark pages	https://he.wikipedia.org/wiki/%D7%99%D7%A9%D7%A8%D7%90%D7%9C
+multilingual/RTL/combining-mark pages	https://ja.wikipedia.org/wiki/%E3%83%A1%E3%82%A4%E3%83%B3%E3%83%9A%E3%83%BC%E3%82%B8
+multilingual/RTL/combining-mark pages	https://ja.wikipedia.org/wiki/%E6%97%A5%E6%9C%AC
+multilingual/RTL/combining-mark pages	https://zh.wikipedia.org/wiki/Wikipedia:%E9%A6%96%E9%A1%B5
+multilingual/RTL/combining-mark pages	https://zh.wikipedia.org/wiki/%E4%B8%AD%E5%9B%BD
+multilingual/RTL/combining-mark pages	https://ko.wikipedia.org/wiki/%EC%9C%84%ED%82%A4%EB%B0%B1%EA%B3%BC:%EB%8C%80%EB%AC%B8
+multilingual/RTL/combining-mark pages	https://ko.wikipedia.org/wiki/%EB%8C%80%ED%95%9C%EB%AF%BC%EA%B5%AD
+multilingual/RTL/combining-mark pages	https://vi.wikipedia.org/wiki/Trang_Ch%C3%ADnh
+multilingual/RTL/combining-mark pages	https://vi.wikipedia.org/wiki/Vi%E1%BB%87t_Nam
+multilingual/RTL/combining-mark pages	https://th.wikipedia.org/wiki/%E0%B8%AB%E0%B8%99%E0%B9%89%E0%B8%B2%E0%B8%AB%E0%B8%A5%E0%B8%B1%E0%B8%81
+multilingual/RTL/combining-mark pages	https://th.wikipedia.org/wiki/%E0%B8%9B%E0%B8%A3%E0%B8%B0%E0%B9%80%E0%B8%97%E0%B8%A8%E0%B9%84%E0%B8%97%E0%B8%A2
+multilingual/RTL/combining-mark pages	https://tr.wikipedia.org/wiki/Anasayfa
+multilingual/RTL/combining-mark pages	https://tr.wikipedia.org/wiki/T%C3%BCrkiye
+multilingual/RTL/combining-mark pages	https://id.wikipedia.org/wiki/Halaman_Utama
+multilingual/RTL/combining-mark pages	https://id.wikipedia.org/wiki/Indonesia
+multilingual/RTL/combining-mark pages	https://sv.wikipedia.org/wiki/Wikipedia:Huvudsida
+multilingual/RTL/combining-mark pages	https://sv.wikipedia.org/wiki/Sverige
+multilingual/RTL/combining-mark pages	https://www.bbc.com/russian
+multilingual/RTL/combining-mark pages	https://www.bbc.com/persian
+multilingual/RTL/combining-mark pages	https://www.bbc.com/arabic
+multilingual/RTL/combining-mark pages	https://www.bbc.com/ukrainian
+multilingual/RTL/combining-mark pages	https://www.bbc.com/vietnamese
+multilingual/RTL/combining-mark pages	https://www.rfi.fr/en/
+multilingual/RTL/combining-mark pages	https://www.dw.com/ar/
+multilingual/RTL/combining-mark pages	https://www.france24.com/en/
+multilingual/RTL/combining-mark pages	https://www.aljazeera.com/
+multilingual/RTL/combining-mark pages	https://www.canada.ca/en.html
+multilingual/RTL/combining-mark pages	https://www.service-public.gouv.fr/
+multilingual/RTL/combining-mark pages	https://www.bundesregierung.de/breg-en
+multilingual/RTL/combining-mark pages	https://www.rijksoverheid.nl/
+multilingual/RTL/combining-mark pages	https://www.gov.pl/web/gov-en
+multilingual/RTL/combining-mark pages	https://www.gov.il/en/
+multilingual/RTL/combining-mark pages	https://www.india.gov.in/
+multilingual/RTL/combining-mark pages	https://www.japan.go.jp/
+multilingual/RTL/combining-mark pages	https://www.korea.kr/

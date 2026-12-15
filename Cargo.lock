@@ -2352,6 +2352,7 @@ dependencies = [
  "webmoat-spool",
  "webstack-core",
  "webstack-definition",
+ "webstack-hash",
 ]
 
 [[package]]
