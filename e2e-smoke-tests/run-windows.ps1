@@ -1,7 +1,7 @@
 # Windows entry point for the end-to-end smoke runners (see
 # README.md in this folder). Runs the Linux entry point under WSL
 # bash, with the Windows Docker binary when one is installed.
-# Usage: run-windows.ps1 [container-smoke|spool-roundtrip|egress-only|standalone-roundtrip|screen-fixtures]
+# Usage: run-windows.ps1 [container-smoke|container-contract|spool-roundtrip|egress-only|standalone-roundtrip|screen-fixtures]
 # Exit 0 pass, 1 check failed, 2 setup wrong.
 
 param([string]$Check = "")

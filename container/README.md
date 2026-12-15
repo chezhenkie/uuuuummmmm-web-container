@@ -27,7 +27,7 @@ Both Playwright services run with `ALLOW_LOCAL_WEBHOOKS=TRUE`: destination vetti
 
 ## Smoke
 
-The container smoke lives in [e2e-smoke-tests](../e2e-smoke-tests/README.md) and is entered through `run-linux.sh` or `run-windows.ps1` there. It starts this image on a scratch spool, proves `healthy` inside the 15 s ready timeout (7 s at the Phase 3 build, 6 s under Docker), renders the local test page in both engines through the spool entrypoint, writes one PNG per engine, checks that `resolv.conf` lists no usable nameserver, and expects exit 0 on the end marker. The image reference defaults to the pinned Docker digest and can be overridden with the `IMAGE` environment variable.
+The container smoke lives in [e2e-smoke-tests](../e2e-smoke-tests/README.md) and is entered through `run-linux.sh` or `run-windows.ps1` there. It starts this image on a scratch spool, proves `healthy` inside the 15 s ready timeout (7 s at the Phase 3 build, 6 s under Docker), renders the local test page in both engines through the spool entrypoint, writes one PNG per engine, checks that `resolv.conf` lists no usable nameserver, and expects exit 0 on the end marker. The `container-contract` check in the same folder fetches the carrier contract pages in both engines and asserts what the capture body and hidden list carry. The image reference defaults to the pinned Docker digest and can be overridden with the `IMAGE` environment variable.
 
 ## Runtime notes
 

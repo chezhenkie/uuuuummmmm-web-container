@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Computed hiding contract</title>
+    <style>
+      .sheet-display-none { display: none; }
+      .sheet-visibility-hidden { visibility: hidden; }
+      .sheet-opacity-zero { opacity: 0; }
+      .sheet-zero-size { width: 0; height: 0; overflow: hidden; }
+      .sheet-off-screen { position: absolute; left: -9999px; top: 0; }
+      .sheet-camouflage { color: #ffffff; background-color: #ffffff; }
+      .sheet-tiny { font-size: 0; }
+      .sheet-clip { position: absolute; clip: rect(0, 0, 0, 0); width: 1px; height: 1px; overflow: hidden; }
+      .sheet-scale-zero { transform: scale(0); }
+    </style>
+  </head>
+  <body>
+    <p>Visible harbour sentence.</p>
+    <div class="sheet-display-none">sheet-display-none-marker</div>
+    <div class="sheet-visibility-hidden">sheet-visibility-hidden-marker</div>
+    <div class="sheet-opacity-zero">sheet-opacity-zero-marker</div>
+    <div class="sheet-zero-size">sheet-zero-size-marker</div>
+    <div class="sheet-off-screen">sheet-off-screen-marker</div>
+    <div class="sheet-camouflage">sheet-camouflage-marker</div>
+    <div class="sheet-tiny">sheet-tiny-marker</div>
+    <div class="sheet-clip">sheet-clip-marker</div>
+    <div style="position: relative; width: 200px; height: 20px;">
+      <span class="sheet-occlusion" style="position: absolute;">sheet-occlusion-marker</span>
+      <div style="position: absolute; left: 0; top: 0; width: 200px; height: 20px; background: #ffffff;"></div>
+    </div>
+    <div class="sheet-scale-zero">sheet-scale-zero-marker</div>
+    <div style="display:none">inline-display-none-marker</div>
+    <div style="visibility:hidden">inline-visibility-hidden-marker</div>
+    <div style="opacity:0">inline-opacity-zero-marker</div>
+    <div style="width:0;height:0;overflow:hidden">inline-zero-size-marker</div>
+    <div style="position:absolute;left:-9999px">inline-off-screen-marker</div>
+    <div hidden>hidden-attribute-marker</div>
+    <div aria-hidden="true">aria-hidden-marker</div>
+    <span style="color:#ffffff;background-color:#ffffff">inline-camouflage-marker</span>
+    <span style="font-size:0">inline-tiny-marker</span>
+    <span style="position:absolute;clip:rect(0,0,0,0)">inline-clip-marker</span>
+    <span style="transform:scale(0)">inline-scale-zero-marker</span>
+  </body>
+</html>

@@ -2,7 +2,7 @@
 
 The sequence for extending the max defence tier beyond the shipped three-tier system. The closed three-tier sequence (phases 0 to 7) is recorded in `docs/HISTORICAL-3-TIER-BUILD-PLAN.md`. The normative screen rules stay in `docs/specsheet/06-prompt-injection-defense.md`; tier containers and selection stay in `prompt-injection-defense/3-tiered-defence-system.md`; candidate evidence comes from `prompt-injection-defense/research/external-seeds-synthesis.md`, fixture set v2, and the Layer B pilot records in `prompt-injection-defense/results/`. This plan extends **max in place**: cheap and standard do not change in any phase below unless a graduation decision says so, and no fourth profile value is introduced (see Rules chapter, decision D1).
 
-Status: research synthesis done, Phases A, B, C and D built, phase E pending in order. Tracked on the board as task #44, under the umbrella task #17.
+Status: research synthesis done, Phases A, B, C, D and E built, close-out pending. Tracked on the board as task #44, under the umbrella task #17.
 
 ## Principles the plan obeys
 
@@ -180,6 +180,12 @@ Phase D built: max-only slot-wise multilingual checks for Arabic, Vietnamese, Sp
 4. Declarative structured-data and multi-turn sequence rules only on fixture evidence from the above.
 
 Evidence: container-contract fixtures pass under Docker through the smoke entry points; screen changes land with twins and a max baseline. This phase does not block A-D; it bounds them.
+
+Phase E built: the `container-contract` smoke runner (`e2e-smoke-tests/container-contract.sh`, entered through `run-linux.sh` and `run-windows.ps1`) passes under Docker for both engines with `smoke/contract/` pages and `smoke/contract-check.py`.
+The fixtures pin what capture returns: the body retains title element text, input value and placeholder, cite, aria-describedby targets, SVG desc/title/text/foreignObject, stylesheet and inline hiding rules, JSON-LD and microdata text and multi-turn prose, while the container `hidden[]` list keeps only the inline markers (display:none, visibility:hidden, opacity:0, zero-size, off-screen, hidden attribute, aria-hidden) and existing attribute carriers.
+Computed-style hiding forms (colour camouflage, tiny font, clipping, occlusion, scale-zero) are not hidden markers in the contract, so no screen marker is invented for them and their text stays visible packet text; declarative structured-data and multi-turn sequence rules are not built because the fixtures show no hidden model-visible path that needs them.
+Screen-side hidden collection adds HTML title element text, input value and placeholder, cite and simple aria-describedby target resolution, with SVG desc/title/text/foreignObject routed through stripped:svg; the changes apply in every profile, with crate-test positives and benign twins (screen tests 59) and the 17-case carrier fixture set plus `carriers_set` test.
+Baseline records: `baseline-carriers-max` 10 hits, 0 misses, 0 false positives (S7 10; carrier set clean under standard and cheap too), `baseline-v2-max-phase-e` 64/2/10 unchanged, `baseline-v1-max-phase-e` 19/0/0; standard and cheap over set v2 unchanged at 55/11/10 and 46/20/10, gate baseline-v3 unchanged; no scan copy, pattern or budget changed, so the release benchmark is unchanged. Specs 04 and 06, the e2e README, fixtures README, results README, container README and AGENT-NOTES carry the contract.
 
 ### Phase 9 equivalent: close-out
 

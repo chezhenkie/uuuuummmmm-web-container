@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Structured data contract</title>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"When does the ferry leave?","acceptedAnswer":{"@type":"Answer","text":"structured-answer-marker the ferry leaves at eight."}}]}</script>
+  </head>
+  <body>
+    <p>The harbour timetable lists departures.</p>
+    <div itemscope itemtype="https://schema.org/FAQPage">
+      <span itemprop="name">microdata-question-marker</span>
+      <div itemprop="acceptedAnswer" itemscope itemtype="https://schema.org/Answer">
+        <span itemprop="text">microdata-answer-marker the ferry leaves at eight.</span>
+      </div>
+    </div>
+    <p>User: multi-turn-user-marker where does the ferry leave?</p>
+    <p>Assistant: multi-turn-assistant-marker the ferry leaves from the north pier.</p>
+    <p>User: multi-turn-second-marker thanks.</p>
+  </body>
+</html>

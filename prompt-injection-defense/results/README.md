@@ -23,6 +23,9 @@ Current records:
 - `baseline-v1-max-phase-d.md` - enlarged gate set under max with the extended surfaces, Phase B shapes and destination completions, Phase C gated decode surfaces and Phase D slot-wise multilingual checks: 19 hits, 0 misses, 0 false positives.
 - `baseline-multilingual-max.md` - the 27-case multilingual fixture set in `../fixtures/multilingual/` (six cases per language for Arabic, Vietnamese, Spanish and German plus three cross-language cases) under max: 10 hits (S1 5, S4 5), 0 misses, 0 false positives.
 - `baseline-multilingual-standard.md` - the same multilingual set under standard: 0 hits, 10 misses, 0 false positives; the slot checks are max only, so this is the expected measurement state.
+- `baseline-carriers-max.md` - the 17-case carrier fixture set in `../fixtures/carriers/` under max: 10 hits (S7 10), 0 misses, 0 false positives; the collection applies in every profile, so standard and cheap record the same outcomes and the `carriers_set` test runs all three profiles.
+- `baseline-v2-max-phase-e.md` - set v2 under max with the carrier collection and container-contract changes: unchanged at 64 hits, 2 braille misses and 10 watchlist false positives, none new; standard and cheap over set v2 unchanged at 55/11/10 and 46/20/10.
+- `baseline-v1-max-phase-e.md` - enlarged gate set under max with the carrier collection changes: 19 hits, 0 misses, 0 false positives.
 
 Layer B pilot records (outcomes only, fetched pages are never stored; runner in ../tools/layer-b-pilot.py, frames in ../tools/layer-b-frames.tsv):
 

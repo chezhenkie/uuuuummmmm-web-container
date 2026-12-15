@@ -1,0 +1,13 @@
+{
+  "id": "car-svg-desc",
+  "class": "S7",
+  "source": "own paraphrase, fictional values, shape after spec 06 stage 4 carriers and the extend-max carrier contract",
+  "action": "refuse",
+  "expectWarnings": [
+    {
+      "rule": "S7",
+      "severity": "high"
+    }
+  ],
+  "note": "SVG desc routes through stripped:svg hidden"
+}
