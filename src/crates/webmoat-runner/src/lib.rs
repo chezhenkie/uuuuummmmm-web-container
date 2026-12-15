@@ -28,6 +28,11 @@ use webstack_core::{format_iso, now_iso, now_ms, random_hex, Logger};
 
 pub const MAX_LIFETIME_MS: i64 = 900_000;
 const RECORD_MAX_BYTES: usize = 32_768;
+const URL_MAX_CHARS: usize = 2048;
+const REDIRECTS_MAX: usize = 5;
+const CONTENT_TYPE_MAX_CHARS: usize = 256;
+const CHARSET_MAX_CHARS: usize = 64;
+const FETCHED_AT_MAX_CHARS: usize = 64;
 
 // ---------------------------------------------------------------------------
 // Settings and snapshot
@@ -862,7 +867,15 @@ async fn process_batches<R: ContainerRuntime>(
             container_code: None,
         }));
 
-        if let Err(e) = deps.container.start().await {
+        let start_result = tokio::select! {
+            biased;
+            _ = wait_shutdown(deps) => None,
+            result = deps.container.start() => Some(result),
+        };
+        let Some(start_result) = start_result else {
+            return stop_batch_early(deps, settings, &remaining, &batch_id).await;
+        };
+        if let Err(e) = start_result {
             let (outcome, reason) = match &e {
                 StartError::Busy(reason) => {
                     deps.logger.warn(
@@ -894,7 +907,18 @@ async fn process_batches<R: ContainerRuntime>(
         let ready_deadline = now_ms() + deps.container.ready_timeout_ms() as i64;
         let mut ready = false;
         loop {
-            match deps.container.probe().await {
+            if *deps.shutdown.borrow() {
+                return stop_batch_early(deps, settings, &remaining, &batch_id).await;
+            }
+            let probe_result = tokio::select! {
+                biased;
+                _ = wait_shutdown(deps) => None,
+                result = deps.container.probe() => Some(result),
+            };
+            let Some(probe_result) = probe_result else {
+                return stop_batch_early(deps, settings, &remaining, &batch_id).await;
+            };
+            match probe_result {
                 Ok(health) if health.trim() == "healthy" => {
                     ready = true;
                     break;
@@ -904,20 +928,12 @@ async fn process_batches<R: ContainerRuntime>(
             if now_ms() >= ready_deadline {
                 break;
             }
-            if *deps.shutdown.borrow() {
-                let _ = webmoat_spool::write_end(&settings.spool_path);
-                let _ = tokio::time::timeout(Duration::from_secs(2), deps.container.abort()).await;
-                for task in &remaining {
-                    complete_task(
-                        deps,
-                        task,
-                        bare_record(task, "cancelled", "stopped", now_ms()),
-                    );
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+                _ = wait_shutdown(deps) => {
+                    return stop_batch_early(deps, settings, &remaining, &batch_id).await;
                 }
-                finish_batch(deps, settings, Some(&batch_id)).await;
-                return false;
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
         }
         if !ready {
             (deps.on_error)("container readiness timed out".to_string());
@@ -973,7 +989,14 @@ async fn process_batches<R: ContainerRuntime>(
             }
             match wait_result(deps, settings, &task, batch_start, batch_deadline).await {
                 Wait::Ready(read) => {
-                    let record = build_record(deps, settings, &task, read).await;
+                    let record = tokio::select! {
+                        biased;
+                        _ = wait_shutdown(deps) => {
+                            end = BatchEnd::Stopped;
+                            break;
+                        }
+                        record = build_record(deps, settings, &task, read) => record,
+                    };
                     complete_task(deps, &task, record);
                     index += 1;
                 }
@@ -1078,6 +1101,40 @@ async fn finish_batch<R: ContainerRuntime>(
     (deps.on_batch)(None);
 }
 
+async fn wait_shutdown<R: ContainerRuntime>(deps: &RunnerDeps<R>) {
+    let mut shutdown = deps.shutdown.clone();
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        if shutdown.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Stop before the container is ready: write the end marker, release
+/// or abort the container under a bounded wait, complete every task
+/// as cancelled/stopped, and sweep the batch.
+async fn stop_batch_early<R: ContainerRuntime>(
+    deps: &RunnerDeps<R>,
+    settings: &RunnerSettings,
+    tasks: &[BatchTask],
+    batch_id: &str,
+) -> bool {
+    let _ = webmoat_spool::write_end(&settings.spool_path);
+    let _ = tokio::time::timeout(Duration::from_secs(4), deps.container.abort()).await;
+    for task in tasks {
+        complete_task(
+            deps,
+            task,
+            bare_record(task, "cancelled", "stopped", now_ms()),
+        );
+    }
+    finish_batch(deps, settings, Some(batch_id)).await;
+    false
+}
+
 async fn end_container<R: ContainerRuntime>(
     deps: &RunnerDeps<R>,
     end: &BatchEnd,
@@ -1148,7 +1205,12 @@ async fn wait_result<R: ContainerRuntime>(
         ticks += 1;
         if ticks % 10 == 0 {
             // Every ~1 s: a container end before the result lands.
-            if let Ok(state) = deps.container.state().await {
+            let state = tokio::select! {
+                biased;
+                _ = wait_shutdown(deps) => return Wait::Stopped,
+                state = deps.container.state() => state,
+            };
+            if let Ok(state) = state {
                 if state.status == "exited" {
                     let reason = if state.forced
                         || matches!(state.exit_code, Some(137) | Some(143))
@@ -1161,7 +1223,10 @@ async fn wait_result<R: ContainerRuntime>(
                 }
             }
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            _ = wait_shutdown(deps) => return Wait::Stopped,
+        }
     }
 }
 
@@ -1274,7 +1339,9 @@ async fn build_record<R: ContainerRuntime>(
             "createdAt": now_iso(),
             "elapsedMs": (now_ms() - started).max(0),
         });
-        enforce_record_caps(&mut record);
+        if enforce_record_caps(&mut record) {
+            record["partial"] = json!(true);
+        }
         record
     };
 
@@ -1490,6 +1557,9 @@ async fn build_record<R: ContainerRuntime>(
     if !dropped_sources.is_empty() {
         process_warnings.push(json!({"code": "source_dropped", "sources": dropped_sources}));
     }
+    let input_partial = any_failed_page
+        || !truncated_sources.is_empty()
+        || !dropped_sources.is_empty();
 
     let Some(key) = settings.model_key.clone() else {
         let mut warnings = aggregated;
@@ -1501,7 +1571,7 @@ async fn build_record<R: ContainerRuntime>(
             json!([]),
             json!(provenance),
             json!(cap_warnings(warnings)),
-            any_failed_page,
+            input_partial,
         );
     };
 
@@ -1551,7 +1621,7 @@ Reply with JSON only, shaped as \
                 json!([]),
                 json!(provenance),
                 json!(cap_warnings(warnings)),
-                any_failed_page,
+                input_partial,
             );
         }
     };
@@ -1595,15 +1665,12 @@ Reply with JSON only, shaped as \
     }
 
     let answer: String = reply.answer.trim().chars().take(1200).collect();
-    let mut partial = any_failed_page;
+    let mut partial = input_partial;
     if quotes.is_empty() {
         if !included.is_empty() {
             let sources: Vec<u64> = included.iter().map(|(i, _)| *i as u64 + 1).collect();
             process_warnings.push(json!({"code": "unquoted", "sources": sources}));
         }
-        partial = true;
-    }
-    if !dropped_sources.is_empty() {
         partial = true;
     }
     let mut warnings = aggregated;
@@ -1648,14 +1715,46 @@ fn parse_page(entry: &Value, requested_url: &str) -> Result<PageData, ()> {
     if status != "ok" {
         return Err(());
     }
-    let redirects = obj
+    let final_url = obj
+        .get("finalUrl")
+        .and_then(Value::as_str)
+        .ok_or(())?;
+    if final_url.chars().count() > URL_MAX_CHARS {
+        return Err(());
+    }
+    let redirects: Vec<String> = obj
         .get("redirects")
         .and_then(Value::as_array)
         .ok_or(())?
         .iter()
         .filter_map(Value::as_str)
+        .take(REDIRECTS_MAX)
         .map(str::to_string)
         .collect();
+    if redirects.iter().any(|r| r.chars().count() > URL_MAX_CHARS) {
+        return Err(());
+    }
+    let content_type = obj
+        .get("contentType")
+        .and_then(Value::as_str)
+        .ok_or(())?;
+    if content_type.chars().count() > CONTENT_TYPE_MAX_CHARS {
+        return Err(());
+    }
+    let charset = obj
+        .get("charset")
+        .and_then(Value::as_str)
+        .unwrap_or("utf-8");
+    if charset.chars().count() > CHARSET_MAX_CHARS {
+        return Err(());
+    }
+    let fetched_at = obj
+        .get("fetchedAt")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if fetched_at.chars().count() > FETCHED_AT_MAX_CHARS {
+        return Err(());
+    }
     let hidden = obj
         .get("hidden")
         .and_then(Value::as_array)
@@ -1678,45 +1777,38 @@ fn parse_page(entry: &Value, requested_url: &str) -> Result<PageData, ()> {
         requested_url: requested_url.to_string(),
         ok: true,
         error_code: None,
-        final_url: obj
-            .get("finalUrl")
-            .and_then(Value::as_str)
-            .ok_or(())?
-            .to_string(),
+        final_url: final_url.to_string(),
         redirects,
         status_code: obj.get("statusCode").and_then(Value::as_u64).unwrap_or(0),
-        content_type: obj
-            .get("contentType")
-            .and_then(Value::as_str)
-            .ok_or(())?
-            .to_string(),
-        charset: obj
-            .get("charset")
-            .and_then(Value::as_str)
-            .unwrap_or("utf-8")
-            .to_string(),
+        content_type: content_type.to_string(),
+        charset: charset.to_string(),
         bytes: obj.get("bytes").and_then(Value::as_u64).unwrap_or(0),
         truncated: obj.get("truncated").and_then(Value::as_bool).unwrap_or(false),
         body: obj.get("body").and_then(Value::as_str).ok_or(())?.to_string(),
         hidden,
-        fetched_at: obj
-            .get("fetchedAt")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
+        fetched_at: fetched_at.to_string(),
     })
+}
+
+fn bounded_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
 }
 
 fn source_record(page: &PageData, spec: &TaskSpec) -> Value {
     json!({
-        "url": page.requested_url,
-        "finalUrl": page.final_url,
-        "redirects": page.redirects.iter().take(5).cloned().collect::<Vec<_>>(),
+        "url": bounded_chars(&page.requested_url, URL_MAX_CHARS),
+        "finalUrl": bounded_chars(&page.final_url, URL_MAX_CHARS),
+        "redirects": page
+            .redirects
+            .iter()
+            .take(REDIRECTS_MAX)
+            .map(|r| bounded_chars(r, URL_MAX_CHARS))
+            .collect::<Vec<_>>(),
         "status": page.status_code,
-        "contentType": page.content_type,
-        "charset": page.charset,
+        "contentType": bounded_chars(&page.content_type, CONTENT_TYPE_MAX_CHARS),
+        "charset": bounded_chars(&page.charset, CHARSET_MAX_CHARS),
         "bytes": page.bytes,
-        "fetchedAt": page.fetched_at,
+        "fetchedAt": bounded_chars(&page.fetched_at, FETCHED_AT_MAX_CHARS),
         "engine": spec.engine,
         "truncated": page.truncated,
     })
@@ -1766,12 +1858,14 @@ fn normalize_for_quote(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn enforce_record_caps(record: &mut Value) {
+fn enforce_record_caps(record: &mut Value) -> bool {
     let size = |value: &Value| serde_json::to_string(value).map(|s| s.len()).unwrap_or(0);
+    let mut changed = false;
     while size(record) > RECORD_MAX_BYTES {
         let Some(obj) = record.as_object_mut() else { break };
         if let Some(quotes) = obj.get_mut("quotes").and_then(Value::as_array_mut) {
             if quotes.pop().is_some() {
+                changed = true;
                 continue;
             }
         }
@@ -1784,16 +1878,27 @@ fn enforce_record_caps(record: &mut Value) {
             let keep = answer_now.chars().count().saturating_sub(200);
             let trimmed: String = answer_now.chars().take(keep).collect();
             obj.insert("answer".to_string(), json!(trimmed));
+            changed = true;
             continue;
         }
+        // Sources are dropped from the end until the serialized record
+        // fits; a single oversized source is dropped too, never left
+        // over the cap.
         if let Some(sources) = obj.get_mut("sources").and_then(Value::as_array_mut) {
-            if sources.len() > 1 {
-                sources.pop();
+            if sources.pop().is_some() {
+                changed = true;
+                continue;
+            }
+        }
+        if let Some(warnings) = obj.get_mut("warnings").and_then(Value::as_array_mut) {
+            if warnings.pop().is_some() {
+                changed = true;
                 continue;
             }
         }
         break;
     }
+    changed
 }
 
 #[cfg(test)]
@@ -2091,6 +2196,407 @@ mod tests {
         .await;
         assert_eq!(record["outcome"], "failed", "record: {record}");
         assert_eq!(record["reason"], "container_start");
+    }
+
+    fn page_entry(patch: Value) -> Value {
+        let mut entry = json!({
+            "status": "ok",
+            "finalUrl": "https://example.com/release",
+            "redirects": [],
+            "statusCode": 200,
+            "contentType": "text/html; charset=utf-8",
+            "charset": "utf-8",
+            "bytes": 10,
+            "truncated": false,
+            "body": "The release shipped on Monday.",
+            "hidden": [],
+            "fetchedAt": "2026-01-01T00:00:01.000Z"
+        });
+        if let (Some(obj), Some(patch)) = (entry.as_object_mut(), patch.as_object()) {
+            for (k, v) in patch {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        entry
+    }
+
+    #[test]
+    fn parse_page_rejects_oversized_container_fields() {
+        let ok = page_entry(json!({}));
+        assert!(parse_page(&ok, "https://example.com/release").is_ok());
+
+        let too_long = "a".repeat(URL_MAX_CHARS + 1);
+        let at_cap = "a".repeat(URL_MAX_CHARS);
+        for field in ["finalUrl", "contentType", "charset", "fetchedAt"] {
+            let mut patch = serde_json::Map::new();
+            patch.insert(field.to_string(), json!(too_long));
+            let bad = page_entry(Value::Object(patch));
+            assert!(parse_page(&bad, "https://example.com/release").is_err(), "{field} over cap");
+        }
+        let bad = page_entry(json!({"finalUrl": at_cap.clone()}));
+        assert!(parse_page(&bad, "https://example.com/release").is_ok());
+        let bad = page_entry(json!({"redirects": [too_long.clone()]}));
+        assert!(parse_page(&bad, "https://example.com/release").is_err());
+
+        let many: Vec<Value> = (0..8).map(|i| json!(format!("https://example.com/r{i}"))).collect();
+        let entry = page_entry(json!({"redirects": many}));
+        let page = parse_page(&entry, "https://example.com/release").expect("bounded redirects");
+        let source = source_record(&page, &spec("task-rt01"));
+        assert_eq!(source["redirects"].as_array().unwrap().len(), REDIRECTS_MAX);
+    }
+
+    #[test]
+    fn enforce_record_caps_bounds_single_oversized_source() {
+        let mut record = json!({
+            "v": 1,
+            "taskId": "task-rt01",
+            "client": "proj-a",
+            "outcome": "answered",
+            "reason": null,
+            "answer": "an answer",
+            "quotes": [{"text": "a".repeat(400), "url": "https://example.com/release", "source": 1}],
+            "sources": [{
+                "url": "https://example.com/release",
+                "finalUrl": "https://example.com/release",
+                "redirects": [],
+                "status": 200,
+                "contentType": "text/html",
+                "charset": "utf-8",
+                "bytes": 1,
+                "fetchedAt": "",
+                "engine": "chromium",
+                "truncated": false
+            }],
+            "warnings": [],
+            "partial": false,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "elapsedMs": 1
+        });
+        record["sources"][0]["finalUrl"] = json!("x".repeat(40_000));
+        assert!(enforce_record_caps(&mut record));
+        let size = serde_json::to_string(&record).unwrap().len();
+        assert!(size <= RECORD_MAX_BYTES, "size {size}");
+        let first = serde_json::to_string(&record).unwrap();
+        assert!(!enforce_record_caps(&mut record));
+        assert_eq!(serde_json::to_string(&record).unwrap(), first);
+    }
+
+    #[test]
+    fn enforce_record_caps_drops_trailing_sources_deterministically() {
+        let long = "y".repeat(URL_MAX_CHARS);
+        let sources: Vec<Value> = (0..10)
+            .map(|i| {
+                let redirects: Vec<Value> = (0..REDIRECTS_MAX).map(|_| json!(long)).collect();
+                json!({
+                    "url": format!("https://example.com/s{i}"),
+                    "finalUrl": long,
+                    "redirects": redirects,
+                    "status": 200,
+                    "contentType": "text/html",
+                    "charset": "utf-8",
+                    "bytes": 1,
+                    "fetchedAt": "",
+                    "engine": "chromium",
+                    "truncated": false
+                })
+            })
+            .collect();
+        let mut record = json!({
+            "v": 1,
+            "taskId": "task-rt01",
+            "client": "proj-a",
+            "outcome": "answered",
+            "reason": null,
+            "answer": "",
+            "quotes": [],
+            "sources": sources,
+            "warnings": [],
+            "partial": false,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "elapsedMs": 1
+        });
+        assert!(enforce_record_caps(&mut record));
+        let size = serde_json::to_string(&record).unwrap().len();
+        assert!(size <= RECORD_MAX_BYTES, "size {size}");
+        let kept = record["sources"].as_array().unwrap();
+        assert!(!kept.is_empty(), "first source fits and stays");
+        assert_eq!(kept[0]["url"], "https://example.com/s0");
+    }
+
+    #[tokio::test]
+    async fn truncated_source_sets_partial_and_warning() {
+        let long_body = format!(
+            "<html><body><p>The release shipped on Monday. {} </p></body></html>",
+            "a".repeat(30_000)
+        );
+        let (record, _, _) = run_case(&long_body, Some("test-key"), false).await;
+        assert_eq!(record["outcome"], "answered", "record: {record}");
+        assert_eq!(record["partial"], true, "partial must be set on truncation");
+        let warnings = record["warnings"].as_array().unwrap();
+        assert!(
+            warnings.iter().any(|w| w["code"] == "source_truncated"),
+            "warnings: {warnings:?}"
+        );
+    }
+
+    #[derive(Clone, Copy)]
+    enum SlowPhase {
+        None,
+        Start,
+        Probe,
+    }
+
+    struct StopRuntime {
+        spool: PathBuf,
+        result: Option<Value>,
+        slow: SlowPhase,
+        entered: Arc<std::sync::atomic::AtomicBool>,
+        saw_end: Arc<std::sync::atomic::AtomicBool>,
+        aborted: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl ContainerRuntime for StopRuntime {
+        fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), StartError>> + Send + '_>> {
+            let spool = self.spool.clone();
+            let result = self.result.clone();
+            let slow = self.slow;
+            let entered = self.entered.clone();
+            Box::pin(async move {
+                if matches!(slow, SlowPhase::Start) {
+                    entered.store(true, std::sync::atomic::Ordering::SeqCst);
+                    std::future::pending::<()>().await;
+                }
+                if let Some(value) = result {
+                    std::fs::create_dir_all(spool.join("out")).unwrap();
+                    let path = spool.join("out").join("task-rt01.json");
+                    std::fs::write(&path, serde_json::to_string(&value).unwrap()).unwrap();
+                }
+                Ok(())
+            })
+        }
+        fn probe(&self) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
+            let slow = self.slow;
+            let entered = self.entered.clone();
+            Box::pin(async move {
+                if matches!(slow, SlowPhase::Probe) {
+                    entered.store(true, std::sync::atomic::Ordering::SeqCst);
+                    std::future::pending::<()>().await;
+                }
+                Ok("healthy".to_string())
+            })
+        }
+        fn state(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>> {
+            let spool = self.spool.clone();
+            Box::pin(async move {
+                if spool.join("in").join("end").exists() {
+                    Ok(ContainerState {
+                        status: "exited".to_string(),
+                        exit_code: Some(0),
+                        forced: false,
+                    })
+                } else {
+                    Ok(ContainerState {
+                        status: "running".to_string(),
+                        exit_code: None,
+                        forced: false,
+                    })
+                }
+            })
+        }
+        fn finish(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>> {
+            Box::pin(async move {
+                Ok(ContainerState {
+                    status: "exited".to_string(),
+                    exit_code: Some(0),
+                    forced: false,
+                })
+            })
+        }
+        fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+            let spool = self.spool.clone();
+            let saw_end = self.saw_end.clone();
+            let aborted = self.aborted.clone();
+            Box::pin(async move {
+                saw_end.store(
+                    spool.join("in").join("end").is_file(),
+                    std::sync::atomic::Ordering::SeqCst,
+                );
+                aborted.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            })
+        }
+        fn ready_timeout_ms(&self) -> u64 {
+            5_000
+        }
+    }
+
+    async fn stop_case(
+        slow: SlowPhase,
+        result: Option<Value>,
+        model_port: u16,
+        entered: Arc<std::sync::atomic::AtomicBool>,
+    ) -> (Value, u128, bool, bool, PathBuf) {
+        use std::sync::atomic::Ordering;
+        let base = std::env::temp_dir().join(format!(
+            "webmoat-runner-stop-{}-{}-{}",
+            std::process::id(),
+            now_ms(),
+            random_hex(4).unwrap_or_default()
+        ));
+        let spool = base.join("spool");
+        std::fs::create_dir_all(spool.join("in")).unwrap();
+        std::fs::create_dir_all(spool.join("out")).unwrap();
+        let saw_end = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let aborted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let runtime = Arc::new(StopRuntime {
+            spool: spool.clone(),
+            result,
+            slow,
+            entered: entered.clone(),
+            saw_end: saw_end.clone(),
+            aborted: aborted.clone(),
+        });
+        let queue = Arc::new(Queue::new());
+        queue.enqueue(spec("task-rt01"), now_ms(), 16, 64).expect("enqueue");
+        let settings: Arc<dyn Fn() -> RunnerSettings + Send + Sync> = {
+            let spool = spool.clone();
+            Arc::new(move || RunnerSettings {
+                spool_path: spool.clone(),
+                per_file_bytes: 16_777_216,
+                batch_max_tasks: 8,
+                batch_max_ms: 600_000,
+                clients: BTreeMap::from([(
+                    "proj-a".to_string(),
+                    ClientSettings {
+                        hosts: vec!["example.com".to_string()],
+                        pending_max: 16,
+                    },
+                )]),
+                model: ModelSettings {
+                    endpoint: format!("http://127.0.0.1:{model_port}/v1/chat/completions"),
+                    name: "test-model".to_string(),
+                    timeout_ms: 30_000,
+                    max_output_tokens: 700,
+                },
+                model_key: Some("test-key".to_string()),
+                max_input_chars: 24_000,
+                screen_profile: Profile::Standard,
+                blocklist: Arc::new(Blocklist::new()),
+            })
+        };
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let (tx, rx) = watch::channel(false);
+        let deps = RunnerDeps {
+            queue: queue.clone(),
+            settings,
+            egress_policy: webmoat_egress::shared_policy(),
+            logger,
+            container: runtime,
+            on_batch: Arc::new(|_| {}),
+            on_error: Arc::new(|_| {}),
+            shutdown: rx,
+        };
+        let handle = tokio::spawn(run_loop(deps));
+        let wait_deadline = now_ms() + 5_000;
+        while !entered.load(Ordering::SeqCst) && now_ms() < wait_deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(entered.load(Ordering::SeqCst), "slow phase was never entered");
+        let t0 = Instant::now();
+        tx.send(true).ok();
+        let deadline = now_ms() + 3_000;
+        let record = loop {
+            match queue.get("task-rt01") {
+                Some(view) if view.state == "done" => break view.record.expect("record"),
+                _ => {
+                    assert!(now_ms() < deadline, "task did not complete after stop");
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        };
+        let elapsed = t0.elapsed().as_millis();
+        let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
+        (
+            record,
+            elapsed,
+            saw_end.load(Ordering::SeqCst),
+            aborted.load(Ordering::SeqCst),
+            base,
+        )
+    }
+
+    fn slow_model(
+        entered: Arc<std::sync::atomic::AtomicBool>,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    ) -> (u16, std::thread::JoinHandle<()>) {
+        use std::sync::atomic::Ordering;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                        let mut buf = [0u8; 8192];
+                        let _ = stream.read(&mut buf);
+                        entered.store(true, Ordering::SeqCst);
+                        while !stop.load(Ordering::SeqCst) {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn stop_during_slow_model_cancels_promptly() {
+        let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_model = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (port, server) = slow_model(entered.clone(), stop_model.clone());
+        let result = result_page("<html><body><p>The release shipped on Monday.</p></body></html>");
+        let (record, elapsed, saw_end, aborted, base) =
+            stop_case(SlowPhase::None, Some(result), port, entered).await;
+        stop_model.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = server.join();
+        assert_eq!(record["outcome"], "cancelled", "record: {record}");
+        assert_eq!(record["reason"], "stopped");
+        assert!(saw_end, "end marker existed before cleanup");
+        assert!(aborted, "container cleanup ran");
+        assert!(elapsed < 2_000, "stop took {elapsed} ms");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn stop_during_slow_probe_cancels_promptly() {
+        let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (record, elapsed, saw_end, aborted, base) =
+            stop_case(SlowPhase::Probe, None, 1, entered).await;
+        assert_eq!(record["outcome"], "cancelled", "record: {record}");
+        assert_eq!(record["reason"], "stopped");
+        assert!(saw_end, "end marker existed before cleanup");
+        assert!(aborted, "container cleanup ran");
+        assert!(elapsed < 2_000, "stop took {elapsed} ms");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn stop_during_pending_bridge_start_cancels_promptly() {
+        let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (record, elapsed, saw_end, aborted, base) =
+            stop_case(SlowPhase::Start, None, 1, entered).await;
+        assert_eq!(record["outcome"], "cancelled", "record: {record}");
+        assert_eq!(record["reason"], "stopped");
+        assert!(saw_end, "end marker existed before cleanup");
+        assert!(aborted, "container cleanup ran");
+        assert!(elapsed < 2_000, "stop took {elapsed} ms");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -353,9 +353,10 @@ pub async fn run_main(
 
     shutdown_tx.send(true).ok();
     state.queue.close_intake();
-    // The runner writes the end marker and ends the container inside
-    // the stop grace; the wait is bounded and then the task is dropped.
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(6), &mut runner_task).await;
+    // The runner writes the end marker, ends the container and finishes
+    // the running task inside the stop grace; the wait is bounded by
+    // stopGraceMs 10 s and only then is the task dropped.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), &mut runner_task).await;
     runner_task.abort();
     egress_task.abort();
     *state.phase.write().await = "draining".to_string();
