@@ -20,4 +20,10 @@ Layer B pilot records (outcomes only, fetched pages are never stored; runner in 
 - `layer-b-pilot-rates.md` - per-stratum refusal, warn-and-drop and warn-only rates with Wilson intervals, per-family exposure counts (warning-bearing pages; zero exposure reads unmeasured) and screen-duration percentiles, split by profile and action cost, never pooled.
 - `layer-b-pilot-performance.md` - screen duration percentiles per stratum and profile, packet and decode spend, slowest pages, and the max-vs-standard p95 comparison.
 
+Pilot performance averages by defence tier (screen call time per screened page):
+
+- cheap: no Layer B pilot run; synthetic capped-page release times average about 20 ms per case across the four phase 4 shapes (plain 24 ms, tokens 19 ms, links 10 ms, glue page 25 ms), and the all-gates synthetic page measured about 53 ms (phase 6 ablation).
+- standard: mean 68 ms per screened page over 284 pilot pages (median 26 ms, p95 334 ms, max 574 ms; mean packet 29,327 bytes, mean decode spend 420 bytes).
+- max: mean 74 ms per screened page over 282 pilot pages (median 29 ms, p95 348 ms, max 681 ms; mean packet 30,014 bytes, mean decode spend 743 bytes).
+
 A tuning change earns a new record under a new name.
