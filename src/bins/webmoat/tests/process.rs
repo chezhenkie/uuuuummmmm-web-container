@@ -674,3 +674,157 @@ fn body_hash_carrier_verifies_and_fails_closed() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+fn write_lock_and_endpoint(root: &Path, lock: Option<(u32, &str)>, endpoint: (u32, u16)) {
+    if let Some((pid, exe)) = lock {
+        let body = serde_json::json!({
+            "v": 1,
+            "pid": pid,
+            "started": "2026-01-01T00:00:00.000Z",
+            "phase": "ready",
+            "exe": exe,
+        });
+        std::fs::write(root.join("webmoat.lock"), body.to_string()).expect("write lock");
+    }
+    let body = serde_json::json!({
+        "v": 1,
+        "pid": endpoint.0,
+        "port": endpoint.1,
+        "token": "0123456789abcdef0123456789abcdef",
+        "started": "2026-01-01T00:00:00.000Z",
+    });
+    std::fs::write(root.join("endpoint.json"), body.to_string()).expect("write endpoint");
+}
+
+#[test]
+fn cancel_verifies_endpoint_owner_and_sends_nothing_on_mismatch() {
+    let root = temp_root();
+    std::fs::create_dir_all(&root).expect("root");
+    let config = root.join("config.json");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind listener");
+    listener.set_nonblocking(true).expect("nonblocking");
+    let port = listener.local_addr().expect("addr").port();
+    let me = std::process::id();
+    let run = |label: &str| {
+        let out = run_output(
+            &PathBuf::from(bin()),
+            &["cancel", "task-one", "--config", config.to_str().unwrap()],
+        );
+        assert_eq!(out.status.code(), Some(3), "{label}: {out:?}");
+        assert!(
+            matches!(listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "{label}: a request was sent"
+        );
+    };
+
+    // Stale endpoint with a live pid and no lock.
+    write_lock_and_endpoint(&root, None, (me, port));
+    run("no lock");
+
+    // Lock exe does not match the running or installed webmoat binary.
+    let foreign = root.join("foreign-binary");
+    write_lock_and_endpoint(&root, Some((me, foreign.to_str().unwrap())), (me, port));
+    run("foreign exe");
+
+    // Endpoint pid differs from the live lock pid.
+    let other = if me == 1 { 2 } else { 1 };
+    write_lock_and_endpoint(&root, Some((me, bin())), (other, port));
+    run("pid mismatch");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn second_run_during_active_batch_keeps_live_spool() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp_root();
+    let config = root.join("config.json");
+    let built = PathBuf::from(bin());
+    let install = run_output(
+        &built,
+        &[
+            "install",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-autostart",
+        ],
+    );
+    assert!(install.status.success(), "install failed: {install:?}");
+    let mut text = std::fs::read_to_string(&config).expect("config");
+    text = text.replace(
+        "\"clients\": {}",
+        "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
+    );
+    text = text.replace(
+        "\"bind\": \"127.0.0.1:8899\"",
+        &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
+    );
+    std::fs::write(&config, text).expect("write config");
+
+    // Fake docker: network inspect succeeds, container start blocks so
+    // the batch stays active with its spool files in place.
+    let fakebin = root.join("fakebin");
+    std::fs::create_dir_all(&fakebin).expect("fakebin");
+    let fake = fakebin.join("docker");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nif [ \"$1\" = \"network\" ]; then exit 0; fi\nif [ \"$1\" = \"run\" ]; then sleep 30; exit 1; fi\nexit 0\n",
+    )
+    .expect("write fake docker");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fake docker");
+    let path = format!(
+        "{}:{}",
+        fakebin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let installed = root.join(exe_name());
+    let mut child = Command::new(&installed)
+        .args(["run", "--config", config.to_str().unwrap()])
+        .env("PATH", &path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn run");
+    if !wait_ready(&root.join("webmoat.lock")) {
+        let _ = child.kill();
+        panic!("webmoat did not reach ready");
+    }
+    let port = endpoint_port(&root);
+    let body = envelope("task-live1", "proj-a", &["https://example.com/page"]);
+    let resp = raw_request(port, "POST", "/v1/tasks", &body);
+    assert!(resp.contains("202"), "accepted status: {resp}");
+
+    // Wait until the runner has written the live batch files.
+    let batch = root.join("spool/in/batch.json");
+    let task_file = root.join("spool/in/task-live1.json");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !(batch.is_file() && task_file.is_file()) {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("batch spool files never appeared");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::fs::write(root.join("spool/out/task-live1.json"), b"{\"live\":true}").expect("out file");
+    let batch_before = std::fs::read(&batch).expect("read batch");
+    let task_before = std::fs::read(&task_file).expect("read task");
+
+    let second = Command::new(&installed)
+        .args(["run", "--config", config.to_str().unwrap()])
+        .env("PATH", &path)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run second");
+    assert_eq!(second.status.code(), Some(4), "second run must exit 4: {second:?}");
+    assert_eq!(std::fs::read(&batch).ok().as_deref(), Some(batch_before.as_slice()), "in/batch.json survived");
+    assert_eq!(std::fs::read(&task_file).ok().as_deref(), Some(task_before.as_slice()), "in task survived");
+    assert!(root.join("spool/out/task-live1.json").is_file(), "out result survived");
+
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -1,9 +1,10 @@
 //! webmoat run process and task surfaces (spec 02 sections 4 to 6):
-//! config before the lock, lock before the endpoint, egress listener
-//! bound with the Phase 2 protocol, control and task listener bound,
-//! spool writable, runner spawned, then lock phase ready. A missing
-//! model key never blocks ready. Task routes are loopback same-user
-//! in v1; the queue, batch runner, screen and model live in their
+//! config before the lock, lock before the spool sweep and endpoint,
+//! egress listener bound with the Phase 2 protocol, control and task
+//! listener bound, spool writable, runner spawned, then lock phase
+//! ready. A missing model key never blocks ready. Task routes are
+//! loopback-trusted in v1 per spec 02 section 4; the queue, batch
+//! runner, screen and model live in their
 //! crates behind this handler layer. Stop (route, SIGTERM, Ctrl+C)
 //! runs one sequence: intake closes, queued tasks complete
 //! cancelled/stopped, the runner writes the end marker and ends the
@@ -114,6 +115,23 @@ pub async fn run_main(
         );
         return 3;
     }
+    // Lock before the spool sweep: a second run for the same root
+    // exits 4 without touching the live instance's spool files.
+    let mut lock = match LockGuard::acquire(&root, LOCK_NAME, "webmoat") {
+        Ok(g) => g,
+        Err(LockError::Held(pid)) => {
+            logger.warn("lock held by a live instance", &[("pid", pid.to_string())]);
+            return 4;
+        }
+        Err(LockError::Unreadable(msg)) => {
+            logger.error("lock unreadable", &[("reason", msg)]);
+            return 4;
+        }
+        Err(LockError::Io(msg)) => {
+            logger.error("lock create failed", &[("reason", msg)]);
+            return 3;
+        }
+    };
     let spool = cfg.spool_abs(&root);
     if !webmoat_spool::layout_writable(&spool) {
         logger.error("spool is missing or unwritable", &[("spool", spool.display().to_string())]);
@@ -144,22 +162,6 @@ pub async fn run_main(
         }
     };
     let blocklist = Arc::new(crate::blocklist::load_blocklist(&root));
-
-    let mut lock = match LockGuard::acquire(&root, LOCK_NAME, "webmoat") {
-        Ok(g) => g,
-        Err(LockError::Held(pid)) => {
-            logger.warn("lock held by a live instance", &[("pid", pid.to_string())]);
-            return 4;
-        }
-        Err(LockError::Unreadable(msg)) => {
-            logger.error("lock unreadable", &[("reason", msg)]);
-            return 4;
-        }
-        Err(LockError::Io(msg)) => {
-            logger.error("lock create failed", &[("reason", msg)]);
-            return 3;
-        }
-    };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let egress = match webmoat_egress::bind(&cfg.egress.bind).await {

@@ -160,12 +160,10 @@ async fn async_main() -> i32 {
 }
 
 async fn cancel_task(root: &Path, task_id: &str) -> i32 {
-    let Some(endpoint) = read_endpoint(root) else {
-        return 3;
+    let endpoint = match webstack_control::verify_instance(root, LOCK_NAME, BIN) {
+        Ok(e) => e,
+        Err(code) => return code,
     };
-    if !pid_alive(endpoint.pid) {
-        return 3;
-    }
     let url = format!(
         "http://127.0.0.1:{}/v1/tasks/{task_id}/cancel",
         endpoint.port
