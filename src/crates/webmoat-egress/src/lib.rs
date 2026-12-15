@@ -4,8 +4,10 @@
 //! compare, 407 challenge), scheme and port rules, operator
 //! blocklist before the allowlist, the active batch client's host
 //! list, then resolve once and connect only to a vetted address
-//! (loopback, private, link-local, CGNAT, multicast, unspecified and
-//! own-address answers are refused; no second resolve happens).
+//! (loopback, private, link-local, CGNAT, multicast, broadcast,
+//! reserved, unspecified and own-address answers are refused in every
+//! embedded IPv4/IPv6 form; the DNS lookup is bounded and no second
+//! resolve happens).
 //! CONNECT tunnels HTTPS blindly and absolute-form forwards plain
 //! HTTP origin-form; TLS is never intercepted and page bodies are
 //! never read for policy. One log line per request carries host,
@@ -13,8 +15,10 @@
 //! this surface is telemetry only (no verifying peer), so the copy
 //! loop is the hook point and no field ships.
 
+use std::future::Future;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,6 +31,9 @@ use webstack_core::{constant_time_eq, coding::base64_decode, Logger};
 const HEAD_CAP: usize = 16 * 1024;
 const HEAD_TIMEOUT_MS: u64 = 10_000;
 const TUNNEL_CAP: u64 = 16 * 1024 * 1024;
+
+type ResolveFuture = Pin<Box<dyn Future<Output = io::Result<Vec<SocketAddr>>> + Send>>;
+type Resolver = Arc<dyn Fn(String, u16) -> ResolveFuture + Send + Sync>;
 
 /// Active-batch egress policy, replaced by the runner at batch edges.
 #[derive(Debug, Clone)]
@@ -145,42 +152,318 @@ impl Cidr {
     }
 }
 
-fn addr_refused(ip: IpAddr, own: &[IpAddr]) -> bool {
+fn tail_v4(hi: u16, lo: u16) -> Ipv4Addr {
+    Ipv4Addr::new(
+        (hi >> 8) as u8,
+        hi as u8,
+        (lo >> 8) as u8,
+        lo as u8,
+    )
+}
+
+/// Every IPv4 address embedded in an IPv6 form: IPv4-mapped, IPv4-compatible,
+/// NAT64 64:ff9b::/96 and 6to4 2002::/16.
+fn embedded_v4s(v6: Ipv6Addr) -> [Option<Ipv4Addr>; 4] {
+    let s = v6.segments();
+    let mut out = [None; 4];
+    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0xffff {
+        out[0] = Some(tail_v4(s[6], s[7]));
+    }
+    if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+        out[1] = Some(tail_v4(s[6], s[7]));
+    }
+    if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+        out[2] = Some(tail_v4(s[6], s[7]));
+    }
+    if s[0] == 0x2002 {
+        out[3] = Some(tail_v4(s[1], s[2]));
+    }
+    out
+}
+
+fn ip_v4_forms(ip: IpAddr) -> [Option<Ipv4Addr>; 5] {
+    let mut forms = [None; 5];
+    match ip {
+        IpAddr::V4(v4) => forms[0] = Some(v4),
+        IpAddr::V6(v6) => forms[1..].copy_from_slice(&embedded_v4s(v6)),
+    }
+    forms
+}
+
+/// Match own addresses across exact forms and equivalent embedded forms.
+fn own_contains(own: &[IpAddr], ip: IpAddr) -> bool {
     if own.contains(&ip) {
         return true;
     }
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            o[0] == 0 // unspecified / software block
-                || o[0] == 127 // loopback
-                || o[0] == 10
-                || (o[0] == 172 && (16..=31).contains(&o[1]))
-                || (o[0] == 192 && o[1] == 168)
-                || (o[0] == 169 && o[1] == 254) // link-local
-                || (o[0] == 100 && (64..=127).contains(&o[1])) // CGNAT
-                || (224..=239).contains(&o[0]) // multicast
-                || o[0] == 255
-        }
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                let o = v4.octets();
-                return o[0] == 0
-                    || o[0] == 127
-                    || o[0] == 10
-                    || (o[0] == 172 && (16..=31).contains(&o[1]))
-                    || (o[0] == 192 && o[1] == 168)
-                    || (o[0] == 169 && o[1] == 254)
-                    || (o[0] == 100 && (64..=127).contains(&o[1]));
-            }
-            let seg = v6.segments();
-            v6.is_unspecified()
-                || v6.is_loopback()
-                || (seg[0] & 0xfe00) == 0xfc00 // unique local
-                || (seg[0] & 0xffc0) == 0xfe80 // link-local
-                || (seg[0] & 0xff00) == 0xff00 // multicast
+    let target = ip_v4_forms(ip);
+    for candidate in own {
+        let forms = ip_v4_forms(*candidate);
+        if target
+            .iter()
+            .flatten()
+            .any(|t| forms.iter().flatten().any(|o| o == t))
+        {
+            return true;
         }
     }
+    false
+}
+
+fn v4_refused(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    o[0] == 0 // unspecified / this network
+        || o[0] == 10
+        || (o[0] == 100 && (64..=127).contains(&o[1])) // CGNAT
+        || o[0] == 127 // loopback
+        || (o[0] == 169 && o[1] == 254) // link-local
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // IETF protocol assignments
+        || (o[0] == 192 && o[1] == 0 && o[2] == 2) // TEST-NET-1
+        || (o[0] == 192 && o[1] == 168)
+        || (o[0] == 192 && o[1] == 88 && o[2] == 99) // 6to4 relay anycast
+        || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) // benchmarking
+        || (o[0] == 198 && o[1] == 51 && o[2] == 100) // TEST-NET-2
+        || (o[0] == 203 && o[1] == 0 && o[2] == 113) // TEST-NET-3
+        || o[0] >= 224 // multicast, reserved and broadcast
+}
+
+fn v6_refused(v6: Ipv6Addr) -> bool {
+    let s = v6.segments();
+    let unspecified = s.iter().all(|seg| *seg == 0);
+    unspecified
+        || v6 == Ipv6Addr::LOCALHOST
+        || (s[0] & 0xfe00) == 0xfc00 // unique local
+        || (s[0] & 0xffc0) == 0xfe80 // link-local
+        || (s[0] & 0xffc0) == 0xfec0 // site-local
+        || (s[0] & 0xff00) == 0xff00 // multicast
+        || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001) // local NAT64
+        || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0) // discard-only
+        || (s[0] == 0x2001 && s[1] == 0) // Teredo
+        || (s[0] == 0x2001 && s[1] == 0x0002 && s[2] == 0) // benchmarking
+        || (s[0] == 0x2001 && (s[1] & 0xfff0) == 0x0010) // ORCHID
+        || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+        || s[0] == 0x3ffe // 6bone
+}
+
+fn addr_refused(ip: IpAddr, own: &[IpAddr]) -> bool {
+    if own_contains(own, ip) {
+        return true;
+    }
+    match ip {
+        IpAddr::V4(v4) => v4_refused(v4),
+        IpAddr::V6(v6) => {
+            if v6_refused(v6) {
+                return true;
+            }
+            embedded_v4s(v6)
+                .into_iter()
+                .flatten()
+                .any(v4_refused)
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn interface_addresses() -> Vec<IpAddr> {
+    use std::os::raw::c_void;
+    #[repr(C)]
+    struct IfAddrs {
+        next: *mut IfAddrs,
+        _name: *mut std::os::raw::c_char,
+        _flags: u32,
+        addr: *const c_void,
+        _netmask: *const c_void,
+        _ifu: *const c_void,
+        _data: *mut c_void,
+    }
+    extern "C" {
+        fn getifaddrs(ifap: *mut *mut IfAddrs) -> i32;
+        fn freeifaddrs(ifa: *mut IfAddrs);
+    }
+    let mut out = Vec::new();
+    let mut head: *mut IfAddrs = std::ptr::null_mut();
+    if unsafe { getifaddrs(&mut head) } != 0 {
+        return out;
+    }
+    let mut cur = head;
+    while !cur.is_null() {
+        unsafe {
+            let addr = (*cur).addr as *const u8;
+            if !addr.is_null() {
+                let family = std::ptr::read_unaligned(addr as *const u16);
+                if family == 2 {
+                    let bytes = std::ptr::read_unaligned(addr.add(4) as *const [u8; 4]);
+                    out.push(IpAddr::V4(Ipv4Addr::from(bytes)));
+                } else if family == 10 {
+                    let bytes = std::ptr::read_unaligned(addr.add(8) as *const [u8; 16]);
+                    out.push(IpAddr::V6(Ipv6Addr::from(bytes)));
+                }
+            }
+            cur = (*cur).next;
+        }
+    }
+    unsafe { freeifaddrs(head) };
+    out
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "dragonfly",
+    target_os = "openbsd",
+    target_os = "netbsd"
+))]
+fn interface_addresses() -> Vec<IpAddr> {
+    use std::os::raw::c_void;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const AF_INET6: u16 = 30;
+    #[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
+    const AF_INET6: u16 = 28;
+    #[cfg(any(target_os = "openbsd", target_os = "netbsd"))]
+    const AF_INET6: u16 = 24;
+    #[repr(C)]
+    struct IfAddrs {
+        next: *mut IfAddrs,
+        _name: *mut std::os::raw::c_char,
+        _flags: u32,
+        addr: *const c_void,
+        _netmask: *const c_void,
+        _ifu: *const c_void,
+        _data: *mut c_void,
+    }
+    extern "C" {
+        fn getifaddrs(ifap: *mut *mut IfAddrs) -> i32;
+        fn freeifaddrs(ifa: *mut IfAddrs);
+    }
+    let mut out = Vec::new();
+    let mut head: *mut IfAddrs = std::ptr::null_mut();
+    if unsafe { getifaddrs(&mut head) } != 0 {
+        return out;
+    }
+    let mut cur = head;
+    while !cur.is_null() {
+        unsafe {
+            let addr = (*cur).addr as *const u8;
+            if !addr.is_null() {
+                let family = std::ptr::read_unaligned(addr.add(1));
+                if family == 2 {
+                    let bytes = std::ptr::read_unaligned(addr.add(4) as *const [u8; 4]);
+                    out.push(IpAddr::V4(Ipv4Addr::from(bytes)));
+                } else if family == AF_INET6 {
+                    let bytes = std::ptr::read_unaligned(addr.add(8) as *const [u8; 16]);
+                    out.push(IpAddr::V6(Ipv6Addr::from(bytes)));
+                }
+            }
+            cur = (*cur).next;
+        }
+    }
+    unsafe { freeifaddrs(head) };
+    out
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))
+))]
+fn interface_addresses() -> Vec<IpAddr> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+fn interface_addresses() -> Vec<IpAddr> {
+    use std::os::raw::c_void;
+    #[derive(Clone, Copy)]
+    #[repr(C)]
+    struct SocketAddress {
+        sockaddr: *const u8,
+        len: i32,
+    }
+    #[repr(C)]
+    struct UnicastAddress {
+        _length: u32,
+        _flags: u32,
+        next: *mut UnicastAddress,
+        address: SocketAddress,
+    }
+    #[repr(C)]
+    struct AdapterAddresses {
+        _length: u32,
+        _if_index: u32,
+        next: *mut AdapterAddresses,
+        _adapter_name: *mut u8,
+        first_unicast: *mut UnicastAddress,
+    }
+    #[link(name = "iphlpapi")]
+    extern "system" {
+        fn GetAdaptersAddresses(
+            family: u32,
+            flags: u32,
+            reserved: *mut c_void,
+            addresses: *mut c_void,
+            size: *mut u32,
+        ) -> u32;
+    }
+    const ERROR_BUFFER_OVERFLOW: u32 = 111;
+    const GAA_FLAGS: u32 = 0x2 | 0x4 | 0x8;
+    let mut out = Vec::new();
+    let mut size: u32 = 16 * 1024;
+    let mut buf: Vec<u64>;
+    loop {
+        buf = vec![0u64; ((size as usize) + 7) / 8];
+        let rc = unsafe {
+            GetAdaptersAddresses(
+                0,
+                GAA_FLAGS,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr() as *mut c_void,
+                &mut size,
+            )
+        };
+        if rc == 0 {
+            break;
+        }
+        if rc != ERROR_BUFFER_OVERFLOW || size == 0 {
+            return out;
+        }
+    }
+    let mut adapter = buf.as_mut_ptr() as *mut AdapterAddresses;
+    while !adapter.is_null() {
+        unsafe {
+            let mut unicast = (*adapter).first_unicast;
+            while !unicast.is_null() {
+                let sa = (*unicast).address;
+                if !sa.sockaddr.is_null() {
+                    let base = sa.sockaddr;
+                    let family = std::ptr::read_unaligned(base as *const u16);
+                    if family == 2 && sa.len >= 8 {
+                        let bytes = std::ptr::read_unaligned(base.add(4) as *const [u8; 4]);
+                        out.push(IpAddr::V4(Ipv4Addr::from(bytes)));
+                    } else if family == 23 && sa.len >= 24 {
+                        let bytes = std::ptr::read_unaligned(base.add(8) as *const [u8; 16]);
+                        out.push(IpAddr::V6(Ipv6Addr::from(bytes)));
+                    }
+                }
+                unicast = (*unicast).next;
+            }
+            adapter = (*adapter).next;
+        }
+    }
+    out
+}
+
+#[cfg(not(any(unix, windows)))]
+fn interface_addresses() -> Vec<IpAddr> {
+    Vec::new()
 }
 
 fn own_addresses(bind: &str) -> Vec<IpAddr> {
@@ -193,14 +476,9 @@ fn own_addresses(bind: &str) -> Vec<IpAddr> {
             }
         }
     }
-    // Primary egress address of this host, best effort: interface
-    // addresses are almost all inside the refused private ranges
-    // above, so this covers the public-address case.
-    if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        if socket.connect("192.0.2.1:80").is_ok() {
-            if let Ok(addr) = socket.local_addr() {
-                own.push(addr.ip());
-            }
+    for ip in interface_addresses() {
+        if !own.contains(&ip) {
+            own.push(ip);
         }
     }
     own
@@ -211,7 +489,29 @@ pub async fn run_egress(
     settings: EgressSettings,
     policy: SharedPolicy,
     logger: Arc<Logger>,
+    shutdown: watch::Receiver<bool>,
+) {
+    run_egress_with_resolver(listener, settings, policy, logger, shutdown, default_resolver()).await;
+}
+
+fn default_resolver() -> Resolver {
+    Arc::new(|host: String, port: u16| {
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+                .await?
+                .collect();
+            Ok(addrs)
+        })
+    })
+}
+
+async fn run_egress_with_resolver(
+    listener: TcpListener,
+    settings: EgressSettings,
+    policy: SharedPolicy,
+    logger: Arc<Logger>,
     mut shutdown: watch::Receiver<bool>,
+    resolver: Resolver,
 ) {
     let cidrs: Vec<Cidr> = settings
         .allowed_sources
@@ -247,8 +547,12 @@ pub async fn run_egress(
                 let policy = policy.clone();
                 let logger = logger.clone();
                 let own = own.clone();
+                let resolver = resolver.clone();
                 tokio::spawn(async move {
-                    handle_connection(stream, peer.ip(), settings, cidrs, policy, logger, own).await;
+                    handle_connection(
+                        stream, peer.ip(), settings, cidrs, policy, logger, own, resolver,
+                    )
+                    .await;
                     drop(permit);
                 });
             }
@@ -372,6 +676,7 @@ async fn handle_connection(
     policy: SharedPolicy,
     logger: Arc<Logger>,
     own: Vec<IpAddr>,
+    resolver: Resolver,
 ) {
     let started = Instant::now();
     // Source check first: outside every CIDR is closed silently.
@@ -481,11 +786,12 @@ async fn handle_connection(
 
     // Resolve once, vet every answer, connect only to a vetted
     // address. No second resolve happens between check and connect.
+    let lookup_timeout = std::time::Duration::from_millis(settings.connect_timeout_ms.max(1));
     let resolved: Vec<SocketAddr> = match host.parse::<IpAddr>() {
         Ok(ip) => vec![SocketAddr::new(ip, port)],
-        Err(_) => match tokio::net::lookup_host((host.as_str(), port)).await {
-            Ok(iter) => iter.collect(),
-            Err(_) => Vec::new(),
+        Err(_) => match tokio::time::timeout(lookup_timeout, resolver(host.clone(), port)).await {
+            Ok(Ok(addrs)) => addrs,
+            _ => Vec::new(),
         },
     };
     if resolved.is_empty() || resolved.iter().any(|a| addr_refused(a.ip(), &own)) {
@@ -651,10 +957,13 @@ mod tests {
     use super::*;
 
 
-    async fn start_egress(
+    async fn start_egress_with_resolver(
         sources: Vec<String>,
         hosts: Vec<String>,
         blocklist: Arc<Blocklist>,
+        max_tunnels: usize,
+        connect_timeout_ms: u64,
+        resolver: Resolver,
     ) -> (u16, SharedPolicy, Arc<Logger>, watch::Sender<bool>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -666,12 +975,27 @@ mod tests {
         let (tx, rx) = watch::channel(false);
         let settings = EgressSettings {
             allowed_sources: sources,
-            max_tunnels: 4,
-            connect_timeout_ms: 2_000,
+            max_tunnels,
+            connect_timeout_ms,
             idle_timeout_ms: 2_000,
         };
-        tokio::spawn(run_egress(listener, settings, policy.clone(), logger.clone(), rx));
+        tokio::spawn(run_egress_with_resolver(
+            listener,
+            settings,
+            policy.clone(),
+            logger.clone(),
+            rx,
+            resolver,
+        ));
         (port, policy, logger, tx)
+    }
+
+    async fn start_egress(
+        sources: Vec<String>,
+        hosts: Vec<String>,
+        blocklist: Arc<Blocklist>,
+    ) -> (u16, SharedPolicy, Arc<Logger>, watch::Sender<bool>) {
+        start_egress_with_resolver(sources, hosts, blocklist, 4, 2_000, default_resolver()).await
     }
 
     fn auth_value() -> String {
@@ -713,15 +1037,182 @@ mod tests {
         buf
     }
 
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
     #[test]
     fn cidr_and_vetting() {
         let cidr = Cidr::parse("192.168.127.0/24").unwrap();
-        assert!(cidr.contains("192.168.127.9".parse().unwrap()));
-        assert!(!cidr.contains("192.168.128.9".parse().unwrap()));
-        assert!(addr_refused("127.0.0.1".parse().unwrap(), &[]));
-        assert!(addr_refused("100.64.0.1".parse().unwrap(), &[]));
-        assert!(addr_refused("169.254.1.1".parse().unwrap(), &[]));
-        assert!(!addr_refused("93.184.216.34".parse().unwrap(), &[]));
+        assert!(cidr.contains(ip("192.168.127.9")));
+        assert!(!cidr.contains(ip("192.168.128.9")));
+        assert!(addr_refused(ip("127.0.0.1"), &[]));
+        assert!(addr_refused(ip("100.64.0.1"), &[]));
+        assert!(addr_refused(ip("169.254.1.1"), &[]));
+        assert!(!addr_refused(ip("93.184.216.34"), &[]));
+    }
+
+    #[test]
+    fn ipv4_vetting_covers_special_ranges() {
+        let refused = [
+            "0.0.0.0",
+            "0.1.2.3",
+            "10.0.0.1",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "100.127.255.255",
+            "224.0.0.1",
+            "239.255.255.255",
+            "255.255.255.255",
+            "240.0.0.1",
+            "192.0.0.1",
+            "192.0.2.1",
+            "192.88.99.1",
+            "198.18.0.1",
+            "198.51.100.1",
+            "203.0.113.1",
+        ];
+        for text in refused {
+            assert!(addr_refused(ip(text), &[]), "{text} should be refused");
+        }
+        let allowed = ["8.8.8.8", "93.184.216.34", "100.128.0.1", "172.32.0.1"];
+        for text in allowed {
+            assert!(!addr_refused(ip(text), &[]), "{text} should be allowed");
+        }
+    }
+
+    #[test]
+    fn ipv6_vetting_covers_embedded_and_special_forms() {
+        let refused = [
+            "::",
+            "::1",
+            "fc00::1",
+            "fd00::1",
+            "fe80::1",
+            "fec0::1",
+            "ff02::1",
+            "100::1",
+            "2001::1",
+            "2001:2::1",
+            "2001:db8::1",
+            "3ffe::1",
+            "64:ff9b:1::1",
+            "::ffff:0.0.0.0",
+            "::ffff:127.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:169.254.1.1",
+            "::ffff:100.64.0.1",
+            "::ffff:224.0.0.1",
+            "::ffff:255.255.255.255",
+            "::ffff:192.0.2.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "64:ff9b::a9fe:101",
+            "64:ff9b::6440:1",
+            "64:ff9b::e000:1",
+            "64:ff9b::ffff:ffff",
+            "2002:7f00:1::1",
+            "2002:a00:101::1",
+            "2002:c0a8:101::1",
+            "2002:e000:1::1",
+            "::127.0.0.1",
+            "::10.0.0.1",
+            "::a9fe:101",
+            "::6440:1",
+        ];
+        for text in refused {
+            assert!(addr_refused(ip(text), &[]), "{text} should be refused");
+        }
+        let allowed = [
+            "2606:4700:4700::1111",
+            "2001:4860:4860::8888",
+            "::ffff:93.184.216.34",
+            "64:ff9b::5db8:d822",
+            "2002:5db8:d822::1",
+            "::93.184.216.34",
+        ];
+        for text in allowed {
+            assert!(!addr_refused(ip(text), &[]), "{text} should be allowed");
+        }
+    }
+
+    #[test]
+    fn own_address_comparison_covers_equivalent_forms() {
+        let own_v4 = vec![ip("93.184.216.34")];
+        for text in [
+            "93.184.216.34",
+            "::ffff:93.184.216.34",
+            "64:ff9b::5db8:d822",
+            "2002:5db8:d822::1",
+            "::93.184.216.34",
+        ] {
+            assert!(
+                addr_refused(ip(text), &own_v4),
+                "{text} embeds an own address"
+            );
+        }
+        assert!(!addr_refused(ip("93.184.216.35"), &own_v4));
+        assert!(addr_refused(ip("93.184.216.34"), &[ip("::ffff:93.184.216.34")]));
+        assert!(addr_refused(ip("93.184.216.34"), &[ip("64:ff9b::5db8:d822")]));
+        assert!(addr_refused(ip("93.184.216.34"), &[ip("2002:5db8:d822::1")]));
+        let own_v6 = vec![ip("2001:4860:4860::8888")];
+        assert!(addr_refused(ip("2001:4860:4860::8888"), &own_v6));
+        assert!(!addr_refused(ip("2001:4860:4860::8844"), &own_v6));
+        let own_public = vec![ip("8.8.8.8")];
+        assert!(addr_refused(ip("::ffff:8.8.8.8"), &own_public));
+        assert!(addr_refused(ip("64:ff9b::808:808"), &own_public));
+        assert!(addr_refused(ip("2002:808:808::1"), &own_public));
+    }
+
+    #[test]
+    fn own_addresses_includes_bind_and_interfaces() {
+        let own = own_addresses("127.0.0.2:4567");
+        assert!(own.contains(&ip("127.0.0.2")));
+        let enumerated = own_addresses("0.0.0.0:0");
+        assert!(
+            enumerated.contains(&ip("127.0.0.1")),
+            "loopback interface missing: {enumerated:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn stalled_resolver_times_out_and_releases_permit() {
+        let stalled: Resolver = Arc::new(|_host, _port| {
+            Box::pin(async { std::future::pending::<io::Result<Vec<SocketAddr>>>().await })
+        });
+        let (port, _p, _l, _tx) = start_egress_with_resolver(
+            vec!["127.0.0.1/32".to_string()],
+            vec!["stalled.test".to_string()],
+            Arc::new(Blocklist::new()),
+            1,
+            80,
+            stalled,
+        )
+        .await;
+        let request = format!(
+            "CONNECT stalled.test:443 HTTP/1.1\r\nHost: stalled.test:443\r\nProxy-Authorization: Basic {}\r\n\r\n",
+            auth_value()
+        );
+        let started = Instant::now();
+        let resp = raw_request(port, &request).await;
+        assert!(resp.contains("403"), "expected 403 after resolver timeout: {resp}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "resolver timeout took {:?}",
+            started.elapsed()
+        );
+        let second = Instant::now();
+        let resp = raw_request(port, &request).await;
+        assert!(resp.contains("403"), "second request not served: {resp}");
+        assert!(
+            second.elapsed() < std::time::Duration::from_secs(2),
+            "permit was not released after timeout: {:?}",
+            second.elapsed()
+        );
     }
 
     #[tokio::test]
