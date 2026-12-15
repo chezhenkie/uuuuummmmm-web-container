@@ -45,8 +45,10 @@ echo "base $UBUNTU_IMAGE snapshot $UBUNTU_SNAPSHOT epoch $SOURCE_DATE_EPOCH"
 # produces. BuildKit takes the pinned epoch as the SOURCE_DATE_EPOCH
 # build argument and rewrites layer timestamps from it through the
 # image exporter.
+# The local image store refuses rewrite-timestamp while unpacking; keep
+# unpack off and let Docker unpack the image when it first runs.
 export SOURCE_DATE_EPOCH
-"$DOCKER" buildx build --no-cache --provenance=false --sbom=false --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" --output "type=image,name=$IMAGE_TAG,rewrite-timestamp=true" --file Containerfile .
+"$DOCKER" buildx build --no-cache --provenance=false --sbom=false --build-arg SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" --output "type=image,name=$IMAGE_TAG,rewrite-timestamp=true,unpack=false" --file Containerfile .
 echo "IMAGE_ID=$("$DOCKER" image inspect --format '{{.Id}}' "$IMAGE_TAG")"
 echo "IMAGE_SIZE=$("$DOCKER" image inspect --format '{{.Size}}' "$IMAGE_TAG")"
 echo "PASS build $IMAGE_TAG"
