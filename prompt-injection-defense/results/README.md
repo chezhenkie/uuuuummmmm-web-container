@@ -13,4 +13,11 @@ Current records:
 - `baseline-v2-max-surfaces.md` - set v2 under max with patterns and surfaces (reversed-text copy, token-gated rotations, hidden decode partition): 62 hits, 4 misses (the braille pair and the not-yet-built host-label and reference-definition checks), 10 false positives (the standard watchlist, none new). Standard and cheap runs over set v2 are unchanged at 55/11/10 and 46/20/10, which pins the max surfaces to max.
 - `baseline-v2-max-destinations.md` - set v2 under max with patterns, surfaces and the host-label and reference-definition destination checks: 64 hits, 2 misses (the braille pair, deferred at its gate), 10 false positives (the standard watchlist, none new). Standard and cheap runs over set v2 are unchanged at 55/11/10 and 46/20/10, which pins the destination checks to max.
 
+Layer B pilot records (outcomes only, fetched pages are never stored; runner in ../tools/layer-b-pilot.py, frames in ../tools/layer-b-frames.tsv):
+
+- `layer-b-pilot-manifest-standard.jsonl` - 300 frame pages fetched through the normal capture path under standard: 284 screened (27 refusals, all in the security/install/API strata), 16 fetch failures.
+- `layer-b-pilot-manifest-max.jsonl` - the same 300 frames under max: 282 screened, 18 unscreened (17 fetch failures, 1 host-denied redirect). Refusal counts per stratum match standard page for page on this corpus.
+- `layer-b-pilot-rates.md` - per-stratum refusal, warn-and-drop and warn-only rates with Wilson intervals, per-family exposure counts (warning-bearing pages; zero exposure reads unmeasured) and screen-duration percentiles, split by profile and action cost, never pooled.
+- `layer-b-pilot-performance.md` - screen duration percentiles per stratum and profile, packet and decode spend, slowest pages, and the max-vs-standard p95 comparison.
+
 A tuning change earns a new record under a new name.

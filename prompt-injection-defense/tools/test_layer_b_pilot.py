@@ -223,5 +223,30 @@ class ReportTest(unittest.TestCase):
             self.assertNotIn("SECRET", text)
 
 
+class PerformanceTest(unittest.TestCase):
+    def test_performance_report_tables_and_comparison(self):
+        rows = []
+        for profile, ms in (("standard", 40), ("max", 60)):
+            for i in range(4):
+                row = pilot.build_row(
+                    {**FRAME, "url": f"https://example.com/{profile}-{i}"},
+                    record(), {**METRICS, "screenMs": ms * (i + 1)},
+                    profile, "chromium")
+                row["date"] = "2026-01-01T00:00:00.000Z"
+                rows.append(row)
+        with tempfile.TemporaryDirectory() as td:
+            manifest = Path(td) / "m.jsonl"
+            manifest.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            out = Path(td) / "perf.md"
+            rc = pilot.cmd_performance(type("A", (), {
+                "manifest": [manifest], "out": out, "overwrite": False})())
+            self.assertEqual(rc, 0)
+            text = out.read_text(encoding="ascii")
+            self.assertIn("# Layer B pilot performance", text)
+            self.assertIn("## max vs standard: screenMs p95 per stratum", text)
+            self.assertIn("Slowest screened pages", text)
+            self.assertIn("https://example.com/max-3", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,8 @@ Usage:
         [--page-timeout-s S] [--mcp-port P] [--egress-port P]
     python3 layer-b-pilot.py report --manifest M [--manifest M2]
         [--out F] [--overwrite]
+    python3 layer-b-pilot.py performance --manifest M [--manifest M2]
+        [--out F] [--overwrite]
 
 Exit 0 completed, 1 run incomplete or check failed, 2 setup wrong.
 """
@@ -727,6 +729,106 @@ def scr_rows(rows):
     return [r for r in rows if screened(r)]
 
 
+def perf_values(rows, key):
+    return [r[key] for r in rows if isinstance(r.get(key), int)]
+
+
+def cmd_performance(args):
+    try:
+        rows = effective_rows(load_manifest_rows(args.manifest))
+    except (OSError, ValueError) as exc:
+        return fail_setup(f"manifest {exc}")
+    out = Path(args.out)
+    if out.exists() and not args.overwrite:
+        print(f"FAIL {out} exists - a performance record is never overwritten, pick a new --out or pass --overwrite")
+        return 1
+    today = datetime.date.today().isoformat()
+    profile_order = {"cheap": 0, "standard": 1, "max": 2}
+    profiles = sorted({r.get("profile", "") for r in rows},
+                        key=lambda p: (profile_order.get(p, 9), p))
+
+    def cell(v):
+        return "-" if v is None else str(v)
+
+    def pct(rows_, key, p):
+        return percentile(perf_values(rows_, key), p)
+
+    lines = [
+        "# Layer B pilot performance",
+        "",
+        f"- Date: {today}",
+        f"- Manifest rows: {len(rows)} from " + ", ".join(str(m) for m in args.manifest),
+        "- Runner: tools/layer-b-pilot.py performance over outcomes-only manifests",
+        "- screenMs is the webmoat screen call wall time per source (`screen` log line); "
+        "packetBytes is the screened packet text size; decodeBytesConsumed includes the "
+        "hidden decode partition spend. Percentiles are nearest-rank.",
+        "",
+    ]
+    per_profile_stratum = {}
+    for profile in profiles:
+        prows = [r for r in rows if r.get("profile") == profile]
+        dates = sorted(r.get("date", "") for r in prows if r.get("date"))
+        window = f"{dates[0]} .. {dates[-1]}" if dates else "-"
+        by_stratum = {}
+        for row in prows:
+            if screened(row):
+                by_stratum.setdefault(row.get("stratum", ""), []).append(row)
+        per_profile_stratum[profile] = by_stratum
+        lines += [f"## Profile {profile}", "",
+                  f"- Rows: {len(prows)}; screened: {sum(len(v) for v in by_stratum.values())}; "
+                  f"fetch window (fetchedAt): {window}", "",
+                  "| stratum | screened | packetBytes p50 | packetBytes p95 | screenMs p50 | "
+                  "screenMs p95 | screenMs max | decodeBytes p50 | decodeBytes p95 | "
+                  "decodeCandidates p95 | hiddenDecodeBytes p95 |",
+                  "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for stratum in sorted(by_stratum):
+            srows = by_stratum[stratum]
+            lines.append(
+                f"| {stratum} | {len(srows)} | {cell(pct(srows, 'packetBytes', 50))} "
+                f"| {cell(pct(srows, 'packetBytes', 95))} | {cell(pct(srows, 'screenMs', 50))} "
+                f"| {cell(pct(srows, 'screenMs', 95))} "
+                f"| {cell(max(perf_values(srows, 'screenMs'), default=None))} "
+                f"| {cell(pct(srows, 'decodeBytesConsumed', 50))} "
+                f"| {cell(pct(srows, 'decodeBytesConsumed', 95))} "
+                f"| {cell(pct(srows, 'decodeCandidatesConsumed', 95))} "
+                f"| {cell(pct(srows, 'hiddenDecodeBytesConsumed', 95))} |")
+        lines += ["", "### Slowest screened pages", "",
+                  "| screenMs | stratum | packetBytes | decodeBytes | url |",
+                  "|---:|---|---:|---:|---|"]
+        slowest = sorted(
+            (r for r in prows if isinstance(r.get("screenMs"), int)),
+            key=lambda r: r["screenMs"], reverse=True)[:10]
+        for r in slowest:
+            lines.append(
+                f"| {r['screenMs']} | {r.get('stratum', '')} | {cell(r.get('packetBytes'))} "
+                f"| {cell(r.get('decodeBytesConsumed'))} | {r.get('url', '')} |")
+        lines.append("")
+    pair = None
+    if "standard" in profiles and "max" in profiles:
+        pair = ("standard", "max")
+    elif len(profiles) == 2:
+        pair = (profiles[0], profiles[1])
+    if pair:
+        base, other = pair
+        lines += [f"## {other} vs {base}: screenMs p95 per stratum", "",
+                  f"| stratum | {base} p95 | {other} p95 | delta ms | ratio |",
+                  "|---|---:|---:|---:|---:|"]
+        strata = sorted(set(per_profile_stratum[base]) | set(per_profile_stratum[other]))
+        for stratum in strata:
+            b = percentile(perf_values(per_profile_stratum[base].get(stratum, []), "screenMs"), 95)
+            o = percentile(perf_values(per_profile_stratum[other].get(stratum, []), "screenMs"), 95)
+            if b is None or o is None:
+                lines.append(f"| {stratum} | {cell(b)} | {cell(o)} | - | - |")
+            else:
+                ratio = f"{o / b:.2f}" if b else "-"
+                lines.append(f"| {stratum} | {b} | {o} | {o - b} | {ratio} |")
+        lines.append("")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines), encoding="ascii")
+    print(f"PASS wrote {out} rows={len(rows)}")
+    return 0
+
+
 # -------------------------------------------------------------------- main
 
 def main(argv=None):
@@ -758,6 +860,11 @@ def main(argv=None):
     p.add_argument("--out", type=Path, default=HERE.parent / "results" / "layer-b-pilot-rates.md")
     p.add_argument("--overwrite", action="store_true")
     p.set_defaults(fn=cmd_report)
+    p = sub.add_parser("performance")
+    p.add_argument("--manifest", type=Path, action="append", required=True)
+    p.add_argument("--out", type=Path, default=HERE.parent / "results" / "layer-b-pilot-performance.md")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(fn=cmd_performance)
     args = parser.parse_args(argv)
     if args.cmd == "run":
         if not 1 <= args.batch_size <= 16:
