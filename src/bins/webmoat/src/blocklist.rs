@@ -2,8 +2,10 @@
 //! Policy lives outside `config.json` in `blocklist.json` plus the
 //! fetched feed texts under `blocklists/`. The running process never
 //! fetches on a timer; fetches happen only inside the operator-run
-//! `enable` and `update` verbs, over HTTPS only, under a 16 MiB cap.
-//! A failed fetch keeps the last good feed text and its index entry.
+//! `enable` and `update` verbs, over HTTPS only with redirects refused,
+//! under a 16 MiB cap. A failed refresh keeps a prior feed text and its
+//! index entry only when the prior text exists; a fresh enable that
+//! fails saves no index entry and exits 3.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -202,19 +204,31 @@ fn feed_file_name(name: &str) -> String {
     format!("{clean}.txt")
 }
 
+fn feed_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 async fn fetch_feed(url: &str) -> Result<String, String> {
     if !url.starts_with("https://") {
         return Err("feed address must be https".to_string());
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = feed_client()?;
+    fetch_feed_with(&client, url).await
+}
+
+async fn fetch_feed_with(client: &reqwest::Client, url: &str) -> Result<String, String> {
     let mut response = client
         .get(url)
         .send()
         .await
         .map_err(|e| format!("fetch failed: {e}"))?;
+    if response.status().is_redirection() {
+        return Err(format!("redirect refused (status {})", response.status().as_u16()));
+    }
     if !response.status().is_success() {
         return Err(format!("fetch answered status {}", response.status().as_u16()));
     }
@@ -266,59 +280,107 @@ struct FeedOutcome {
     message: String,
 }
 
+fn prior_feed_exists(root: &Path, entry: &FeedEntry) -> bool {
+    std::fs::read_to_string(feeds_dir(root).join(&entry.file)).is_ok()
+}
+
 async fn refresh_feed(root: &Path, index: &mut BlocklistIndex, entry: &FeedEntry) -> FeedOutcome {
     let format = match entry.format.as_str() {
         "hosts" => FeedFormat::Hosts,
         _ => FeedFormat::Easylist,
     };
+    let prior_exists = prior_feed_exists(root, entry);
     match fetch_feed(&entry.url).await {
-        Ok(text) => {
-            let (used_format, stats) = parse_feed(format, &text);
-            if stats.accepted == 0 {
-                return FeedOutcome {
-                    name: entry.name.clone(),
-                    ok: false,
-                    prior_kept: true,
-                    message: "no domains parsed from the feed".to_string(),
-                };
-            }
-            let file = entry.file.clone();
-            let path = feeds_dir(root).join(&file);
-            if let Err(e) = std::fs::create_dir_all(feeds_dir(root))
-                .and_then(|()| write_atomic(&path, text.as_bytes()))
-            {
-                return FeedOutcome {
-                    name: entry.name.clone(),
-                    ok: false,
-                    prior_kept: true,
-                    message: format!("write failed: {e}"),
-                };
-            }
-            if let Some(existing) = index.feeds.iter_mut().find(|f| f.name == entry.name) {
-                existing.format = used_format.as_str().to_string();
-                existing.file = file;
-                existing.entries = stats.accepted;
-                existing.hash_prefix = hash_prefix(text.as_bytes());
-                existing.last_fetch_at = now_iso();
-                existing.stats = StatsEntry::from(&stats);
-            }
-            FeedOutcome {
-                name: entry.name.clone(),
-                ok: true,
-                prior_kept: true,
-                message: format!(
-                    "entries={} lines={} unsupported={} malformed={}",
-                    stats.accepted, stats.lines, stats.skipped_unsupported, stats.skipped_malformed
-                ),
-            }
-        }
+        Ok(text) => apply_feed_text(root, index, entry, format, &text, prior_exists),
         Err(e) => FeedOutcome {
             name: entry.name.clone(),
             ok: false,
-            prior_kept: std::fs::read_to_string(feeds_dir(root).join(&entry.file)).is_ok(),
+            prior_kept: prior_exists,
             message: e,
         },
     }
+}
+
+fn apply_feed_text(
+    root: &Path,
+    index: &mut BlocklistIndex,
+    entry: &FeedEntry,
+    format: FeedFormat,
+    text: &str,
+    prior_exists: bool,
+) -> FeedOutcome {
+    let (used_format, stats) = parse_feed(format, text);
+    if stats.accepted == 0 {
+        return FeedOutcome {
+            name: entry.name.clone(),
+            ok: false,
+            prior_kept: prior_exists,
+            message: "no domains parsed from the feed".to_string(),
+        };
+    }
+    let file = entry.file.clone();
+    let path = feeds_dir(root).join(&file);
+    if let Err(e) = std::fs::create_dir_all(feeds_dir(root))
+        .and_then(|()| write_atomic(&path, text.as_bytes()))
+    {
+        return FeedOutcome {
+            name: entry.name.clone(),
+            ok: false,
+            prior_kept: prior_exists,
+            message: format!("write failed: {e}"),
+        };
+    }
+    let updated = FeedEntry {
+        name: entry.name.clone(),
+        url: entry.url.clone(),
+        format: used_format.as_str().to_string(),
+        file,
+        entries: stats.accepted,
+        hash_prefix: hash_prefix(text.as_bytes()),
+        last_fetch_at: now_iso(),
+        stats: StatsEntry::from(&stats),
+    };
+    if let Some(existing) = index.feeds.iter_mut().find(|f| f.name == entry.name) {
+        *existing = updated;
+    } else {
+        index.feeds.push(updated);
+    }
+    FeedOutcome {
+        name: entry.name.clone(),
+        ok: true,
+        prior_kept: false,
+        message: format!(
+            "entries={} lines={} unsupported={} malformed={}",
+            stats.accepted, stats.lines, stats.skipped_unsupported, stats.skipped_malformed
+        ),
+    }
+}
+
+async fn refresh_entries(root: &Path, index: &mut BlocklistIndex, entries: &[FeedEntry]) -> i32 {
+    let mut outcomes = Vec::new();
+    for entry in entries {
+        outcomes.push(refresh_feed(root, index, entry).await);
+    }
+    if outcomes.iter().any(|outcome| outcome.ok) && save_index(root, index).is_err() {
+        eprintln!("FAIL write blocklist index");
+        return 4;
+    }
+    let mut fatal = false;
+    for outcome in &outcomes {
+        if outcome.ok {
+            println!("{} {}", outcome.name, outcome.message);
+        } else {
+            println!("FAIL {} {}", outcome.name, outcome.message);
+            if !outcome.prior_kept {
+                fatal = true;
+            }
+        }
+    }
+    if fatal {
+        return 3;
+    }
+    best_effort_reload(root).await;
+    0
 }
 
 async fn best_effort_reload(root: &Path) {
@@ -398,33 +460,7 @@ pub async fn run(args: &[String]) -> i32 {
                     return 3;
                 }
             }
-            let mut outcomes = Vec::new();
-            for entry in &entries {
-                if !index.feeds.iter().any(|f| f.name == entry.name) {
-                    index.feeds.push(entry.clone());
-                }
-                outcomes.push(refresh_feed(&root, &mut index, entry).await);
-            }
-            if save_index(&root, &index).is_err() {
-                eprintln!("FAIL write blocklist index");
-                return 4;
-            }
-            let mut fatal = false;
-            for outcome in &outcomes {
-                if outcome.ok {
-                    println!("{} {}", outcome.name, outcome.message);
-                } else {
-                    println!("FAIL {} {}", outcome.name, outcome.message);
-                    if !outcome.prior_kept {
-                        fatal = true;
-                    }
-                }
-            }
-            if fatal {
-                return 3;
-            }
-            best_effort_reload(&root).await;
-            0
+            refresh_entries(&root, &mut index, &entries).await
         }
         "disable" => {
             if names.is_empty() {
@@ -454,30 +490,7 @@ pub async fn run(args: &[String]) -> i32 {
                 return 0;
             }
             let entries = index.feeds.clone();
-            let mut outcomes = Vec::new();
-            for entry in &entries {
-                outcomes.push(refresh_feed(&root, &mut index, entry).await);
-            }
-            if save_index(&root, &index).is_err() {
-                eprintln!("FAIL write blocklist index");
-                return 4;
-            }
-            let mut fatal = false;
-            for outcome in &outcomes {
-                if outcome.ok {
-                    println!("{} {}", outcome.name, outcome.message);
-                } else {
-                    println!("FAIL {} {}", outcome.name, outcome.message);
-                    if !outcome.prior_kept {
-                        fatal = true;
-                    }
-                }
-            }
-            if fatal {
-                return 3;
-            }
-            best_effort_reload(&root).await;
-            0
+            refresh_entries(&root, &mut index, &entries).await
         }
         "status" => {
             if !names.is_empty() {
@@ -552,5 +565,133 @@ mod tests {
             assert!(provider.url.starts_with("https://"), "{}", provider.name);
             assert!(!provider.url.contains(' '));
         }
+    }
+
+    fn test_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "webmoat-blocklist-cli-{}-{label}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn test_entry(name: &str, url: &str, file: &str) -> FeedEntry {
+        FeedEntry {
+            name: name.to_string(),
+            url: url.to_string(),
+            format: "easylist".to_string(),
+            file: file.to_string(),
+            entries: 0,
+            hash_prefix: String::new(),
+            last_fetch_at: String::new(),
+            stats: StatsEntry::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn fetch_feed_refuses_redirects() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let err = fetch_feed("http://127.0.0.1:1/feed").await.unwrap_err();
+        assert_eq!(err, "feed address must be https");
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let server_hits = hits.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                server_hits.fetch_add(1, Ordering::SeqCst);
+                let mut request = [0u8; 1024];
+                let _ = socket.read(&mut request).await;
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{addr}/downgraded\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+
+        let client = feed_client().unwrap();
+        let err = fetch_feed_with(&client, &format!("http://{addr}/feed"))
+            .await
+            .unwrap_err();
+        assert!(err.contains("redirect refused"), "{err}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "redirect target was fetched");
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn fresh_failed_enable_exits_3_without_index_entry() {
+        let root = test_root("fresh-fail");
+        let mut index = load_index(&root);
+        let entry = test_entry("fresh", "http://127.0.0.1:1/feed", "fresh.txt");
+        let code = refresh_entries(&root, &mut index, &[entry.clone()]).await;
+        assert_eq!(code, 3);
+        assert!(load_index(&root).feeds.is_empty(), "failed fresh enable saved an index entry");
+        assert!(!index_path(&root).exists(), "failed fresh enable wrote an index");
+        assert!(index.feeds.is_empty());
+        assert!(!feeds_dir(&root).join(&entry.file).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn failed_update_keeps_prior_feed_text() {
+        let root = test_root("update-prior");
+        std::fs::create_dir_all(feeds_dir(&root)).unwrap();
+        let feed_text = "||ads.example.com^\n";
+        std::fs::write(feeds_dir(&root).join("existing.txt"), feed_text).unwrap();
+        let entry = test_entry("existing", "http://127.0.0.1:1/feed", "existing.txt");
+        let mut index = BlocklistIndex { v: 1, feeds: vec![entry.clone()] };
+        save_index(&root, &index).unwrap();
+        let entries = index.feeds.clone();
+        let code = refresh_entries(&root, &mut index, &entries).await;
+        assert_eq!(code, 0);
+        let loaded = load_index(&root);
+        assert_eq!(loaded.feeds.len(), 1);
+        assert_eq!(loaded.feeds[0].file, "existing.txt");
+        assert_eq!(
+            std::fs::read_to_string(feeds_dir(&root).join("existing.txt")).unwrap(),
+            feed_text
+        );
+        assert!(load_blocklist(&root).contains("ads.example.com"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn failed_parse_sets_prior_kept_only_when_prior_text_exists() {
+        let root = test_root("prior-flag");
+        let entry = test_entry("feed", "https://example.test/feed", "feed.txt");
+        let mut index = BlocklistIndex { v: 1, feeds: vec![entry.clone()] };
+        let outcome = apply_feed_text(
+            &root,
+            &mut index,
+            &entry,
+            FeedFormat::Easylist,
+            "! comment only\n",
+            false,
+        );
+        assert!(!outcome.ok);
+        assert!(!outcome.prior_kept);
+        let outcome = apply_feed_text(
+            &root,
+            &mut index,
+            &entry,
+            FeedFormat::Easylist,
+            "! comment only\n",
+            true,
+        );
+        assert!(!outcome.ok);
+        assert!(outcome.prior_kept);
+        assert_eq!(index.feeds.len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

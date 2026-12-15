@@ -11,17 +11,20 @@ From `src/bins/webmoat/src/blocklist.rs` as built:
 
 - The registry is a static compile-time list. A new premade
   provider is a code change, not data.
-- `fetch_feed` accepts HTTPS addresses only and rejects any
-  non-2xx answer, so a 401 or 410 feed fails closed and cannot be
-  stored. That is exactly how URLhaus failed its way out.
-- The client sets only a 30 second timeout. No auth header, key
-  or cookie parameter exists anywhere in the fetch path.
+- `fetch_feed` accepts HTTPS addresses only, refuses redirects
+  and rejects any non-2xx answer, so a 401 or 410 feed fails
+  closed and cannot be stored. That is exactly how URLhaus
+  failed its way out.
+- The client sets a 30 second timeout. No auth header, key or
+  cookie parameter exists anywhere in the fetch path.
 - The 16 MiB cap aborts a fetch before it exceeds 16,777,216
   bytes. The largest current premade feed, HaGeZi TIF medium at
 5,466,601 bytes, uses about one third of it.
 - Fetches happen only inside the operator-run `enable` and
   `update` verbs. The running process never fetches on a timer.
-  A failed fetch keeps the last good feed text and index entry.
+  A failed refresh keeps the prior feed text and index entry only
+  when a prior feed text exists; a fresh enable whose fetch,
+  parse or write fails exits 3 and saves no index entry.
 
 ## Parser fit in `src/crates/webmoat-blocklist/src/lib.rs`
 
@@ -49,11 +52,13 @@ Easylist parsing (`add_easylist_text`):
 
 Hosts parsing (`add_hosts_text`):
 
-- Text from the first `#` is stripped. The candidate is the
-  second whitespace field when present, else the first. The
-  first field is never validated, so `0.0.0.0`, `127.0.0.1`,
-  `::1` and any other prefix word behave identically. Further
-  fields are ignored silently.
+- Text from the first `#` is stripped, then the line splits on
+  whitespace. When the first field parses as an IP address it is
+  treated as the optional hosts address field and the second
+  field is the candidate; otherwise the first field is the
+  candidate, so a bare domain or a multi-field line keeps its
+  first domain. A line with an address field and no domain is
+  malformed. Further fields are ignored silently.
 - The candidate must pass domain normalization: ASCII letters,
   digits, hyphen and dot only, at least one dot, no empty label,
   no label over 63 characters, no leading or trailing hyphen in

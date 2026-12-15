@@ -9,6 +9,7 @@
 //! allow, so lists are operator-chosen and stay empty by default.
 
 use std::collections::HashSet;
+use std::net::IpAddr;
 
 /// Parse counters for one list text. Skipped buckets keep tuning honest:
 /// an accepted count without the skipped counts hides what was dropped.
@@ -105,7 +106,7 @@ impl Blocklist {
     }
 
     /// Merge plain hosts text: one domain per line, optionally preceded by
-    /// a loopback address field as in host files. Comments start with '#'.
+    /// an address field as in host files. Comments start with '#'.
     pub fn add_hosts_text(&mut self, text: &str) -> Stats {
         let mut stats = Stats::default();
         for raw in text.lines() {
@@ -117,7 +118,11 @@ impl Blocklist {
             }
             let mut fields = line.split_whitespace();
             let first = fields.next().unwrap_or("");
-            let candidate = fields.next().unwrap_or(first);
+            let candidate = if first.parse::<IpAddr>().is_ok() {
+                fields.next().unwrap_or("")
+            } else {
+                first
+            };
             match normalize_domain(candidate) {
                 Some(domain) => {
                     self.domains.insert(domain);
@@ -229,6 +234,25 @@ mod tests {
         assert!(list.contains("also-bad.example.net"));
         assert!(list.contains("plain.example.org"));
         assert!(!list.contains("localhost"));
+    }
+
+    #[test]
+    fn hosts_parser_honors_optional_address_field() {
+        let mut list = Blocklist::new();
+        let stats = list.add_hosts_text(
+            "example.com other.com\n\
+             0.0.0.0 bad.example.com\n\
+             127.0.0.1 also-bad.example.net # note\n\
+             ::1 v6-bad.example.org\n\
+             127.0.0.1\n",
+        );
+        assert_eq!(stats.accepted, 4);
+        assert_eq!(stats.skipped_malformed, 1);
+        assert!(list.contains("example.com"));
+        assert!(!list.contains("other.com"));
+        assert!(list.contains("bad.example.com"));
+        assert!(list.contains("also-bad.example.net"));
+        assert!(list.contains("v6-bad.example.org"));
     }
 
     #[test]

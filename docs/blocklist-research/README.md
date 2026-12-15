@@ -19,8 +19,9 @@ Every candidate was fetched keyless over HTTPS with a plain GET on
   needs one is excluded regardless of value. The operator can still
   add such a feed by hand as a custom index address, outside the
   premade menu.
-- HTTPS only, plain GET, no auth header, because `fetch_feed` in
-  `src/bins/webmoat/src/blocklist.rs` sends no credentials.
+- HTTPS only with redirects refused, plain GET, no auth header,
+  because `fetch_feed` in `src/bins/webmoat/src/blocklist.rs`
+  sends no credentials.
 - At most 16 MiB per fetch, the feed cap in the same file.
 - Parser fit for the shipped matcher: easylist `||domain` rules or
   plain hosts lines only. Cosmetic, script, regex and path rules
