@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use webstack_core::{now_iso, now_ms, random_hex, Logger};
 
-use gatehouse_tasks::{PutOutcome, RecordsFile, ResultCache, TakeOutcome, TaskRecord};
+use gatehouse_tasks::{RecordsFile, ResultCache, TakeOutcome, TaskRecord};
 
 // ---------------------------------------------------------------------
 // Task flow
@@ -85,6 +85,18 @@ enum PollState {
     Retry(String),
 }
 
+enum FinishOutcome {
+    Consumed(Value),
+    Cached,
+    AlreadyConsumed,
+    Lost(String),
+}
+
+enum ResultStep {
+    Reply(ToolReply),
+    Poll,
+}
+
 pub struct TaskFlow {
     cfg: RwLock<FlowConfig>,
     records: Arc<RwLock<RecordsFile>>,
@@ -93,6 +105,7 @@ pub struct TaskFlow {
     logger: Option<Arc<Logger>>,
     stopping: AtomicBool,
     polling: Mutex<HashSet<String>>,
+    transitions: Mutex<()>,
 }
 
 impl TaskFlow {
@@ -110,6 +123,7 @@ impl TaskFlow {
             logger,
             stopping: AtomicBool::new(false),
             polling: Mutex::new(HashSet::new()),
+            transitions: Mutex::new(()),
         }
     }
 
@@ -160,6 +174,7 @@ impl TaskFlow {
 
     async fn save_record(&self, record: TaskRecord) {
         let cfg = self.config().await;
+        let _transition = self.transitions.lock().await;
         let mut records = self.records.write().await;
         records.put(record, cfg.max_records);
         if let Err(e) = records.save(&cfg.records_path) {
@@ -168,13 +183,15 @@ impl TaskFlow {
     }
 
     /// Apply one metadata change and persist it. Returns false when
-    /// the task is unknown.
+    /// the task is unknown. The transition lock orders metadata writes
+    /// with cache completion and result consumption.
     async fn update_record(
         &self,
         task_id: &str,
         change: impl FnOnce(&mut TaskRecord),
     ) -> bool {
         let cfg = self.config().await;
+        let _transition = self.transitions.lock().await;
         let mut records = self.records.write().await;
         let Some(record) = records.record_mut(task_id) else {
             return false;
@@ -187,48 +204,27 @@ impl TaskFlow {
         true
     }
 
-    async fn mark_lost(&self, task_id: &str, reason: &str) {
-        let reason = reason.to_string();
-        self.update_record(task_id, |r| {
-            r.state = "lost".to_string();
-            r.outcome = None;
-            r.reason = Some(reason);
-        })
-        .await;
-    }
-
-    /// Mark cache-dropped tasks lost: expired entries with reason
-    /// retention, capacity evictions with reason evicted. Only a done
-    /// record nobody has read can be dropped from the cache.
-    async fn mark_cache_drops(&self, outcome: &PutOutcome) {
-        for id in &outcome.expired {
-            self.mark_lost_if_unread_done(id, "retention").await;
-        }
-        for id in &outcome.evicted {
-            self.mark_lost_if_unread_done(id, "evicted").await;
-        }
-    }
-
-    async fn mark_lost_if_unread_done(&self, task_id: &str, reason: &str) {
-        let records = self.records.read().await;
-        let applicable = records
-            .record(task_id)
-            .map(|r| r.state == "done" && !r.read)
-            .unwrap_or(false);
-        drop(records);
-        if applicable {
-            self.mark_lost(task_id, reason).await;
-        }
-    }
-
-    async fn cache_put(&self, task_id: &str, record: Value) -> PutOutcome {
+    /// Mark an active task lost. A consumed or already done task is
+    /// never changed to lost, so a late background poll or cache drop
+    /// cannot clobber a read-once result.
+    async fn mark_active_lost(&self, task_id: &str, reason: &str) -> bool {
         let cfg = self.config().await;
-        let outcome = {
-            let mut cache = self.cache.write().await;
-            cache.put(task_id, record, now_ms(), cfg.results_max, cfg.retention_ms)
+        let _transition = self.transitions.lock().await;
+        let mut records = self.records.write().await;
+        let Some(record) = records.record_mut(task_id) else {
+            return false;
         };
-        self.mark_cache_drops(&outcome).await;
-        outcome
+        if record.state != "queued" && record.state != "running" {
+            return false;
+        }
+        record.state = "lost".to_string();
+        record.outcome = None;
+        record.reason = Some(reason.to_string());
+        record.updated_at = now_iso();
+        if let Err(e) = records.save(&cfg.records_path) {
+            self.log_warn("records save failed", &e.to_string());
+        }
+        true
     }
 
     /// ask and result and cancel share the one forward GET reading.
@@ -241,17 +237,19 @@ impl TaskFlow {
         }
     }
 
-    /// Cache one fetched record and mark its metadata done. With
-    /// `consume`, the record is read back out of the cache at once
-    /// (the ask and result paths hand it to the caller); without,
-    /// it stays cached unread for a later result call.
+    /// Cache or consume one fetched record and mark its metadata done
+    /// under the single transition lock. With `consume`, the record is
+    /// handed to the caller and its metadata is marked read at once.
+    /// Without, it is cached unread for a later result call; an already
+    /// consumed task is never cached again and a lost task stays lost.
     async fn finish_record(
         &self,
         task_id: &str,
         client: &str,
         record: Value,
         consume: bool,
-    ) -> Value {
+    ) -> FinishOutcome {
+        let cfg = self.config().await;
         let outcome = record
             .get("outcome")
             .and_then(Value::as_str)
@@ -261,22 +259,180 @@ impl TaskFlow {
             .get("reason")
             .and_then(Value::as_str)
             .map(str::to_string);
-        self.cache_put(task_id, record.clone()).await;
-        if consume {
-            let cfg = self.config().await;
-            let mut cache = self.cache.write().await;
-            let _ = cache.take(task_id, now_ms(), cfg.retention_ms);
+        let now = now_ms();
+        let _transition = self.transitions.lock().await;
+        let mut records = self.records.write().await;
+        let (state, read, lost_reason) = match records.record(task_id) {
+            Some(meta) => (
+                meta.state.clone(),
+                meta.read,
+                meta.reason.clone(),
+            ),
+            None => return FinishOutcome::Lost("evicted".to_string()),
+        };
+        if state == "lost" {
+            return FinishOutcome::Lost(
+                lost_reason.unwrap_or_else(|| "retention".to_string()),
+            );
         }
-        let read = consume;
-        self.update_record(task_id, |r| {
-            r.state = "done".to_string();
-            r.outcome = Some(outcome.clone());
-            r.reason = reason;
-            r.read = read;
-        })
-        .await;
+        if consume {
+            if state == "done" && read {
+                return FinishOutcome::AlreadyConsumed;
+            }
+            {
+                let mut cache = self.cache.write().await;
+                let _ = cache.take(task_id, now, cfg.retention_ms);
+            }
+            if let Some(meta) = records.record_mut(task_id) {
+                meta.state = "done".to_string();
+                meta.outcome = Some(outcome.clone());
+                meta.reason = reason;
+                meta.read = true;
+                meta.updated_at = now_iso();
+            }
+            if let Err(e) = records.save(&cfg.records_path) {
+                self.log_warn("records save failed", &e.to_string());
+            }
+            drop(records);
+            drop(_transition);
+            self.log_task(task_id, client, "done", &outcome);
+            return FinishOutcome::Consumed(record);
+        }
+        if state == "done" {
+            if read {
+                return FinishOutcome::AlreadyConsumed;
+            }
+            return FinishOutcome::Cached;
+        }
+        if let Some(meta) = records.record_mut(task_id) {
+            meta.state = "done".to_string();
+            meta.outcome = Some(outcome.clone());
+            meta.reason = reason;
+            meta.read = false;
+            meta.updated_at = now_iso();
+        }
+        let put_outcome = {
+            let mut cache = self.cache.write().await;
+            cache.put(task_id, record, now, cfg.results_max, cfg.retention_ms)
+        };
+        for id in &put_outcome.expired {
+            mark_unread_done_lost(&mut records, id, "retention");
+        }
+        for id in &put_outcome.evicted {
+            mark_unread_done_lost(&mut records, id, "evicted");
+        }
+        if let Err(e) = records.save(&cfg.records_path) {
+            self.log_warn("records save failed", &e.to_string());
+        }
+        drop(records);
+        drop(_transition);
         self.log_task(task_id, client, "done", &outcome);
-        record
+        FinishOutcome::Cached
+    }
+
+    /// Decide result consumption from one atomic cache and metadata
+    /// check under the transition lock.
+    async fn result_step(
+        &self,
+        task_id: &str,
+        client: &str,
+        cfg: &FlowConfig,
+    ) -> ResultStep {
+        let _transition = self.transitions.lock().await;
+        let mut records = self.records.write().await;
+        let Some(meta) = records.record(task_id).cloned() else {
+            return ResultStep::Reply(ToolReply::error(
+                "not_found",
+                "task not found",
+                None,
+            ));
+        };
+        if meta.client != client {
+            return ResultStep::Reply(ToolReply::error(
+                "not_found",
+                "task not found",
+                None,
+            ));
+        }
+        let taken = {
+            let mut cache = self.cache.write().await;
+            cache.take(task_id, now_ms(), cfg.retention_ms)
+        };
+        match taken {
+            TakeOutcome::Hit(record) => {
+                if let Some(entry) = records.record_mut(task_id) {
+                    entry.read = true;
+                    entry.updated_at = now_iso();
+                }
+                if let Err(e) = records.save(&cfg.records_path) {
+                    self.log_warn("records save failed", &e.to_string());
+                }
+                return ResultStep::Reply(ToolReply::Success(record));
+            }
+            TakeOutcome::Expired => {
+                if mark_unread_done_lost(&mut records, task_id, "retention") {
+                    if let Err(e) = records.save(&cfg.records_path) {
+                        self.log_warn("records save failed", &e.to_string());
+                    }
+                }
+            }
+            TakeOutcome::Miss => {}
+        }
+        let Some(current) = records.record(task_id).cloned() else {
+            return ResultStep::Reply(ToolReply::error(
+                "not_found",
+                "task not found",
+                None,
+            ));
+        };
+        match current.state.as_str() {
+            "lost" => ResultStep::Reply(ToolReply::error(
+                "lost",
+                "task record lost",
+                Some(json!({
+                    "reason": current.reason.unwrap_or_else(|| "restart".to_string())
+                })),
+            )),
+            "done" if current.read => ResultStep::Reply(ToolReply::error(
+                "not_found",
+                "task not found",
+                Some(json!({"reason": "consumed"})),
+            )),
+            "done" => {
+                if mark_unread_done_lost(&mut records, task_id, "evicted") {
+                    if let Err(e) = records.save(&cfg.records_path) {
+                        self.log_warn("records save failed", &e.to_string());
+                    }
+                }
+                ResultStep::Reply(ToolReply::error(
+                    "lost",
+                    "task record lost",
+                    Some(json!({"reason": "evicted"})),
+                ))
+            }
+            _ => ResultStep::Poll,
+        }
+    }
+
+    fn finish_reply(outcome: FinishOutcome) -> ToolReply {
+        match outcome {
+            FinishOutcome::Consumed(record) => ToolReply::Success(record),
+            FinishOutcome::Cached => ToolReply::error(
+                "internal",
+                "task completion failed",
+                None,
+            ),
+            FinishOutcome::AlreadyConsumed => ToolReply::error(
+                "not_found",
+                "task not found",
+                Some(json!({"reason": "consumed"})),
+            ),
+            FinishOutcome::Lost(reason) => ToolReply::error(
+                "lost",
+                "task record lost",
+                Some(json!({"reason": reason})),
+            ),
+        }
     }
 
     fn spawn_background(self: &Arc<Self>, task_id: String, client: String, bound_ms: i64) {
@@ -304,14 +460,14 @@ impl TaskFlow {
                     return;
                 }
                 PollState::NotFound => {
-                    self.mark_lost(task_id, "retention").await;
+                    self.mark_active_lost(task_id, "retention").await;
                     return;
                 }
                 PollState::Running(_) => {}
                 PollState::Retry(e) => self.log_warn("forward get failed", &e),
             }
             if now_ms() >= bound_ms {
-                self.mark_lost(task_id, "retention").await;
+                self.mark_active_lost(task_id, "retention").await;
                 return;
             }
             let wait = self.config().await.poll_ms;
@@ -378,7 +534,7 @@ impl TaskFlow {
             }
             SubmitOutcome::Transport(e) => {
                 self.log_warn("forward submit failed", &e);
-                self.mark_lost(&task_id, "forward").await;
+                self.mark_active_lost(&task_id, "forward").await;
                 return ToolReply::error(
                     "unavailable",
                     "webmoat unavailable",
@@ -398,7 +554,7 @@ impl TaskFlow {
                         ToolReply::error("host_denied", &message, details)
                     }
                     (403, "unknown_client") => {
-                        self.mark_lost(&task_id, "auth").await;
+                        self.mark_active_lost(&task_id, "auth").await;
                         ToolReply::error(
                             "internal",
                             "unknown client",
@@ -415,15 +571,15 @@ impl TaskFlow {
                         ToolReply::error("busy", &message, details)
                     }
                     (401, _) => {
-                        self.mark_lost(&task_id, "auth").await;
+                        self.mark_active_lost(&task_id, "auth").await;
                         ToolReply::error("internal", "forward unauthorized", None)
                     }
                     (400, _) => {
-                        self.mark_lost(&task_id, "forward").await;
+                        self.mark_active_lost(&task_id, "forward").await;
                         ToolReply::error("internal", &message, details)
                     }
                     _ => {
-                        self.mark_lost(&task_id, "forward").await;
+                        self.mark_active_lost(&task_id, "forward").await;
                         ToolReply::error(
                             "unavailable",
                             "webmoat unavailable",
@@ -446,11 +602,11 @@ impl TaskFlow {
             }
             match self.poll_once(&task_id, client).await {
                 PollState::Done(record) => {
-                    let record = self.finish_record(&task_id, client, record, true).await;
-                    return ToolReply::Success(record);
+                    let outcome = self.finish_record(&task_id, client, record, true).await;
+                    return Self::finish_reply(outcome);
                 }
                 PollState::NotFound => {
-                    self.mark_lost(&task_id, "retention").await;
+                    self.mark_active_lost(&task_id, "retention").await;
                     return ToolReply::error(
                         "lost",
                         "task record lost",
@@ -479,75 +635,42 @@ impl TaskFlow {
             }
         };
         let cfg = self.config().await;
-        let record_meta = {
-            let records = self.records.read().await;
-            records.record(&task_id).cloned()
-        };
-        let Some(meta) = record_meta.filter(|r| r.client == client) else {
-            return ToolReply::error("not_found", "task not found", None);
-        };
-        let taken = {
-            let mut cache = self.cache.write().await;
-            cache.take(&task_id, now_ms(), cfg.retention_ms)
-        };
-        match taken {
-            TakeOutcome::Hit(record) => {
-                self.update_record(&task_id, |r| r.read = true).await;
-                return ToolReply::Success(record);
-            }
-            TakeOutcome::Expired => {
-                self.mark_lost(&task_id, "retention").await;
-                return ToolReply::error(
-                    "lost",
-                    "task record lost",
-                    Some(json!({"reason": "retention"})),
-                );
-            }
-            TakeOutcome::Miss => {}
+        if let ResultStep::Reply(reply) = self.result_step(&task_id, client, &cfg).await {
+            return reply;
         }
-        match meta.state.as_str() {
-            "lost" => {
-                let reason = meta.reason.clone().unwrap_or_else(|| "restart".to_string());
-                ToolReply::error("lost", "task record lost", Some(json!({"reason": reason})))
+        match self.poll_once(&task_id, client).await {
+            PollState::Done(record) => {
+                let outcome = self.finish_record(&task_id, client, record, true).await;
+                Self::finish_reply(outcome)
             }
-            "done" if meta.read => ToolReply::error(
-                "not_found",
-                "task not found",
-                Some(json!({"reason": "consumed"})),
-            ),
-            "done" => {
-                self.mark_lost(&task_id, "evicted").await;
-                ToolReply::error(
-                    "lost",
-                    "task record lost",
-                    Some(json!({"reason": "evicted"})),
-                )
+            PollState::Running(state) => {
+                ToolReply::Success(json!({"taskId": task_id, "state": state}))
             }
-            _ => match self.poll_once(&task_id, client).await {
-                PollState::Done(record) => {
-                    let record = self.finish_record(&task_id, client, record, true).await;
-                    ToolReply::Success(record)
-                }
-                PollState::Running(state) => {
-                    ToolReply::Success(json!({"taskId": task_id, "state": state}))
-                }
-                PollState::NotFound => {
-                    self.mark_lost(&task_id, "retention").await;
-                    ToolReply::error(
+            PollState::NotFound => {
+                if self.mark_active_lost(&task_id, "retention").await {
+                    return ToolReply::error(
                         "lost",
                         "task record lost",
                         Some(json!({"reason": "retention"})),
-                    )
+                    );
                 }
-                PollState::Retry(e) => {
-                    self.log_warn("forward get failed", &e);
-                    ToolReply::error(
-                        "unavailable",
-                        "webmoat unavailable",
-                        Some(json!({"reason": "forward"})),
-                    )
+                match self.result_step(&task_id, client, &cfg).await {
+                    ResultStep::Reply(reply) => reply,
+                    ResultStep::Poll => ToolReply::error(
+                        "lost",
+                        "task record lost",
+                        Some(json!({"reason": "retention"})),
+                    ),
                 }
-            },
+            }
+            PollState::Retry(e) => {
+                self.log_warn("forward get failed", &e);
+                ToolReply::error(
+                    "unavailable",
+                    "webmoat unavailable",
+                    Some(json!({"reason": "forward"})),
+                )
+            }
         }
     }
 
@@ -585,7 +708,7 @@ impl TaskFlow {
                     CancelFlowOutcome::CancelPending
                 }
                 PollState::NotFound => {
-                    self.mark_lost(task_id, "retention").await;
+                    self.mark_active_lost(task_id, "retention").await;
                     CancelFlowOutcome::NotFound
                 }
                 PollState::Retry(e) => {
@@ -603,7 +726,7 @@ impl TaskFlow {
                 CancelFlowOutcome::CancelPending
             }
             gatehouse_forward::CancelOutcome::NotFound => {
-                self.mark_lost(task_id, "retention").await;
+                self.mark_active_lost(task_id, "retention").await;
                 CancelFlowOutcome::NotFound
             }
             gatehouse_forward::CancelOutcome::Conflict => CancelFlowOutcome::DoneConflict,
@@ -613,6 +736,20 @@ impl TaskFlow {
             }
         }
     }
+}
+
+fn mark_unread_done_lost(records: &mut RecordsFile, task_id: &str, reason: &str) -> bool {
+    let Some(record) = records.record_mut(task_id) else {
+        return false;
+    };
+    if record.state != "done" || record.read {
+        return false;
+    }
+    record.state = "lost".to_string();
+    record.outcome = None;
+    record.reason = Some(reason.to_string());
+    record.updated_at = now_iso();
+    true
 }
 
 fn valid_task_id(id: &str) -> bool {
@@ -842,10 +979,10 @@ async fn gate(
 
 async fn flush_last_used(state: &Arc<McpState>) {
     let memory = state.store.read().await.clone();
-    let mut merged = gatehouse_tokens::TokenStore::load(&state.store_path)
-        .unwrap_or_else(|_| memory.clone());
-    merged.merge_last_used(&memory);
-    let _ = merged.save(&state.store_path);
+    let path = state.store_path.clone();
+    if let Err(e) = gatehouse_tokens::apply_last_used(&path, &memory) {
+        state.flow.log_warn("token store flush failed", &e);
+    }
 }
 
 /// Flush the in-memory last-used stamps merged into the file store.
@@ -1489,6 +1626,253 @@ mod tests {
         assert_eq!(status, 429);
 
         server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn submit_running(flow: &Arc<TaskFlow>, task_id: &str) {
+        let now = now_iso();
+        flow.save_record(TaskRecord {
+            task_id: task_id.to_string(),
+            client: "local".to_string(),
+            state: "running".to_string(),
+            outcome: None,
+            reason: None,
+            created_at: now.clone(),
+            updated_at: now,
+            cancel_requested: false,
+            read: false,
+        })
+        .await;
+        let envelope = json!({
+            "v": 1, "taskId": task_id, "client": "local", "query": "q",
+            "urls": ["https://example.com/"], "engine": "chromium",
+            "budget": {"bodyBytes": 4194304, "answerTokens": 512},
+            "deadlineMs": 60000, "schema": "record-v1", "createdAt": now_iso()
+        });
+        assert!(matches!(
+            flow.forward.submit(&envelope).await,
+            gatehouse_forward::SubmitOutcome::Accepted { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn result_background_race_returns_once_no_resurrection_no_lost() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "race").await;
+        let cfg = flow.config().await;
+        for i in 0..40 {
+            let task_id = format!("race-{i:04}-abcd");
+            submit_running(&flow, &task_id).await;
+            let barrier = Arc::new(tokio::sync::Barrier::new(2));
+            let flow_result = flow.clone();
+            let tid_result = task_id.clone();
+            let b_result = barrier.clone();
+            let result_task = tokio::spawn(async move {
+                b_result.wait().await;
+                flow_result
+                    .result("local", &json!({"taskId": tid_result}))
+                    .await
+            });
+            let flow_bg = flow.clone();
+            let tid_bg = task_id.clone();
+            let record = fake_record("local", &task_id, "answered");
+            let bg_task = tokio::spawn(async move {
+                barrier.wait().await;
+                flow_bg
+                    .finish_record(&tid_bg, "local", record, false)
+                    .await
+            });
+            let reply = result_task.await.unwrap();
+            let _ = bg_task.await.unwrap();
+            let ToolReply::Success(record) = reply else {
+                panic!("iteration {i}: result must return the record once: {reply:?}");
+            };
+            assert_eq!(
+                record.get("taskId").and_then(Value::as_str),
+                Some(task_id.as_str())
+            );
+            let again = flow.result("local", &json!({"taskId": task_id})).await;
+            let (code, details) = error_code(&again);
+            assert_eq!(code, "not_found", "iteration {i}: {again:?}");
+            assert_eq!(
+                details.unwrap().get("reason").and_then(Value::as_str),
+                Some("consumed"),
+                "iteration {i}"
+            );
+            {
+                let records = flow.records.read().await;
+                let meta = records.record(&task_id).unwrap();
+                assert_eq!(meta.state, "done", "iteration {i}: consumed task lost");
+                assert!(meta.read, "iteration {i}");
+            }
+            let present = {
+                let mut cache = flow.cache.write().await;
+                cache.peek(&task_id, now_ms(), cfg.retention_ms)
+            };
+            assert!(!present, "iteration {i}: consumed record was reinserted");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cache_drop_marks_unread_but_never_consumed_task_lost() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "drop").await;
+        let mut cfg = flow.config().await;
+        cfg.results_max = 1;
+        flow.update_config(cfg).await;
+        submit_running(&flow, "task-drop-b").await;
+        let _ = flow
+            .finish_record(
+                "task-drop-b",
+                "local",
+                fake_record("local", "task-drop-b", "answered"),
+                true,
+            )
+            .await;
+        submit_running(&flow, "task-drop-a").await;
+        let _ = flow
+            .finish_record(
+                "task-drop-a",
+                "local",
+                fake_record("local", "task-drop-a", "answered"),
+                false,
+            )
+            .await;
+        submit_running(&flow, "task-drop-c").await;
+        let _ = flow
+            .finish_record(
+                "task-drop-c",
+                "local",
+                fake_record("local", "task-drop-c", "answered"),
+                false,
+            )
+            .await;
+        {
+            let records = flow.records.read().await;
+            let a = records.record("task-drop-a").unwrap();
+            assert_eq!(a.state, "lost");
+            assert_eq!(a.reason.as_deref(), Some("evicted"));
+            let b = records.record("task-drop-b").unwrap();
+            assert_eq!(b.state, "done");
+            assert!(b.read);
+            let c = records.record("task-drop-c").unwrap();
+            assert_eq!(c.state, "done");
+            assert!(!c.read);
+        }
+        let consumed = flow
+            .result("local", &json!({"taskId": "task-drop-b"}))
+            .await;
+        let (code, details) = error_code(&consumed);
+        assert_eq!(code, "not_found");
+        assert_eq!(
+            details.unwrap().get("reason").and_then(Value::as_str),
+            Some("consumed")
+        );
+        let lost = flow
+            .result("local", &json!({"taskId": "task-drop-a"}))
+            .await;
+        let (code, details) = error_code(&lost);
+        assert_eq!(code, "lost");
+        assert_eq!(
+            details.unwrap().get("reason").and_then(Value::as_str),
+            Some("evicted")
+        );
+        let cached = flow
+            .result("local", &json!({"taskId": "task-drop-c"}))
+            .await;
+        assert!(matches!(cached, ToolReply::Success(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stopping_ask_returns_unavailable_stopping() {
+        use std::time::Duration;
+        let (flow, fake, dir) = make_flow(Mode::RunningUntilFlip, "stopping").await;
+        let mut cfg = flow.config().await;
+        cfg.ask_wait_ms = 5000;
+        flow.update_config(cfg).await;
+        let flow_ask = flow.clone();
+        let ask_task = tokio::spawn(async move {
+            flow_ask.ask("local", &ask_args()).await
+        });
+        for _ in 0..200 {
+            if !fake.lock().await.clients.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        flow.set_stopping();
+        let reply = tokio::time::timeout(Duration::from_secs(3), ask_task)
+            .await
+            .expect("ask must return after stopping")
+            .unwrap();
+        let (code, details) = error_code(&reply);
+        assert_eq!(code, "unavailable");
+        assert_eq!(
+            details.unwrap().get("reason").and_then(Value::as_str),
+            Some("stopping")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn flush_last_used_preserves_cli_rotate_and_applies_stamps() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "flush").await;
+        let store_path = dir.join("tokens.json");
+        let mut store = gatehouse_tokens::TokenStore::default();
+        let (old_raw, _) = store
+            .mint_new("local", "test", "2026-01-01T00:00:00.000Z")
+            .unwrap();
+        store.tokens[0].last_used_at = Some("2026-01-02T00:00:00.000Z".to_string());
+        store.save(&store_path).unwrap();
+        let state = Arc::new(McpState::new(
+            Arc::new(RwLock::new(store)),
+            flow,
+            Limits {
+                max_in_flight_per_client: 4,
+                requests_per_minute_per_client: 10,
+                max_connections: 64,
+            },
+            store_path.clone(),
+            32768,
+            "127.0.0.1".to_string(),
+        ));
+        {
+            let _lock = gatehouse_tokens::StoreLock::acquire(&store_path).unwrap();
+            let mut disk = gatehouse_tokens::TokenStore::load(&store_path).unwrap();
+            disk.rotate_new("local", "2026-01-03T00:00:00.000Z")
+                .unwrap();
+            disk.mint_new("extra", "test", "2026-01-03T00:00:00.000Z")
+                .unwrap();
+            disk.save(&store_path).unwrap();
+        }
+        flush_store_last_used(&state).await;
+        let merged = gatehouse_tokens::TokenStore::load(&store_path).unwrap();
+        assert!(merged.entry_for_client("extra").is_some());
+        let local = merged.entry_for_client("local").unwrap();
+        assert_eq!(local.last_used_at, None);
+        assert!(gatehouse_tokens::verify_token(&merged, &old_raw).is_none());
+        let new_prefix = local.prefix.clone();
+        {
+            let mut memory = state.store.write().await;
+            let entry = memory
+                .tokens
+                .iter_mut()
+                .find(|e| e.client == "local")
+                .unwrap();
+            entry.prefix = new_prefix;
+            entry.last_used_at = Some("2026-01-04T00:00:00.000Z".to_string());
+        }
+        flush_store_last_used(&state).await;
+        let final_store = gatehouse_tokens::TokenStore::load(&store_path).unwrap();
+        assert_eq!(
+            final_store
+                .entry_for_client("local")
+                .unwrap()
+                .last_used_at
+                .as_deref(),
+            Some("2026-01-04T00:00:00.000Z")
+        );
+        assert!(final_store.entry_for_client("extra").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

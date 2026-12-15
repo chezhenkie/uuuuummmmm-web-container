@@ -5,8 +5,74 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use webstack_core::constant_time_eq;
+
+/// Exclusive lock guard for a token store path. The lock is held on a
+/// sibling `<store>.lock` file so an atomic rename of the store never
+/// changes the locked file. Dropping the guard releases the lock.
+pub struct StoreLock {
+    file: File,
+}
+
+impl StoreLock {
+    pub fn acquire(path: &Path) -> Result<Self, String> {
+        let lock_path = lock_path_for(path);
+        if let Some(parent) = lock_path.parent() {
+            if !parent.as_os_str().is_empty() && !parent.exists() {
+                webstack_core::create_dir_private(parent).map_err(|e| {
+                    format!(
+                        "cannot create token store directory {}: {e}",
+                        parent.display()
+                    )
+                })?;
+            }
+        }
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let file = opts.open(&lock_path).map_err(|e| {
+            format!(
+                "cannot open token store lock {}: {e}",
+                lock_path.display()
+            )
+        })?;
+        file.lock().map_err(|e| {
+            format!("cannot lock token store {}: {e}", lock_path.display())
+        })?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+fn lock_path_for(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "tokens".to_string());
+    path.with_file_name(format!("{name}.lock"))
+}
+
+/// Re-read the store under the store lock, apply only last-used stamps
+/// to entries that still exist with the same client and prefix, and
+/// save. A concurrent mint, rotate or revoke that landed before the
+/// lock is preserved because the file is loaded fresh under the lock.
+pub fn apply_last_used(path: &Path, used: &TokenStore) -> Result<(), String> {
+    let _lock = StoreLock::acquire(path)?;
+    let mut store = TokenStore::load(path)?;
+    store.merge_last_used(used);
+    store.save(path)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +157,8 @@ impl TokenStore {
 
     /// Write the store through a temp sibling and a rename, owner-only
     /// on Unix. The parent directory is created when missing, so the
-    /// first mint creates the store.
+    /// first mint creates the store. A load-modify-save caller must hold
+    /// `StoreLock` for the store path across load and save.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() && !parent.exists() {
@@ -161,8 +228,9 @@ impl TokenStore {
 
     /// Copy last-used stamps from a running process store into this
     /// store where client and prefix still match. The stop-time flush
-    /// merges instead of replacing the file, so a CLI write made after
-    /// the running store was loaded is never overwritten.
+    /// reloads under the store lock and merges instead of replacing the
+    /// file, so a concurrent CLI write is never overwritten and no entry
+    /// is added or removed by a stamp merge.
     pub fn merge_last_used(&mut self, used: &TokenStore) {
         for entry in &mut self.tokens {
             if let Some(other) = used
@@ -406,6 +474,164 @@ mod tests {
             store.revoke("local"),
             Err(TokenOpError::NotFound(_))
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn store_lock_serializes_writers_and_last_used_preserves_writes() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("gh-tokens-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tokens.json");
+        {
+            let _lock = StoreLock::acquire(&path).unwrap();
+            let mut store = TokenStore::default();
+            store
+                .mint_new("local", "test", "2026-01-01T00:00:00.000Z")
+                .unwrap();
+            store.save(&path).unwrap();
+        }
+        // Hold the lock while a second writer tries to mint: it must wait
+        // and then reload the store under the lock so neither write is lost.
+        let held = StoreLock::acquire(&path).unwrap();
+        let worker_path = path.clone();
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let result = (|| -> Result<(), String> {
+                let _lock = StoreLock::acquire(&worker_path)?;
+                let mut store = TokenStore::load(&worker_path)?;
+                store
+                    .mint_new("worker", "test", "2026-01-01T00:00:01.000Z")
+                    .map_err(|e| e.to_string())?;
+                store.save(&worker_path)
+            })();
+            let _ = tx.send(result);
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "second writer must wait for the store lock"
+        );
+        let mut store = TokenStore::load(&path).unwrap();
+        store
+            .mint_new("main", "test", "2026-01-01T00:00:02.000Z")
+            .unwrap();
+        store.save(&path).unwrap();
+        drop(held);
+        rx.recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        worker.join().unwrap();
+        let store = TokenStore::load(&path).unwrap();
+        assert!(store.entry_for_client("local").is_some());
+        assert!(store.entry_for_client("main").is_some());
+        assert!(store.entry_for_client("worker").is_some());
+
+        // Memory stamps include a ghost entry that must not be added.
+        let mut memory = store.clone();
+        memory
+            .tokens
+            .iter_mut()
+            .find(|e| e.client == "local")
+            .unwrap()
+            .last_used_at = Some("2026-01-02T00:00:00.000Z".to_string());
+        memory
+            .mint_new("ghost", "test", "2026-01-02T00:00:00.000Z")
+            .unwrap();
+        // A CLI write under the lock rotates local and revokes worker.
+        {
+            let _lock = StoreLock::acquire(&path).unwrap();
+            let mut disk = TokenStore::load(&path).unwrap();
+            disk.rotate_new("local", "2026-01-03T00:00:00.000Z").unwrap();
+            disk.revoke("worker").unwrap();
+            disk.save(&path).unwrap();
+        }
+        apply_last_used(&path, &memory).unwrap();
+        let merged = TokenStore::load(&path).unwrap();
+        assert!(merged.entry_for_client("main").is_some());
+        assert!(merged.entry_for_client("worker").is_none());
+        assert!(merged.entry_for_client("ghost").is_none());
+        let local = merged.entry_for_client("local").unwrap();
+        let memory_local = memory.entry_for_client("local").unwrap();
+        assert_ne!(local.prefix, memory_local.prefix);
+        assert_eq!(local.last_used_at, None);
+
+        // A stamp on a surviving matching entry is applied.
+        let mut stamped = merged.clone();
+        stamped
+            .tokens
+            .iter_mut()
+            .find(|e| e.client == "main")
+            .unwrap()
+            .last_used_at = Some("2026-01-04T00:00:00.000Z".to_string());
+        apply_last_used(&path, &stamped).unwrap();
+        let final_store = TokenStore::load(&path).unwrap();
+        assert_eq!(
+            final_store
+                .entry_for_client("main")
+                .unwrap()
+                .last_used_at
+                .as_deref(),
+            Some("2026-01-04T00:00:00.000Z")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_locked_mints_and_last_used_keep_every_entry() {
+        let dir = std::env::temp_dir().join(format!("gh-tokens-conc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tokens.json");
+        {
+            let _lock = StoreLock::acquire(&path).unwrap();
+            let mut store = TokenStore::default();
+            store
+                .mint_new("local", "test", "2026-01-01T00:00:00.000Z")
+                .unwrap();
+            store.save(&path).unwrap();
+        }
+        let mut handles = Vec::new();
+        for worker in 0..4 {
+            let path = path.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..8 {
+                    let client = format!("c{worker}-{i}");
+                    let _lock = StoreLock::acquire(&path).unwrap();
+                    let mut store = TokenStore::load(&path).unwrap();
+                    store
+                        .mint_new(&client, "test", "2026-01-01T00:00:01.000Z")
+                        .unwrap();
+                    store.save(&path).unwrap();
+                }
+            }));
+        }
+        let flush_path = path.clone();
+        let mut memory = {
+            let _lock = StoreLock::acquire(&path).unwrap();
+            TokenStore::load(&path).unwrap()
+        };
+        memory.tokens[0].last_used_at = Some("2026-01-05T00:00:00.000Z".to_string());
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..16 {
+                apply_last_used(&flush_path, &memory).unwrap();
+            }
+        }));
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let final_store = TokenStore::load(&path).unwrap();
+        assert_eq!(final_store.clients(), 1 + 4 * 8);
+        assert_eq!(
+            final_store
+                .entry_for_client("local")
+                .unwrap()
+                .last_used_at
+                .as_deref(),
+            Some("2026-01-05T00:00:00.000Z")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

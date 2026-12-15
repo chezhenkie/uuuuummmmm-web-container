@@ -213,9 +213,17 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
         .with_state(state.clone());
 
     *state.phase.write().await = "ready".to_string();
-    lock.set_phase("ready");
+    if let Err(e) = lock.set_phase("ready") {
+        logger.error("lock phase write failed", &[("reason", e)]);
+        shutdown_tx.send(true).ok();
+        mcp_task.abort();
+        remove_endpoint(&root);
+        lock.release();
+        return 3;
+    }
     logger.info("ready", &[("pid", std::process::id().to_string())]);
 
+    let shutdown_flow = flow.clone();
     let serve_result = axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             let stopped = async {
@@ -233,6 +241,9 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
                 _ = tokio::signal::ctrl_c() => {}
                 _ = sigterm() => {}
             }
+            // Ctrl+C and SIGTERM take the same stopping path as /v1/stop
+            // before the server drains, so an in-flight ask can answer.
+            shutdown_flow.set_stopping();
         })
         .await;
 
@@ -241,7 +252,9 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
     state.flow.flush_records().await;
     gatehouse_mcp::flush_store_last_used(&state.mcp).await;
     *state.phase.write().await = "draining".to_string();
-    lock.set_phase("draining");
+    if let Err(e) = lock.set_phase("draining") {
+        logger.error("lock phase write failed", &[("reason", e)]);
+    }
     remove_endpoint(&root);
     lock.release();
     match serve_result {

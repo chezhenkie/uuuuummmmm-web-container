@@ -386,10 +386,16 @@ fn phase2_token_mcp_shim_and_cancel() {
         &["token", "rotate", "--client", "local", "--out", shim_file.to_str().unwrap(), "--config", config.to_str().unwrap()],
     );
     assert!(rotate2.status.success(), "rotate2: {rotate2:?}");
+    send_line(r#"{"jsonrpc":"2.0","id":6,"method":"tools/list"}"#);
+    let line = read_line("tools/list after rotation");
+    assert!(line.contains("\"name\":\"ask\""), "shim must re-read token on non-tools/call after rotation: {line}");
+    send_line(r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#);
+    let line = read_line("ping after rotation");
+    assert!(line.contains("\"result\":{}"), "shim ping after rotation: {line}");
     let consumed_call = format!(r#"{{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{{"name":"result","arguments":{{"taskId":"{task_id}"}}}}}}"#);
     send_line(&consumed_call);
     let line = read_line("result after rotation");
-    assert!(line.contains("consumed"), "shim must re-read token per tools/call: {line}");
+    assert!(line.contains("consumed"), "shim must re-read token on every request: {line}");
 
     drop(shim_in);
     let shim_exit = shim.wait().expect("shim exit");
@@ -436,5 +442,447 @@ fn phase2_token_mcp_shim_and_cancel() {
     assert!(status2_text.contains("shim present"), "{status2_text}");
     assert!(status2_text.contains("entries 1"), "{status2_text}");
 
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+fn minimal_config(root: &Path, port: u16) -> PathBuf {
+    std::fs::create_dir_all(root).unwrap();
+    let config = root.join("config.json");
+    let endpoint = root.join("webmoat-endpoint.json");
+    let value = serde_json::json!({
+        "v": 1,
+        "mcp": {"bind": "127.0.0.1", "port": port},
+        "forward": {"webmoatEndpoint": endpoint.to_str().unwrap()},
+        "task": {"askWaitMs": 5000, "pollMs": 100},
+        "logging": {"file": "gatehouse.log"}
+    });
+    std::fs::write(&config, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+    config
+}
+
+#[test]
+fn token_rotate_out_failure_keeps_old_store_and_rotate_without_out_prints_raw() {
+    let base = temp_dir("tokenout");
+    let root = base.join("gatehouse");
+    let config = minimal_config(&root, 8898);
+    let built = PathBuf::from(bin());
+    let out_file = root.join("tokens/local.token");
+    let mint = run_output(
+        &built,
+        &[
+            "token",
+            "mint",
+            "--client",
+            "local",
+            "--out",
+            out_file.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+        ],
+    );
+    assert!(mint.status.success(), "mint --out: {mint:?}");
+    let old_raw = std::fs::read_to_string(&out_file)
+        .unwrap()
+        .trim()
+        .to_string();
+    let old_store = std::fs::read_to_string(root.join("tokens.json")).unwrap();
+    let blocker = root.join("blocker");
+    std::fs::write(&blocker, b"x").unwrap();
+    let bad_out = blocker.join("local.token");
+    let fail = run_output(
+        &built,
+        &[
+            "token",
+            "rotate",
+            "--client",
+            "local",
+            "--out",
+            bad_out.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        fail.status.code(),
+        Some(4),
+        "rotate --out failure exit: {fail:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&fail.stderr).contains("FAIL"),
+        "{fail:?}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&fail.stdout).contains("gh_"),
+        "failed rotate prints no raw token: {fail:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("tokens.json")).unwrap(),
+        old_store,
+        "store changed on failed --out"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&out_file).unwrap().trim(),
+        old_raw,
+        "shim token changed on failed --out"
+    );
+    let store = gatehouse_tokens::TokenStore::load(&root.join("tokens.json")).unwrap();
+    assert_eq!(
+        gatehouse_tokens::verify_token(&store, &old_raw).as_deref(),
+        Some("local")
+    );
+    let fail_mint = run_output(
+        &built,
+        &[
+            "token",
+            "mint",
+            "--client",
+            "fresh",
+            "--out",
+            bad_out.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        fail_mint.status.code(),
+        Some(4),
+        "mint --out failure exit: {fail_mint:?}"
+    );
+    let store = gatehouse_tokens::TokenStore::load(&root.join("tokens.json")).unwrap();
+    assert!(
+        store.entry_for_client("fresh").is_none(),
+        "failed mint saved a store entry"
+    );
+    let rotate = run_output(
+        &built,
+        &[
+            "token",
+            "rotate",
+            "--client",
+            "local",
+            "--config",
+            config.to_str().unwrap(),
+        ],
+    );
+    assert!(rotate.status.success(), "rotate without --out: {rotate:?}");
+    let rotate_text = String::from_utf8_lossy(&rotate.stdout).into_owned();
+    let raw_new = rotate_text.lines().next().unwrap_or("").trim().to_string();
+    assert!(
+        gatehouse_tokens::is_token_shape(&raw_new),
+        "rotate without --out must print the raw token: {rotate_text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&out_file).unwrap().trim(),
+        old_raw,
+        "rotate without --out rewrote the shim file"
+    );
+    let store = gatehouse_tokens::TokenStore::load(&root.join("tokens.json")).unwrap();
+    assert_eq!(
+        gatehouse_tokens::verify_token(&store, &raw_new).as_deref(),
+        Some("local")
+    );
+    assert!(gatehouse_tokens::verify_token(&store, &old_raw).is_none());
+    let rotate_out = run_output(
+        &built,
+        &[
+            "token",
+            "rotate",
+            "--client",
+            "local",
+            "--out",
+            out_file.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+        ],
+    );
+    assert!(rotate_out.status.success(), "rotate --out: {rotate_out:?}");
+    let raw_out = std::fs::read_to_string(&out_file)
+        .unwrap()
+        .trim()
+        .to_string();
+    let store = gatehouse_tokens::TokenStore::load(&root.join("tokens.json")).unwrap();
+    assert_eq!(
+        gatehouse_tokens::verify_token(&store, &raw_out).as_deref(),
+        Some("local")
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[derive(Clone)]
+struct ShimFakeCall {
+    auth: Option<String>,
+    body: serde_json::Value,
+}
+
+fn start_shim_fake(
+    token_path: PathBuf,
+    old_token: String,
+    new_token: String,
+) -> (u16, Arc<Mutex<Vec<ShimFakeCall>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("shim fake bind");
+    let port = listener.local_addr().unwrap().port();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let calls_thread = calls.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let token_path = token_path.clone();
+            let old_token = old_token.clone();
+            let new_token = new_token.clone();
+            let calls = calls_thread.clone();
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break buf.len(),
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break pos + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end.min(buf.len())]).into_owned();
+                let auth = head.lines().find_map(|line| {
+                    let lower = line.to_ascii_lowercase();
+                    if lower.starts_with("authorization:") {
+                        line.split_once(':').map(|(_, v)| v.trim().to_string())
+                    } else {
+                        None
+                    }
+                });
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let body_text = String::from_utf8_lossy(&buf[header_end.min(buf.len())..]).into_owned();
+                let body: serde_json::Value =
+                    serde_json::from_str(&body_text).unwrap_or(serde_json::Value::Null);
+                let index = {
+                    let mut guard = calls.lock().unwrap();
+                    let index = guard.len();
+                    guard.push(ShimFakeCall {
+                        auth: auth.clone(),
+                        body: body.clone(),
+                    });
+                    index
+                };
+                let id = body.get("id").and_then(|v| v.as_i64());
+                let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
+                let new_auth = format!("Bearer {new_token}");
+                let old_auth = format!("Bearer {old_token}");
+                let (status, text) = if id.is_none() && method == "notifications/initialized" {
+                    (202, String::new())
+                } else {
+                    match id {
+                        Some(1) if index == 0 => {
+                            assert_eq!(auth.as_deref(), Some(old_auth.as_str()));
+                            std::fs::write(&token_path, format!("{new_token}\n")).unwrap();
+                            (401, String::new())
+                        }
+                        Some(1) => {
+                            assert_eq!(auth.as_deref(), Some(new_auth.as_str()));
+                            (200, r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_string())
+                        }
+                        Some(3) => (429, String::new()),
+                        Some(4) => (200, String::new()),
+                        Some(5) => (200, r#"{"jsonrpc":"2.0","id":5,"result":{}}"#.to_string()),
+                        Some(6) => (503, String::new()),
+                        Some(7) => {
+                            assert_eq!(auth.as_deref(), Some(new_auth.as_str()));
+                            (200, r#"{"jsonrpc":"2.0","id":7,"result":{}}"#.to_string())
+                        }
+                        Some(8) => {
+                            assert_eq!(auth.as_deref(), Some(new_auth.as_str()));
+                            (200, r#"{"jsonrpc":"2.0","id":8,"result":{}}"#.to_string())
+                        }
+                        Some(9) => (401, String::new()),
+                        _ => (404, String::new()),
+                    }
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                    text.len()
+                );
+            });
+        }
+    });
+    (port, calls)
+}
+
+#[test]
+fn shim_reloads_on_401_errors_and_malformed_lines_stay_alive() {
+    let base = temp_dir("shimrobust");
+    let root = base.join("gatehouse");
+    let old_token = format!("gh_{}", "1".repeat(32));
+    let new_token = format!("gh_{}", "2".repeat(32));
+    let token_path = root.join("tokens/local.token");
+    std::fs::create_dir_all(token_path.parent().unwrap()).unwrap();
+    std::fs::write(&token_path, format!("{old_token}\n")).unwrap();
+    let (port, calls) = start_shim_fake(token_path.clone(), old_token.clone(), new_token.clone());
+    let config = minimal_config(&root, port);
+    let mut shim = Command::new(bin())
+        .args(["mcp", "--config", config.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn shim");
+    let mut shim_in = shim.stdin.take().expect("shim stdin");
+    let shim_out = shim.stdout.take().expect("shim stdout");
+    let mut shim_err = shim.stderr.take().expect("shim stderr");
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in BufReader::new(shim_out).lines().flatten() {
+            let _ = tx.send(line);
+        }
+    });
+    let mut send_line = |line: &str| {
+        writeln!(shim_in, "{line}").expect("write shim line");
+    };
+    let read_json = |what: &str| -> serde_json::Value {
+        let line = rx
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| panic!("shim gave no {what} line"));
+        assert!(!line.trim().is_empty(), "blank stdout line for {what}");
+        serde_json::from_str(&line)
+            .unwrap_or_else(|e| panic!("{what} is not JSON-RPC ({e}): {line}"))
+    };
+    send_line(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    let reply = read_json("ping after 401 retry");
+    assert_eq!(reply.get("id"), Some(&serde_json::json!(1)));
+    assert!(reply.get("result").is_some(), "401 retry ping: {reply}");
+    send_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    send_line(r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#);
+    let reply = read_json("429 empty body");
+    assert_eq!(reply.get("id"), Some(&serde_json::json!(3)));
+    assert_eq!(
+        reply.pointer("/error/code").and_then(|v| v.as_i64()),
+        Some(-32000)
+    );
+    assert_eq!(
+        reply.pointer("/error/data/status").and_then(|v| v.as_i64()),
+        Some(429)
+    );
+    send_line(r#"{"jsonrpc":"2.0","id":4,"method":"ping"}"#);
+    let reply = read_json("200 empty body");
+    assert_eq!(reply.get("id"), Some(&serde_json::json!(4)));
+    assert_eq!(
+        reply.pointer("/error/message").and_then(|v| v.as_str()),
+        Some("empty response")
+    );
+    send_line(r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#);
+    let reply = read_json("normal ping");
+    assert_eq!(reply.get("id"), Some(&serde_json::json!(5)));
+    assert!(reply.get("result").is_some(), "normal ping: {reply}");
+    send_line("{not json");
+    let reply = read_json("malformed line");
+    assert_eq!(reply.get("id"), Some(&serde_json::Value::Null));
+    assert_eq!(
+        reply.pointer("/error/code").and_then(|v| v.as_i64()),
+        Some(-32700)
+    );
+    send_line(r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#);
+    let reply = read_json("503 empty body");
+    assert_eq!(
+        reply.pointer("/error/data/status").and_then(|v| v.as_i64()),
+        Some(503)
+    );
+    // A transient reload failure keeps the last good config and token.
+    std::fs::remove_file(&token_path).unwrap();
+    send_line(r#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#);
+    let reply = read_json("ping with transient reload failure");
+    assert_eq!(reply.get("id"), Some(&serde_json::json!(8)));
+    assert!(reply.get("result").is_some(), "transient reload ping: {reply}");
+    std::fs::write(&token_path, format!("{new_token}\n")).unwrap();
+    send_line(r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#);
+    let reply = read_json("ping after errors");
+    assert_eq!(reply.get("id"), Some(&serde_json::json!(7)));
+    assert!(reply.get("result").is_some(), "ping after errors: {reply}");
+    // A persistent 401 after a successful reload still exits 1.
+    send_line(r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#);
+    drop(send_line);
+    drop(shim_in);
+    let shim_exit = shim.wait().expect("shim exit");
+    assert_eq!(shim_exit.code(), Some(1), "persistent 401 exit: {shim_exit:?}");
+    let mut stderr_text = String::new();
+    let _ = shim_err.read_to_string(&mut stderr_text);
+    assert!(stderr_text.contains("FAIL unauthorized"), "{stderr_text}");
+    assert!(rx.try_recv().is_err(), "shim wrote an unexpected stdout line");
+    let guard = calls.lock().unwrap();
+    assert_eq!(guard.len(), 11, "unexpected shim request count");
+    assert_eq!(guard[0].auth.as_deref(), Some(format!("Bearer {old_token}").as_str()));
+    assert_eq!(guard[1].auth.as_deref(), Some(format!("Bearer {new_token}").as_str()));
+    assert_eq!(
+        guard[2].body.get("method").and_then(|v| v.as_str()),
+        Some("notifications/initialized")
+    );
+    for call in guard.iter().skip(1) {
+        assert_eq!(
+            call.auth.as_deref(),
+            Some(format!("Bearer {new_token}").as_str())
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn shim_status_and_check_distinguish_unreadable_token_file() {
+    let base = temp_dir("shimread");
+    let root = base.join("gatehouse");
+    let config = minimal_config(&root, 8898);
+    let built = PathBuf::from(bin());
+    let token_path = root.join("tokens/local.token");
+    std::fs::create_dir_all(&token_path).unwrap();
+    let check = run_output(&built, &["check", "--config", config.to_str().unwrap()]);
+    assert!(check.status.success(), "check unreadable: {check:?}");
+    let check_text = String::from_utf8_lossy(&check.stdout).into_owned();
+    assert!(check_text.contains("shim unreadable"), "{check_text}");
+    assert!(!check_text.contains("shim missing"), "{check_text}");
+    let status = run_output(&built, &["status", "--config", config.to_str().unwrap()]);
+    assert!(status.status.success(), "status unreadable: {status:?}");
+    let status_text = String::from_utf8_lossy(&status.stdout).into_owned();
+    assert!(status_text.contains("shim=unreadable"), "{status_text}");
+    let tok_status = run_output(
+        &built,
+        &["token", "status", "--config", config.to_str().unwrap()],
+    );
+    assert!(tok_status.status.success(), "token status unreadable: {tok_status:?}");
+    let tok_text = String::from_utf8_lossy(&tok_status.stdout).into_owned();
+    assert!(tok_text.contains("shim unreadable"), "{tok_text}");
+    let mcp = Command::new(bin())
+        .args(["mcp", "--config", config.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run mcp unreadable");
+    assert_eq!(mcp.status.code(), Some(3), "mcp unreadable: {mcp:?}");
+    let stderr = String::from_utf8_lossy(&mcp.stderr).into_owned();
+    assert!(stderr.contains("unreadable"), "{stderr}");
+    assert!(!stderr.contains("missing"), "{stderr}");
+    std::fs::remove_dir_all(&token_path).unwrap();
+    let check_missing = run_output(&built, &["check", "--config", config.to_str().unwrap()]);
+    let missing_text = String::from_utf8_lossy(&check_missing.stdout).into_owned();
+    assert!(missing_text.contains("shim missing"), "{missing_text}");
+    let mcp_missing = Command::new(bin())
+        .args(["mcp", "--config", config.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run mcp missing");
+    assert_eq!(mcp_missing.status.code(), Some(3), "mcp missing: {mcp_missing:?}");
+    assert!(String::from_utf8_lossy(&mcp_missing.stderr).contains("missing"));
     let _ = std::fs::remove_dir_all(&base);
 }

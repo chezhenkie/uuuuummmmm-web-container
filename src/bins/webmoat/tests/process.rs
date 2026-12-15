@@ -734,6 +734,212 @@ fn cancel_verifies_endpoint_owner_and_sends_nothing_on_mismatch() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+fn custom_config_json(port: u16, memory_mib: u64) -> String {
+    let value = serde_json::json!({
+        "v": 1,
+        "spool": {"path": "spool", "perFileBytes": 16777216},
+        "egress": {
+            "bind": format!("127.0.0.1:{port}"),
+            "advertise": "http://host.docker.internal:8899",
+            "allowedSources": ["127.0.0.1/32"],
+            "maxTunnels": 64,
+            "connectTimeoutMs": 10000,
+            "idleTimeoutMs": 60000
+        },
+        "queue": {"maxPending": 64},
+        "clients": {},
+        "batch": {"maxTasks": 8, "maxMs": 600000},
+        "task": {
+            "defaultDeadlineMs": 60000,
+            "minDeadlineMs": 5000,
+            "maxDeadlineMs": 300000,
+            "maxUrls": 5,
+            "maxQueryChars": 2000,
+            "defaultBodyBytes": 4194304,
+            "minBodyBytes": 1048576,
+            "maxBodyBytes": 8388608
+        },
+        "model": {
+            "endpoint": "https://api.example.com/v1/chat/completions",
+            "name": "model-name",
+            "key": {"file": "keys/model.key"},
+            "timeoutMs": 30000,
+            "maxOutputTokens": 700,
+            "maxInputChars": 24000
+        },
+        "container": {
+            "definition": "bridge/webmoat-container.json",
+            "memoryMiB": memory_mib
+        },
+        "screen": {"profile": "standard"},
+        "logging": {"file": "webmoat.log", "maxBytes": 5242880}
+    });
+    format!("{value}\n")
+}
+
+#[test]
+fn custom_config_relative_path_definitions_and_ensure_installed_binary() {
+    let parent = temp_root();
+    std::fs::create_dir_all(&parent).expect("parent");
+    let dir_name = "root dir %srv";
+    let root = parent.join(dir_name);
+    std::fs::create_dir_all(&root).expect("root");
+    let config = root.join("custom.json");
+    let port = free_port();
+    std::fs::write(&config, custom_config_json(port, 2048)).expect("custom config");
+    let relative_config = format!("{dir_name}/custom.json");
+    let built = PathBuf::from(bin());
+    let install = Command::new(&built)
+        .current_dir(&parent)
+        .args([
+            "install",
+            "--config",
+            &relative_config,
+            "--no-autostart",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run install");
+    assert!(
+        install.status.success(),
+        "relative custom install failed: {}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    assert!(config.is_file(), "custom config kept");
+    assert!(!root.join("config.json").exists(), "no default config created");
+    let config_abs = std::path::absolute(&config).unwrap();
+    let config_display = config_abs.display().to_string();
+    let webmoat_def: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("bridge/webmoat.json")).expect("webmoat def"),
+    )
+    .expect("webmoat def json");
+    assert_eq!(webmoat_def["launch"]["args"][2], config_display);
+    assert_eq!(
+        webmoat_def["observe"]["status"]["args"],
+        serde_json::json!(["status", "--config", config_display])
+    );
+    assert_eq!(
+        webmoat_def["commands"]["stop"]["args"],
+        serde_json::json!(["stop", "--config", config_display])
+    );
+    let container_def: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("bridge/webmoat-container.json"))
+            .expect("container def"),
+    )
+    .expect("container def json");
+    let start_args = container_def["commands"]["start"]["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        start_args.contains("--memory 2048m"),
+        "changed memory must apply: {start_args}"
+    );
+    // The installed target exists and differs from the built source path.
+    let installed = root.join(exe_name());
+    assert!(installed.is_file(), "installed binary missing");
+    // Plain ensure is tested without the managed marker.
+    std::fs::remove_file(root.join("webmoat-managed.json")).expect("remove marker");
+    let ensured = Command::new(&built)
+        .current_dir(&parent)
+        .args(["ensure", "--config", &relative_config])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run ensure");
+    assert!(
+        ensured.status.success(),
+        "ensure failed: {} stdout={} stderr={}",
+        ensured.status,
+        String::from_utf8_lossy(&ensured.stdout),
+        String::from_utf8_lossy(&ensured.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&ensured.stdout).contains("started pid="),
+        "ensure output: {}",
+        String::from_utf8_lossy(&ensured.stdout)
+    );
+    if !wait_ready(&root.join("webmoat.lock")) {
+        let _ = run_output(
+            &installed,
+            &["stop", "--config", config_abs.to_str().unwrap()],
+        );
+        panic!("ensured instance did not reach ready");
+    }
+    let lock_text = std::fs::read_to_string(root.join("webmoat.lock")).expect("lock");
+    let lock_body: serde_json::Value = serde_json::from_str(&lock_text).expect("lock json");
+    let recorded_exe = lock_body["exe"].as_str().unwrap_or("");
+    let installed_canon = std::fs::canonicalize(&installed).unwrap_or(installed.clone());
+    assert_eq!(
+        recorded_exe,
+        installed_canon.display().to_string(),
+        "ensure must spawn the installed binary, not the installer source"
+    );
+    let status = run_output(
+        &installed,
+        &["status", "--config", config_abs.to_str().unwrap()],
+    );
+    assert!(status.status.success());
+    let status_text = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        status_text.contains(&format!("config {config_display} ok")),
+        "status config row: {status_text}"
+    );
+    assert!(
+        status_text.contains("alive phase=ready"),
+        "status lock row: {status_text}"
+    );
+    let stop = run_output(
+        &installed,
+        &["stop", "--config", config_abs.to_str().unwrap()],
+    );
+    assert!(stop.status.success(), "stop failed: {stop:?}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if !root.join("webmoat.lock").exists() && !root.join("endpoint.json").exists() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "instance did not clean up");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_source_executable_refused_before_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    let parent = temp_root();
+    std::fs::create_dir_all(&parent).expect("parent");
+    let source = parent.join("installer-source");
+    std::fs::copy(bin(), &source).expect("copy binary");
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o100))
+        .expect("chmod source");
+    if std::fs::File::open(&source).is_ok() {
+        let _ = std::fs::remove_dir_all(&parent);
+        return;
+    }
+    let root = parent.join("root");
+    let config = root.join("config.json");
+    let out = run_output(
+        &source,
+        &[
+            "install",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-autostart",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "unreadable source: {out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("unreadable"), "stderr: {stderr}");
+    assert!(!root.exists(), "install made changes before refusing");
+    let _ = std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o700));
+    let _ = std::fs::remove_dir_all(&parent);
+}
+
 #[cfg(unix)]
 #[test]
 fn second_run_during_active_batch_keeps_live_spool() {

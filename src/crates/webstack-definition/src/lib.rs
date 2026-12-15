@@ -1,8 +1,11 @@
 //! Bridge definition builders and the container definition checks.
 //! The installer writes the three definitions (`webmoat`,
-//! `webmoat-container`, `gatehouse`) with resolved absolute paths under
-//! each root's `bridge/` directory. No definition carries a secret, a
-//! host list, or task data. The container definition carries the full
+//! `webmoat-container`, `gatehouse`) under each root's `bridge/`
+//! directory with resolved absolute paths for the program, config,
+//! lock and log, except the intentional `<state>/endpoint` placeholder
+//! in the webmoat launch bridge-endpoint argument, which keeps the
+//! bridge spec example form. No definition carries a secret, a host
+//! list, or task data. The container definition carries the full
 //! Docker argv; the bridge runs it unchanged.
 //!
 //! The image reference is digest-pinned: two builds from
@@ -19,10 +22,6 @@ pub const CONTAINER_IMAGE: &str =
     "webmoat-firecrawl@sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb";
 pub const CONTAINER_NAME: &str = "webmoat-container";
 pub const CONTAINER_NETWORK: &str = "webmoat-net";
-
-fn root_string(root: &Path) -> String {
-    root.display().to_string()
-}
 
 fn bin_path(root: &Path, binary: &str) -> String {
     root.join(binary_file_name(binary)).display().to_string()
@@ -43,25 +42,26 @@ fn policy(ready: u64, grace: u64, restart: u64, max_lifetime: Option<u64>, idle_
 /// The webmoat managed definition. The bridge-endpoint argument keeps the
 /// bridge spec example form; the bridge line client reads that path in
 /// bridged mode and demands the container through it.
-pub fn webmoat_definition(root: &Path) -> Value {
+pub fn webmoat_definition(root: &Path, config_path: &Path) -> Value {
     let program = bin_path(root, "webmoat");
+    let config = config_path.display().to_string();
     json!({
         "v": 1,
         "id": "webmoat",
         "kind": "managed",
         "launch": {
             "program": program,
-            "args": ["run", "--config", format!("{}/config.json", root_string(root)), "--bridge-endpoint", "<state>/endpoint"],
+            "args": ["run", "--config", config, "--bridge-endpoint", "<state>/endpoint"],
         },
         "observe": {
-            "status": {"program": program, "args": ["status"], "timeoutMs": 2000},
-            "lock": format!("{}/webmoat.lock", root_string(root)),
-            "log": format!("{}/webmoat.log", root_string(root)),
+            "status": {"program": program, "args": ["status", "--config", config], "timeoutMs": 2000},
+            "lock": root.join("webmoat.lock").display().to_string(),
+            "log": root.join("webmoat.log").display().to_string(),
             "ready": {"lockPhase": "ready"},
             "staleAfterMs": 5000,
         },
         "commands": {
-            "stop": {"program": program, "args": ["stop"], "timeoutMs": 20000},
+            "stop": {"program": program, "args": ["stop", "--config", config], "timeoutMs": 20000},
         },
         "demand": ["webmoat-container"],
         "dependencies": [],
@@ -72,25 +72,26 @@ pub fn webmoat_definition(root: &Path) -> Value {
 /// The gatehouse managed definition. Gatehouse idleAfterMs 900000 is the
 /// whole-stack TTL in bridged mode. It carries no dependencies: it calls
 /// webmoat over loopback at task time.
-pub fn gatehouse_definition(root: &Path) -> Value {
+pub fn gatehouse_definition(root: &Path, config_path: &Path) -> Value {
     let program = bin_path(root, "gatehouse");
+    let config = config_path.display().to_string();
     json!({
         "v": 1,
         "id": "gatehouse",
         "kind": "managed",
         "launch": {
             "program": program,
-            "args": ["run", "--config", format!("{}/config.json", root_string(root))],
+            "args": ["run", "--config", config],
         },
         "observe": {
-            "status": {"program": program, "args": ["status"], "timeoutMs": 2000},
-            "lock": format!("{}/gatehouse.lock", root_string(root)),
-            "log": format!("{}/gatehouse.log", root_string(root)),
+            "status": {"program": program, "args": ["status", "--config", config], "timeoutMs": 2000},
+            "lock": root.join("gatehouse.lock").display().to_string(),
+            "log": root.join("gatehouse.log").display().to_string(),
             "ready": {"lockPhase": "ready"},
             "staleAfterMs": 5000,
         },
         "commands": {
-            "stop": {"program": program, "args": ["stop"], "timeoutMs": 20000},
+            "stop": {"program": program, "args": ["stop", "--config", config], "timeoutMs": 20000},
         },
         "dependencies": [],
         "policy": policy(5000, 10000, 2, None, Some(900000)),
@@ -251,11 +252,42 @@ pub fn validate_container_definition(
             format!("cannot read {}: {e}", definition_path.display()),
         )
     })?;
-    let def: Value = serde_json::from_str(&text).map_err(|e| {
-        FieldError::new(
-            field,
-            format!("invalid JSON in {}: {e}", definition_path.display()),
-        )
+    validate_container_definition_text(
+        &text,
+        &definition_path.display().to_string(),
+        spool_abs,
+        advertise,
+        memory_mib,
+    )
+}
+
+/// Check container definition text without writing it to disk, used by
+/// installer pre-validation before replacing any file.
+pub fn validate_container_definition_content(
+    text: &str,
+    spool_abs: &Path,
+    advertise: &str,
+    memory_mib: u64,
+) -> Result<(), FieldError> {
+    validate_container_definition_text(
+        text,
+        "container definition",
+        spool_abs,
+        advertise,
+        memory_mib,
+    )
+}
+
+fn validate_container_definition_text(
+    text: &str,
+    label: &str,
+    spool_abs: &Path,
+    advertise: &str,
+    memory_mib: u64,
+) -> Result<(), FieldError> {
+    let field = "container.definition";
+    let def: Value = serde_json::from_str(text).map_err(|e| {
+        FieldError::new(field, format!("invalid JSON in {label}: {e}"))
     })?;
     let obj = def.as_object().ok_or_else(|| {
         FieldError::new(field, "container definition must be a JSON object")
@@ -392,14 +424,41 @@ mod tests {
     #[test]
     fn managed_definitions_carry_policy_values() {
         let root = Path::new("/tmp/webstack-test-root");
-        let w = webmoat_definition(root);
+        let config = root.join("custom.json");
+        let config_s = config.display().to_string();
+        let w = webmoat_definition(root, &config);
         assert_eq!(w["id"], "webmoat");
         assert_eq!(w["policy"]["idleAfterMs"], Value::Null);
         assert_eq!(w["demand"][0], "webmoat-container");
-        let g = gatehouse_definition(root);
+        assert_eq!(w["launch"]["args"][0], "run");
+        assert_eq!(w["launch"]["args"][1], "--config");
+        assert_eq!(w["launch"]["args"][2], config_s);
+        assert_eq!(w["launch"]["args"][3], "--bridge-endpoint");
+        assert_eq!(w["launch"]["args"][4], "<state>/endpoint");
+        assert_eq!(
+            w["observe"]["status"]["args"],
+            json!(["status", "--config", config_s])
+        );
+        assert_eq!(
+            w["commands"]["stop"]["args"],
+            json!(["stop", "--config", config_s])
+        );
+        let g = gatehouse_definition(root, &config);
         assert_eq!(g["id"], "gatehouse");
         assert_eq!(g["policy"]["idleAfterMs"], 900000);
         assert_eq!(g["dependencies"].as_array().unwrap().len(), 0);
+        assert_eq!(
+            g["launch"]["args"],
+            json!(["run", "--config", config_s])
+        );
+        assert_eq!(
+            g["observe"]["status"]["args"],
+            json!(["status", "--config", config_s])
+        );
+        assert_eq!(
+            g["commands"]["stop"]["args"],
+            json!(["stop", "--config", config_s])
+        );
     }
 
     #[test]

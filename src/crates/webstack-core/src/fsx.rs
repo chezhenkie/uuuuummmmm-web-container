@@ -37,26 +37,66 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
+/// Absolute form of `path`, resolved against the current directory when
+/// relative, without requiring the path to exist.
+pub fn absolute_path(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        }
+    })
+}
+
 /// Resolution order: an explicit --config path makes its parent the root;
 /// else the environment override; else the platform default folder under
 /// the user data directory. One root folder per binary, executable inside.
+/// The returned root is absolute.
 pub fn resolve_root(
     env_var: &str,
     folder: &str,
     config_arg: Option<&Path>,
 ) -> PathBuf {
     if let Some(cfg) = config_arg {
+        let cfg = absolute_path(cfg);
         return match cfg.parent() {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-            _ => PathBuf::from("."),
+            _ => absolute_path(Path::new(".")),
         };
     }
     if let Ok(v) = std::env::var(env_var) {
         if !v.is_empty() {
-            return PathBuf::from(v);
+            return absolute_path(Path::new(&v));
         }
     }
-    platform_default_root(folder)
+    absolute_path(&platform_default_root(folder))
+}
+
+/// Resolve the invocation root and config path together, keeping an
+/// explicit config filename and returning both absolute.
+pub fn resolve_paths(
+    env_var: &str,
+    folder: &str,
+    config_arg: Option<&Path>,
+) -> (PathBuf, PathBuf) {
+    match config_arg {
+        Some(cfg) => {
+            let config = absolute_path(cfg);
+            let root = match config.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+                _ => absolute_path(Path::new(".")),
+            };
+            (root, config)
+        }
+        None => {
+            let root = resolve_root(env_var, folder, None);
+            let config = root.join("config.json");
+            (root, config)
+        }
+    }
 }
 
 fn platform_default_root(folder: &str) -> PathBuf {
@@ -138,4 +178,37 @@ pub fn last_log_line(path: &Path) -> Option<String> {
 
 pub fn display(path: &Path) -> String {
     path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_paths_keeps_custom_name_and_returns_absolute() {
+        let cwd = std::env::current_dir().unwrap();
+        let rel = Path::new("nested").join("custom.json");
+        let (root, config) = resolve_paths("WEBSTACK_FSX_UNUSED_HOME", "app", Some(&rel));
+        assert!(root.is_absolute());
+        assert!(config.is_absolute());
+        assert_eq!(root, cwd.join("nested"));
+        assert_eq!(config, cwd.join("nested").join("custom.json"));
+        let plain = Path::new("custom.json");
+        let (root2, config2) =
+            resolve_paths("WEBSTACK_FSX_UNUSED_HOME", "app", Some(plain));
+        assert_eq!(root2, cwd);
+        assert_eq!(config2, cwd.join("custom.json"));
+    }
+
+    #[test]
+    fn resolve_root_with_relative_config_is_absolute() {
+        let cwd = std::env::current_dir().unwrap();
+        let root = resolve_root(
+            "WEBSTACK_FSX_UNUSED_HOME",
+            "app",
+            Some(Path::new("custom.json")),
+        );
+        assert!(root.is_absolute());
+        assert_eq!(root, cwd);
+    }
 }

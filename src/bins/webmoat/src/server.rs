@@ -327,7 +327,18 @@ pub async fn run_main(
 
     // Phase moves to ready once, after every listener is bound.
     *state.phase.write().await = "ready".to_string();
-    lock.set_phase("ready");
+    if let Err(e) = lock.set_phase("ready") {
+        logger.error("lock phase write failed", &[("reason", e)]);
+        shutdown_tx.send(true).ok();
+        state.queue.close_intake();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), &mut runner_task).await;
+        runner_task.abort();
+        egress_task.abort();
+        remove_endpoint(&root);
+        webmoat_spool::sweep(&spool);
+        lock.release();
+        return 3;
+    }
     logger.info("ready", &[("pid", std::process::id().to_string())]);
 
     let mut rx = shutdown_rx;
@@ -360,7 +371,9 @@ pub async fn run_main(
     runner_task.abort();
     egress_task.abort();
     *state.phase.write().await = "draining".to_string();
-    lock.set_phase("draining");
+    if let Err(e) = lock.set_phase("draining") {
+        logger.error("lock phase write failed", &[("reason", e)]);
+    }
     remove_endpoint(&root);
     webmoat_spool::sweep(&spool);
     lock.release();

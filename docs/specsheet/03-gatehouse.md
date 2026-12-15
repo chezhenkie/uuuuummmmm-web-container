@@ -232,14 +232,14 @@ Token CLI rules:
 | `rotate --client <id>` | new token and salt, replace the entry, print once or write to `--out`; the old token fails at the next request |
 | `revoke --client <id>` | delete the entry; when the client is `tokens.shimClient`, delete the shim file; exit 0 or 3 |
 | `list [--json]` | client, label, prefix, created, last used; never a token |
-| `status` | store path and mode, entries, shim file state `present|missing|stale`, `result: ok|incomplete`; exit 0 or 3 |
+| `status` | store path and mode, entries, shim file state `present|missing|stale|unreadable`, `result: ok|incomplete`; exit 0 or 3 |
 | `--dry-run` | print the plan, write nothing, print no token |
 | `--out <file>` | write the raw token `0600` through a temp sibling and a rename; print the path and prefix |
 
 - A successful store write is followed by a best-effort `POST /v1/reload` so running gatehouse swaps the store without a restart. If gatehouse is not running, the CLI prints `reload: skipped`; if the reload fails, it prints `FAIL reload` and the next start or reload applies the store.
 - The raw token is not accepted as a CLI argument and is not read from the environment by the CLI. The token is generated in the process.
-- The shim token file contains the raw token and a trailing newline, `0600`. `mint --client local --out tokens/local.token` is the supported provisioning; `rotate` rewrites it; `revoke --client local` deletes it.
-- `status` verifies the shim file token against the store without printing either value. `present` means the file token verifies for some store client; the code does not enforce that that client is `tokens.shimClient`. `stale` means the file token verifies for no client.
+- The shim token file contains the raw token and a trailing newline, `0600`. `mint --client local --out tokens/local.token` is the supported provisioning; `rotate --client local --out tokens/local.token` rewrites it (rotate without `--out` prints the raw token and leaves the shim file unchanged); `revoke --client local` deletes it.
+- `status` verifies the shim file token against the store without printing either value. `present` means the file token verifies for some store client; the code does not enforce that that client is `tokens.shimClient`. `stale` means the file token verifies for no client; `unreadable` means the file exists but cannot be read.
 - Token subcommand exit codes: 0 ok, 2 usage or config, 3 not found or incomplete, 4 refused, conflict or write failure.
 
 A client id is `^[a-z0-9][a-z0-9_-]{0,63}$`. The id must also exist in webmoat's `clients` map; gatehouse does not read that map. A token for a client webmoat does not know yields a 403 `unknown_client` at the first task, which gatehouse reports as an internal error and logs as a configuration mismatch.
@@ -442,7 +442,7 @@ result: ok
 - Rows: binary, root, config, lock, endpoint, mcp, forward, tasks, clients, last task, tokens, root clean, log, result. The order is fixed.
 - `forward` prints `webmoat`, the endpoint path and `reachable|unreachable|missing`, or `forward unknown` when the config cannot be loaded. Reachability is a 500 ms TCP connect to the endpoint's port; it is display only and never changes readiness.
 - `tasks` counts `queued` and `running` as pending, `done` and `lost` separately. When the records file cannot be loaded, `tasks` prints `pending=0 done=0 lost=0` and the row is not marked unresolved, so `result` can still read `ok`.
-- `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale`). The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe, or `stale` without a pid when an existing lock file is unreadable. Config-missing fallback rows print `mcp unknown` and `forward unknown`. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
+- `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale|unreadable`). The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe, or `stale` without a pid when an existing lock file is unreadable. Config-missing fallback rows print `mcp unknown` and `forward unknown`. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
 - `root clean` or `residue=N` counts only names containing `.tmp-` or ending `.part`, within depth 3 under the root folder; it does not judge task state.
 - The internal limit is 1800 ms; each external probe gets 500 ms, and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
 - Ready is the MCP listener bound and the lock phase `ready`; the forward endpoint is not required. The bridge reads the lock for readiness and runs `status` off the supervisor loop for display.
@@ -451,11 +451,11 @@ result: ok
 
 `gatehouse mcp` is the local transport for clients that spawn a process instead of speaking HTTP. It is not supervised by gatehouse and holds no state.
 
-- Resolves the root folder like `run`, and re-reads the config and `tokens.shimFile` on every `tools/call` for the raw token and `mcp.port` (a `0.0.0.0` bind is reached on `127.0.0.1`).
+- Resolves the root folder like `run`, and re-reads the config and `tokens.shimFile` on every request for the raw token and `mcp.port` (a `0.0.0.0` bind is reached on `127.0.0.1`). After a 401 it reloads the config and token once and retries the request once; a transient reload failure keeps the last good config and token.
 - Proxies newline-delimited JSON-RPC from stdin to `POST http://127.0.0.1:<port>/mcp` with the bearer token, and writes the response body to stdout as one line. A notification's 202 writes nothing.
 - The HTTP timeout is `task.askWaitMs` plus 10 s, so an `ask` tool call can complete. Other calls use 10 s.
-- Writes only protocol messages to stdout. Errors go to stderr as one `FAIL <code>: <message>` line. A missing config or shim token exits 3; a refused connection exits 1 with gatehouse address; a 401 exits 1 with `FAIL unauthorized`.
-- The shim token is provisioned as a normal client token for `tokens.shimClient` (default `local`); the shim and the HTTP gate accept any token from the shim file that verifies for some store client, without enforcing that the client is `tokens.shimClient`. The `local` client must exist in webmoat's `clients` map for tasks to pass; the operator adds it. The config and shim token file are re-read on every `tools/call`, so a rotated token applies without restarting the shim.
+- Writes only protocol messages to stdout. Errors go to stderr as one `FAIL <code>: <message>` line. A missing config or shim token at startup exits 3; a refused connection exits 1 with gatehouse address; a malformed input line answers with a JSON-RPC parse error and the shim stays alive; a non-200 or empty response answers with a JSON-RPC error on stdout (after the 401 reload retry the error is `unauthorized`); token read errors distinguish unreadable from missing.
+- The shim token is provisioned as a normal client token for `tokens.shimClient` (default `local`); the shim and the HTTP gate accept any token from the shim file that verifies for some store client, without enforcing that the client is `tokens.shimClient`. The `local` client must exist in webmoat's `clients` map for tasks to pass; the operator adds it. The config and shim token file are re-read on every request, and reloaded again before one retry after a 401, so a rotated token applies without restarting the shim.
 - The shim never logs the token, reads no task content and writes no file.
 
 ## 12. Logging and failure modes
@@ -527,7 +527,7 @@ The bridge-to-sibling operating-data exchange (systems, GPU, provider, token and
 - Plain install registers the `gatehouse-startup` and `gatehouse-ensure` entries running `ensure` only, and a managed install removes them and writes the marker.
 - The stdio shim proxies initialize and a tool call, writes no protocol noise to stdout, exits 3 on a missing token and 1 on a refused connection.
 - A token store write by the CLI reloads a running gatehouse best-effort, prints `reload: skipped` when none runs and `FAIL reload` on failure, and `--out` writes are 0600 with path and prefix only.
-- The stdio shim re-reads config and shim token on every `tools/call`, so a rotated shim token applies without restarting the shim, and missing config or token exits 3.
+- The stdio shim re-reads config and shim token on every request and reloads before one retry after a 401, so a rotated shim token applies without restarting the shim, and missing config or token at startup exits 3.
 - Logs carry no query, URL, answer, token, hash or page text.
 
 ## 15. Open items

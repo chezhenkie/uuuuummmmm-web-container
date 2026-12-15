@@ -57,7 +57,7 @@ pub fn verify_instance(root: &Path, lock_name: &str, binary: &str) -> Result<End
     if endpoint.pid != lock.pid || !pid_alive(lock.pid) {
         return Err(3);
     }
-    if !exe_matches_instance(Path::new(&lock.exe), root, binary) {
+    if !exe_matches_instance(lock.pid, Path::new(&lock.exe), root, binary) {
         return Err(3);
     }
     Ok(endpoint)

@@ -13,9 +13,9 @@ use config::{cross_check, load_config, resolve_key, validate, WebmoatConfig};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use webstack_control::{fetch_snapshot, read_endpoint, InstallerSpec};
+use webstack_core::fsx::resolve_paths;
 use webstack_core::{
     count_residue, current_exe, display, exe_matches_instance, last_log_line, pid_alive,
-    resolve_root,
 };
 
 const BIN: &str = "webmoat";
@@ -93,11 +93,7 @@ async fn async_main() -> i32 {
         println!("webmoat 0.1.0");
         return 0;
     }
-    let root = resolve_root(HOME_VAR, BIN, parsed.config.as_deref());
-    let config_path = parsed
-        .config
-        .clone()
-        .unwrap_or_else(|| root.join("config.json"));
+    let (root, config_path) = resolve_paths(HOME_VAR, BIN, parsed.config.as_deref());
     match verb.as_str() {
         "run" => {
             if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
@@ -121,7 +117,7 @@ async fn async_main() -> i32 {
             if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
                 return usage_err();
             }
-            webstack_control::ensure_instance(&root, BIN, LOCK_NAME, MARKER).await
+            webstack_control::ensure_instance(&root, BIN, LOCK_NAME, MARKER, &config_path).await
         }
         "reload" => {
             if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
@@ -153,7 +149,7 @@ async fn async_main() -> i32 {
                 return usage_err();
             }
             let spec = installer_spec();
-            webstack_control::run_remove(&spec, &root, parsed.dry_run).await
+            webstack_control::run_remove(&spec, &root, &config_path, parsed.dry_run).await
         }
         _ => usage_err(),
     }
@@ -309,7 +305,7 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
     let mut lock_live_now = false;
     match webstack_control::read_lock(&lock_path) {
         Ok(lock) => {
-            if pid_alive(lock.pid) && exe_matches_instance(Path::new(&lock.exe), root, BIN) {
+            if pid_alive(lock.pid) && exe_matches_instance(lock.pid, Path::new(&lock.exe), root, BIN) {
                 lock_live_now = true;
                 rows.push(format!(
                     "lock {} pid={} alive phase={}",
@@ -512,13 +508,16 @@ fn installer_spec() -> InstallerSpec {
             "logs".to_string(),
         ],
         config_template: Box::new(|_root| template_config()),
-        definitions: Box::new(|root| {
-            let (spool_abs, advertise, memory_mib) = existing_definition_inputs(root);
+        definitions: Box::new(|root, config_path| {
+            let (spool_abs, advertise, memory_mib) =
+                existing_definition_inputs(root, config_path);
             vec![
                 (
                     PathBuf::from("bridge/webmoat.json"),
-                    serde_json::to_string_pretty(&webstack_definition::webmoat_definition(root))
-                        .unwrap_or_default(),
+                    serde_json::to_string_pretty(
+                        &webstack_definition::webmoat_definition(root, config_path),
+                    )
+                    .unwrap_or_default(),
                 ),
                 (
                     PathBuf::from("bridge/webmoat-container.json"),
@@ -531,9 +530,37 @@ fn installer_spec() -> InstallerSpec {
                 ),
             ]
         }),
-        validate: Box::new(|root, config_path| {
+        validate: Box::new(|root, config_path, definitions| {
             let cfg = load_validated(config_path)?;
-            cross_check(&cfg, root)?;
+            let definition_abs = cfg.definition_abs(root);
+            let planned = definitions
+                .iter()
+                .find(|(rel, _)| root.join(rel) == definition_abs)
+                .map(|(_, text)| text.as_str());
+            match planned {
+                Some(text) => {
+                    webstack_definition::validate_container_definition_content(
+                        text,
+                        &cfg.spool_abs(root),
+                        &cfg.egress.advertise,
+                        cfg.container.memory_mib,
+                    )?;
+                }
+                None => {
+                    webstack_definition::validate_container_definition(
+                        &definition_abs,
+                        &cfg.spool_abs(root),
+                        &cfg.egress.advertise,
+                        cfg.container.memory_mib,
+                    )?;
+                }
+            }
+            if cfg.batch.max_ms + 60_000 > 900_000 {
+                return Err(webstack_core::FieldError::new(
+                    "batch.maxMs",
+                    "batch.maxMs plus 60000 must stay within the container maxLifetimeMs 900000",
+                ));
+            }
             Ok(())
         }),
         notes: vec![
@@ -582,20 +609,19 @@ fn template_config() -> String {
     format!("{}\n", serde_json::to_string_pretty(&value).unwrap_or_default())
 }
 
-/// Read spool path, advertise and container memory from an existing
+/// Read spool path, advertise and container memory from the active
 /// config for definition rewriting; fall back to the template values
 /// on a fresh root. The template is the only place a starting memory
 /// value lives: it is config text the operator edits, never a code
 /// default applied at load.
-fn existing_definition_inputs(root: &Path) -> (PathBuf, String, u64) {
+fn existing_definition_inputs(root: &Path, config_path: &Path) -> (PathBuf, String, u64) {
     let template: serde_json::Value =
         serde_json::from_str(&template_config()).unwrap_or_default();
     let template_memory = template
         .pointer("/container/memoryMiB")
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
-    let config_path = root.join("config.json");
-    if let Ok(text) = std::fs::read_to_string(&config_path) {
+    if let Ok(text) = std::fs::read_to_string(config_path) {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
             let spool_rel = value
                 .pointer("/spool/path")
@@ -617,7 +643,9 @@ fn existing_definition_inputs(root: &Path) -> (PathBuf, String, u64) {
 
 #[cfg(test)]
 mod tests {
-    use super::bridge_row;
+    use super::{bridge_row, existing_definition_inputs, installer_spec, template_config};
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
 
     fn entry(phase: &str, reason: Option<&str>, retries: Option<u64>) -> webmoat_bridge::ServiceEntry {
         webmoat_bridge::ServiceEntry {
@@ -656,5 +684,90 @@ mod tests {
             bridge_row("state/endpoint", None, true),
             "bridge state/endpoint phase=timeout reason=timeout retries=timeout"
         );
+    }
+
+    fn temp_root(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "webmoat-main-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn template_value() -> Value {
+        serde_json::from_str(&template_config()).unwrap()
+    }
+
+    #[test]
+    fn existing_definition_inputs_reads_explicit_config_path() {
+        let root = temp_root("inputs");
+        let custom = root.join("custom.json");
+        let mut cfg = template_value();
+        cfg["container"]["memoryMiB"] = json!(2048);
+        cfg["spool"]["path"] = json!("spool-custom");
+        cfg["egress"]["advertise"] = json!("http://127.0.0.1:9001");
+        std::fs::write(&custom, cfg.to_string()).unwrap();
+        let mut other = template_value();
+        other["container"]["memoryMiB"] = json!(4096);
+        std::fs::write(root.join("config.json"), other.to_string()).unwrap();
+        let (spool, advertise, memory) = existing_definition_inputs(&root, &custom);
+        assert_eq!(spool, root.join("spool-custom"));
+        assert_eq!(advertise, "http://127.0.0.1:9001");
+        assert_eq!(memory, 2048);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn installer_spec_definitions_and_validation_use_custom_config() {
+        let root = temp_root("spec");
+        let custom = root.join("custom.json");
+        let mut cfg = template_value();
+        cfg["container"]["memoryMiB"] = json!(2048);
+        std::fs::write(&custom, cfg.to_string()).unwrap();
+        let spec = installer_spec();
+        let defs = (spec.definitions)(&root, &custom);
+        assert_eq!(defs.len(), 2);
+        let container_text = defs
+            .iter()
+            .find(|(rel, _)| rel == &PathBuf::from("bridge/webmoat-container.json"))
+            .map(|(_, text)| text.clone())
+            .expect("container definition planned");
+        let container: Value = serde_json::from_str(&container_text).unwrap();
+        let args: Vec<String> = container["commands"]["start"]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap().to_string())
+            .collect();
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "--memory" && w[1] == "2048m"));
+        let webmoat_text = defs
+            .iter()
+            .find(|(rel, _)| rel == &PathBuf::from("bridge/webmoat.json"))
+            .map(|(_, text)| text.clone())
+            .expect("webmoat definition planned");
+        let webmoat: Value = serde_json::from_str(&webmoat_text).unwrap();
+        let config_s = custom.display().to_string();
+        assert_eq!(
+            webmoat["observe"]["status"]["args"],
+            json!(["status", "--config", config_s])
+        );
+        assert_eq!(
+            webmoat["commands"]["stop"]["args"],
+            json!(["stop", "--config", config_s])
+        );
+        (spec.validate)(&root, &custom, &defs).unwrap();
+        let mut changed = cfg;
+        changed["container"]["memoryMiB"] = json!(4096);
+        std::fs::write(&custom, changed.to_string()).unwrap();
+        let err = (spec.validate)(&root, &custom, &defs).unwrap_err();
+        assert_eq!(err.field, "container.definition");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

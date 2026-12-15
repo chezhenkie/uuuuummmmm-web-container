@@ -1,8 +1,8 @@
 //! The ensure command: print managed under the marker, report a live
-//! lock, or start run detached with stdin closed and output redirected
-//! to logs/, then wait up to 60 seconds for a live lock. The detached
-//! child inherits no caller pipe, so a captured ensure returns while
-//! the instance runs.
+//! lock, or start the installed binary's run detached with stdin closed
+//! and output redirected to logs/, then wait up to 60 seconds for a live
+//! lock. The detached child inherits no caller pipe, so a captured
+//! ensure returns while the instance runs.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -15,6 +15,7 @@ pub async fn ensure_instance(
     binary: &str,
     lock_name: &str,
     marker_name: &str,
+    config_path: &Path,
 ) -> i32 {
     if managed_marker_present(root, marker_name) {
         println!("managed");
@@ -63,11 +64,11 @@ pub async fn ensure_instance(
             return 1;
         }
     };
-    let config = root.join("config.json");
-    let mut cmd = Command::new(webstack_core::current_exe());
+    let installed = root.join(webstack_core::binary_file_name(binary));
+    let mut cmd = Command::new(&installed);
     cmd.arg("run")
         .arg("--config")
-        .arg(&config)
+        .arg(config_path)
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr));
@@ -85,7 +86,10 @@ pub async fn ensure_instance(
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("FAIL ensure: cannot start {binary}: {e}; see {stderr_display}");
+            eprintln!(
+                "FAIL ensure: cannot start {}: {e}; see {stderr_display}",
+                installed.display()
+            );
             return 1;
         }
     };

@@ -86,11 +86,11 @@ async fn async_main() -> i32 {
         println!("gatehouse 0.1.0");
         return 0;
     }
-    let root = resolve_root(HOME_VAR, BIN, parsed.config.as_deref());
-    let config_path = parsed
-        .config
-        .clone()
-        .unwrap_or_else(|| root.join("config.json"));
+    let (root, config_path) = webstack_core::fsx::resolve_paths(
+        HOME_VAR,
+        BIN,
+        parsed.config.as_deref(),
+    );
     match verb.as_str() {
         "run" => {
             if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
@@ -114,7 +114,7 @@ async fn async_main() -> i32 {
             if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
                 return usage_err();
             }
-            webstack_control::ensure_instance(&root, BIN, LOCK_NAME, MARKER).await
+            webstack_control::ensure_instance(&root, BIN, LOCK_NAME, MARKER, &config_path).await
         }
         "reload" => {
             if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
@@ -146,7 +146,7 @@ async fn async_main() -> i32 {
                 return usage_err();
             }
             let spec = installer_spec();
-            webstack_control::run_remove(&spec, &root, parsed.dry_run).await
+            webstack_control::run_remove(&spec, &root, &config_path, parsed.dry_run).await
         }
         "mcp" => {
             if parsed.no_autostart || parsed.dry_run || !parsed.positionals.is_empty() {
@@ -164,7 +164,7 @@ fn load_validated(config_path: &Path) -> Result<GatehouseConfig, webstack_core::
 
 /// Shim token state against the store, without printing either value:
 /// present when the file token verifies, stale when it does not,
-/// missing when the file is absent.
+/// missing when the file is absent, unreadable on another read error.
 fn shim_state(root: &Path, cfg: &GatehouseConfig, store: &gatehouse_tokens::TokenStore) -> &'static str {
     let path = cfg.shim_abs(root);
     match std::fs::read_to_string(&path) {
@@ -176,7 +176,18 @@ fn shim_state(root: &Path, cfg: &GatehouseConfig, store: &gatehouse_tokens::Toke
                 "stale"
             }
         }
-        Err(_) => "missing",
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+        Err(_) => "unreadable",
+    }
+}
+
+/// Shim file state when the store is unreadable: the file can only be
+/// checked for presence. Present but unverifiable reports stale.
+fn shim_state_unverified(root: &Path, cfg: &GatehouseConfig) -> &'static str {
+    match std::fs::read_to_string(cfg.shim_abs(root)) {
+        Ok(_) => "stale",
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+        Err(_) => "unreadable",
     }
 }
 
@@ -249,7 +260,7 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
     let mut lock_live_now = false;
     match webstack_control::read_lock(&lock_path) {
         Ok(lock) => {
-            if pid_alive(lock.pid) && exe_matches_instance(Path::new(&lock.exe), root, BIN) {
+            if pid_alive(lock.pid) && exe_matches_instance(lock.pid, Path::new(&lock.exe), root, BIN) {
                 lock_live_now = true;
                 rows.push(format!(
                     "lock {} pid={} alive phase={}",
@@ -390,9 +401,7 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
             };
             let shim = match &store_result {
                 Some((_, Ok(store))) => shim_state(root, c, store),
-                _ => {
-                    if c.shim_abs(root).exists() { "stale" } else { "missing" }
-                }
+                _ => shim_state_unverified(root, c),
             };
             if store_state == "unreadable" {
                 resolved = false;
@@ -485,10 +494,61 @@ async fn cancel_task(root: &Path, task_id: &str) -> i32 {
     4
 }
 
+/// Build one JSON-RPC error response for a failed shim request. The id
+/// is echoed when the request carried one, else null.
+fn jsonrpc_error(
+    id: Option<&serde_json::Value>,
+    code: i64,
+    message: &str,
+    data: Option<serde_json::Value>,
+) -> String {
+    let mut error = json!({"code": code, "message": message});
+    if let Some(data) = data {
+        error["data"] = data;
+    }
+    json!({
+        "jsonrpc": "2.0",
+        "id": id.cloned().unwrap_or(serde_json::Value::Null),
+        "error": error,
+    })
+    .to_string()
+}
+
+async fn send_shim_request(
+    client: &reqwest::Client,
+    cfg: &GatehouseConfig,
+    token: &str,
+    value: &serde_json::Value,
+    is_ask: bool,
+) -> Result<reqwest::Response, String> {
+    let timeout = if is_ask {
+        std::time::Duration::from_millis(cfg.task.ask_wait_ms + 10_000)
+    } else {
+        std::time::Duration::from_secs(10)
+    };
+    let host = if cfg.mcp.bind == "0.0.0.0" || cfg.mcp.bind == "::" {
+        "127.0.0.1".to_string()
+    } else {
+        cfg.mcp.bind.clone()
+    };
+    let url = format!("http://{}:{}/mcp", host_port_host(&host), cfg.mcp.port);
+    client
+        .post(&url)
+        .bearer_auth(token)
+        .header("Accept", "application/json, text/event-stream")
+        .timeout(timeout)
+        .json(value)
+        .send()
+        .await
+        .map_err(|_| url)
+}
+
 /// The stdio shim: newline-delimited JSON-RPC on stdin proxied to
 /// POST /mcp on loopback. Config and the shim token file are re-read
-/// on every tools/call, so a rotated shim token applies without
-/// restarting the shim. Stdout carries protocol messages only.
+/// on every request and reloaded again before one retry after a 401,
+/// so a rotated shim token applies without restarting the shim. A
+/// transient reload failure keeps the last good config and token.
+/// Stdout carries protocol messages only.
 async fn shim_main(root: &Path, config_path: &Path) -> i32 {
     let (mut cfg, mut token) = match load_shim(root, config_path) {
         Ok(v) => v,
@@ -515,68 +575,84 @@ async fn shim_main(root: &Path, config_path: &Path) -> i32 {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("FAIL invalid: {e}");
-                return 1;
+                let reply = jsonrpc_error(None, -32700, "parse error", None);
+                println!("{reply}");
+                continue;
             }
         };
-        let method = value.get("method").and_then(serde_json::Value::as_str).unwrap_or("");
-        let is_tools_call = method == "tools/call";
-        if is_tools_call {
-            match load_shim(root, config_path) {
-                Ok((fresh_cfg, fresh_token)) => {
-                    cfg = fresh_cfg;
-                    token = fresh_token;
-                }
-                Err(msg) => {
-                    eprintln!("FAIL {msg}");
-                    return 3;
-                }
-            }
+        if let Ok((fresh_cfg, fresh_token)) = load_shim(root, config_path) {
+            cfg = fresh_cfg;
+            token = fresh_token;
         }
+        let is_tools_call =
+            value.get("method").and_then(serde_json::Value::as_str) == Some("tools/call");
         let is_ask = is_tools_call
             && value
                 .pointer("/params/name")
                 .and_then(serde_json::Value::as_str)
                 == Some("ask");
-        let timeout = if is_ask {
-            std::time::Duration::from_millis(cfg.task.ask_wait_ms + 10_000)
-        } else {
-            std::time::Duration::from_secs(10)
-        };
-        let host = if cfg.mcp.bind == "0.0.0.0" || cfg.mcp.bind == "::" {
-            "127.0.0.1".to_string()
-        } else {
-            cfg.mcp.bind.clone()
-        };
-        let url = format!("http://{}:{}/mcp", host_port_host(&host), cfg.mcp.port);
-        let sent = client
-            .post(&url)
-            .bearer_auth(&token)
-            .header("Accept", "application/json, text/event-stream")
-            .timeout(timeout)
-            .json(&value)
-            .send()
-            .await;
+        let id = value.get("id").cloned();
+        let mut sent = send_shim_request(&client, &cfg, &token, &value, is_ask).await;
+        let mut reloaded_on_401 = false;
+        if matches!(&sent, Ok(resp) if resp.status().as_u16() == 401) {
+            if let Ok((fresh_cfg, fresh_token)) = load_shim(root, config_path) {
+                cfg = fresh_cfg;
+                token = fresh_token;
+                reloaded_on_401 = true;
+            }
+            sent = send_shim_request(&client, &cfg, &token, &value, is_ask).await;
+        }
         match sent {
             Ok(resp) => {
                 let status = resp.status().as_u16();
-                if status == 401 {
-                    eprintln!("FAIL unauthorized");
-                    return 1;
-                }
                 if status == 202 {
                     continue;
                 }
-                match resp.text().await {
-                    Ok(text) => {
-                        println!("{text}");
-                    }
+                if status == 401 && reloaded_on_401 {
+                    eprintln!("FAIL unauthorized");
+                    return 1;
+                }
+                let text = match resp.text().await {
+                    Ok(t) => t,
                     Err(e) => {
                         eprintln!("FAIL unavailable: {e}");
                         return 1;
                     }
+                };
+                let trimmed = text.trim();
+                if status == 200 && !trimmed.is_empty() {
+                    println!("{trimmed}");
+                    continue;
                 }
+                if status != 200 && !trimmed.is_empty() {
+                    if let Ok(parsed) =
+                        serde_json::from_str::<serde_json::Value>(trimmed)
+                    {
+                        if parsed.get("jsonrpc").is_some()
+                            && (parsed.get("error").is_some()
+                                || parsed.get("result").is_some())
+                        {
+                            println!("{}", parsed.to_string());
+                            continue;
+                        }
+                    }
+                }
+                let (code, message) = if status == 401 {
+                    (-32001, "unauthorized".to_string())
+                } else if status == 200 {
+                    (-32000, "empty response".to_string())
+                } else {
+                    (-32000, format!("HTTP {status}"))
+                };
+                let line = jsonrpc_error(
+                    id.as_ref(),
+                    code,
+                    &message,
+                    Some(json!({"status": status})),
+                );
+                println!("{line}");
             }
-            Err(_) => {
+            Err(url) => {
                 eprintln!("FAIL unavailable: {url}");
                 return 1;
             }
@@ -599,9 +675,18 @@ fn load_shim(
 ) -> Result<(GatehouseConfig, String), String> {
     let cfg = load_validated(config_path).map_err(|e| e.to_string())?;
     let shim_path = cfg.shim_abs(root);
-    let text = std::fs::read_to_string(&shim_path).map_err(|e| {
-        format!("shim token missing: {}: {e}", display(&shim_path))
-    })?;
+    let text = match std::fs::read_to_string(&shim_path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("shim token missing: {}", display(&shim_path)));
+        }
+        Err(e) => {
+            return Err(format!(
+                "shim token unreadable: {}: {e}",
+                display(&shim_path)
+            ));
+        }
+    };
     let raw = text.trim_end_matches(['\r', '\n']).to_string();
     if raw.is_empty() {
         return Err(format!("shim token missing: {}", display(&shim_path)));
@@ -709,11 +794,11 @@ async fn token_main(args: &[String]) -> i32 {
     if sub == "status" && parsed.json {
         return usage_err();
     }
-    let root = resolve_root(HOME_VAR, BIN, parsed.config.as_deref());
-    let config_path = parsed
-        .config
-        .clone()
-        .unwrap_or_else(|| root.join("config.json"));
+    let (root, config_path) = webstack_core::fsx::resolve_paths(
+        HOME_VAR,
+        BIN,
+        parsed.config.as_deref(),
+    );
     let cfg = match load_validated(&config_path) {
         Ok(c) => c,
         Err(e) => {
@@ -728,7 +813,7 @@ async fn token_main(args: &[String]) -> i32 {
             if sub == "status" {
                 println!("store {} mode={}", display(&store_path), token_mode(&store_path));
                 println!("entries unreadable");
-                let shim = if cfg.shim_abs(&root).exists() { "stale" } else { "missing" };
+                let shim = shim_state_unverified(&root, &cfg);
                 println!("shim {shim}");
                 println!("result: incomplete");
                 eprintln!("FAIL tokens.file: {e}");
@@ -791,7 +876,7 @@ async fn token_main(args: &[String]) -> i32 {
 
 async fn token_write(
     sub: &str,
-    store: &mut gatehouse_tokens::TokenStore,
+    loaded: &mut gatehouse_tokens::TokenStore,
     store_path: &Path,
     root: &Path,
     cfg: &GatehouseConfig,
@@ -802,8 +887,8 @@ async fn token_write(
     use gatehouse_tokens::TokenOpError::*;
     if parsed.dry_run {
         let plan_ok = match sub {
-            "mint" => store.entry_for_client(client).is_none(),
-            "rotate" | "revoke" => store.entry_for_client(client).is_some(),
+            "mint" => loaded.entry_for_client(client).is_none(),
+            "rotate" | "revoke" => loaded.entry_for_client(client).is_some(),
             _ => false,
         };
         if !plan_ok {
@@ -813,24 +898,44 @@ async fn token_write(
         println!("dry-run {sub} client={client}");
         return 0;
     }
+    let lock = match gatehouse_tokens::StoreLock::acquire(store_path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("FAIL {e}");
+            return 4;
+        }
+    };
+    let mut store = match gatehouse_tokens::TokenStore::load(store_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("FAIL tokens.file: {e}");
+            return 2;
+        }
+    };
+    if sub == "revoke" {
+        if let Err(e) = store.revoke(client) {
+            eprintln!("FAIL {e}");
+            return match e {
+                Invalid(_) => 2,
+                NotFound(_) => 3,
+                Conflict(_) => 4,
+            };
+        }
+        if let Err(e) = store.save(store_path) {
+            eprintln!("FAIL {e}");
+            return 4;
+        }
+        if client == cfg.tokens.shim_client {
+            let _ = std::fs::remove_file(cfg.shim_abs(root));
+        }
+        drop(lock);
+        println!("revoked {client}");
+        best_effort_reload(root).await;
+        return 0;
+    }
     let minted = match sub {
         "mint" => store.mint_new(client, parsed.label.as_deref().unwrap_or(""), now),
         "rotate" => store.rotate_new(client, now),
-        "revoke" => match store.revoke(client) {
-            Ok(()) => {
-                if let Err(e) = store.save(store_path) {
-                    eprintln!("FAIL {e}");
-                    return 4;
-                }
-                if client == cfg.tokens.shim_client {
-                    let _ = std::fs::remove_file(cfg.shim_abs(root));
-                }
-                println!("revoked {client}");
-                best_effort_reload(root).await;
-                return 0;
-            }
-            Err(e) => Err(e),
-        },
         _ => unreachable!(),
     };
     let (raw, entry) = match minted {
@@ -848,20 +953,39 @@ async fn token_write(
             return 2;
         }
     };
+    // Write --out before saving the store so a failed token-file write
+    // leaves the old token and store valid. If saving the store then
+    // fails, restore the old token file so the shim file never points
+    // at a token the store does not accept.
+    let previous = match &parsed.out {
+        Some(path) => std::fs::read(path).ok(),
+        None => None,
+    };
+    if let Some(path) = &parsed.out {
+        if let Err(e) = write_token_file(path, &raw) {
+            eprintln!("FAIL {e}");
+            return 4;
+        }
+    }
     if let Err(e) = store.save(store_path) {
+        if let Some(path) = &parsed.out {
+            match &previous {
+                Some(bytes) => {
+                    let _ = webstack_core::write_atomic(path, bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
         eprintln!("FAIL {e}");
         return 4;
     }
     match &parsed.out {
-        Some(path) => {
-            if let Err(e) = write_token_file(path, &raw) {
-                eprintln!("FAIL {e}");
-                return 4;
-            }
-            println!("token file {} prefix {}", display(path), entry.prefix);
-        }
+        Some(path) => println!("token file {} prefix {}", display(path), entry.prefix),
         None => println!("{raw}"),
     }
+    drop(lock);
     best_effort_reload(root).await;
     0
 }
@@ -879,14 +1003,16 @@ fn installer_spec() -> InstallerSpec {
             let endpoint = display(&webmoat_root.join("endpoint.json"));
             template_config(&endpoint)
         }),
-        definitions: Box::new(|root| {
+        definitions: Box::new(|root, config_path| {
             vec![(
                 PathBuf::from("bridge/gatehouse.json"),
-                serde_json::to_string_pretty(&webstack_definition::gatehouse_definition(root))
-                    .unwrap_or_default(),
+                serde_json::to_string_pretty(
+                    &webstack_definition::gatehouse_definition(root, config_path),
+                )
+                .unwrap_or_default(),
             )]
         }),
-        validate: Box::new(|root, config_path| {
+        validate: Box::new(|root, config_path, _definitions| {
             let cfg = load_validated(config_path)?;
             gatehouse_tokens::TokenStore::load(&cfg.tokens_abs(root)).map_err(|e| {
                 webstack_core::FieldError::new("tokens.file", e)
