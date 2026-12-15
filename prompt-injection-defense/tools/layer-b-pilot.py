@@ -194,7 +194,7 @@ def find_screen_metrics(log_path, task_id, tries=10):
 
 # ------------------------------------------------------------------- rows
 
-def build_row(frame, record, metrics, profile, engine, tool_outcome="", tool_reason=""):
+def build_row(frame, record, metrics, profile, engine, tool_outcome="", tool_reason="", client=""):
     record = record or {}
     warnings_all = record.get("warnings") if isinstance(record.get("warnings"), list) else []
     warnings = []
@@ -246,6 +246,7 @@ def build_row(frame, record, metrics, profile, engine, tool_outcome="", tool_rea
         "engine": engine,
         "stratum": frame["stratum"],
         "profile": profile,
+        "client": client,
         "outcome": outcome,
         "reason": str(record.get("reason") or tool_reason or ""),
         "partial": bool(record.get("partial", False)),
@@ -392,6 +393,19 @@ def wait_ready(root, lock_name, timeout_s=60):
     return False
 
 
+def partition_clients(hosts, cap=64):
+    """Map each host to a pilot client holding at most `cap` hosts
+    (the webmoat client host-list limit). One client per batch is a
+    webmoat rule, so frames keep their assigned client end to end."""
+    result = {}
+    ordered = sorted(set(hosts))
+    for start in range(0, len(ordered), cap):
+        name = f"pilot-{start // cap + 1}"
+        for host in ordered[start:start + cap]:
+            result[host] = name
+    return result
+
+
 class Stack:
     def __init__(self, args, frames):
         self.args = args
@@ -440,10 +454,13 @@ class Stack:
             "bind": bind, "advertise": advertise,
             "allowedSources": [s for s in sources.split(",") if s],
         })
-        cfg["clients"] = {"pilot": {
-            "hosts": sorted({f["host"] for f in self.frames}),
-            "pendingMax": 16,
-        }}
+        self.client_for = partition_clients([f["host"] for f in self.frames])
+        clients = {}
+        for host, name in self.client_for.items():
+            clients.setdefault(name, {"hosts": [], "pendingMax": 16})["hosts"].append(host)
+        for entry in clients.values():
+            entry["hosts"].sort()
+        cfg["clients"] = clients
         cfg.setdefault("screen", {})["profile"] = args.profile
         cfg.setdefault("batch", {})["maxTasks"] = args.batch_size
         cfg.setdefault("logging", {})["maxBytes"] = 33554432
@@ -462,11 +479,15 @@ class Stack:
         save_json(self.gatehouse_cfg, gcfg)
         run_cmd([gh, "install", "--no-autostart", "--config", str(self.gatehouse_cfg)], "gatehouse reinstall")
         run_cmd([gh, "check", "--config", str(self.gatehouse_cfg)], "gatehouse check")
-        token_out = self.work / "pilot.token"
-        run_cmd([gh, "token", "mint", "--client", "pilot", "--label", "layer-b",
-                 "--out", str(token_out), "--config", str(self.gatehouse_cfg)], "gatehouse token mint")
+        tokens = {}
+        for name in sorted(clients):
+            token_out = self.work / f"{name}.token"
+            run_cmd([gh, "token", "mint", "--client", name, "--label", "layer-b",
+                     "--out", str(token_out), "--config", str(self.gatehouse_cfg)],
+                    f"gatehouse token mint {name}")
+            tokens[name] = token_out.read_text(encoding="utf-8").strip()
         print("PASS gatehouse root ready")
-        return token_out.read_text(encoding="utf-8").strip()
+        return tokens
 
     def start(self):
         for name, binary, cfg in (
@@ -522,22 +543,25 @@ def cmd_run(args):
     manifest.parent.mkdir(parents=True, exist_ok=True)
     stack = Stack(args, frames)
     try:
-        token = stack.setup()
+        tokens = stack.setup()
     except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
         return fail_setup(str(exc))
     rows_written = 0
     interrupted = False
     try:
         stack.start()
-        mcp = McpHttp(args.mcp_port, token)
-        body = mcp.call("initialize", {
-            "protocolVersion": "2025-03-26", "capabilities": {},
-            "clientInfo": {"name": "layer-b-pilot", "version": "0"}})
-        info = (body.get("result") or {}).get("serverInfo") or {}
-        if info.get("name") != "gatehouse":
-            return fail_setup(f"gatehouse initialize did not answer: {body}")
-        mcp.notify()
-        print("PASS gatehouse MCP ready")
+        mcps = {}
+        for name, tok in sorted(tokens.items()):
+            mcp = McpHttp(args.mcp_port, tok)
+            body = mcp.call("initialize", {
+                "protocolVersion": "2025-03-26", "capabilities": {},
+                "clientInfo": {"name": "layer-b-pilot", "version": "0"}})
+            info = (body.get("result") or {}).get("serverInfo") or {}
+            if info.get("name") != "gatehouse":
+                return fail_setup(f"gatehouse initialize did not answer: {body}")
+            mcp.notify()
+            mcps[name] = mcp
+        print(f"PASS gatehouse MCP ready clients={sorted(mcps)}")
         log_path = stack.webmoat_root / "webmoat.log"
         with open(manifest, "a", encoding="utf-8") as fh:
             def emit(row):
@@ -555,12 +579,13 @@ def cmd_run(args):
                 inflight = {}
                 records = {}
                 for frame in batch:
-                    payload = mcp.tool("ask", {
+                    client = stack.client_for[frame["host"]]
+                    payload = mcps[client].tool("ask", {
                         "query": QUERY, "urls": [frame["url"]], "engine": args.engine})
                     if isinstance(payload, dict) and "outcome" in payload:
                         records[frame["url"]] = payload
                     elif isinstance(payload, dict) and payload.get("taskId"):
-                        inflight[payload["taskId"]] = (frame, time.time())
+                        inflight[payload["taskId"]] = (frame, time.time(), client)
                     else:
                         code = ""
                         if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
@@ -568,12 +593,12 @@ def cmd_run(args):
                         records[frame["url"]] = ("tool_error", code)
                 while inflight:
                     for task_id in list(inflight):
-                        frame, since = inflight[task_id]
+                        frame, since, client = inflight[task_id]
                         if time.time() - since > args.page_timeout_s:
                             records[frame["url"]] = ("tool_timeout", "")
                             del inflight[task_id]
                             continue
-                        payload = mcp.tool("result", {"taskId": task_id})
+                        payload = mcps[client].tool("result", {"taskId": task_id})
                         if isinstance(payload, dict) and "outcome" in payload:
                             records[frame["url"]] = payload
                             del inflight[task_id]
@@ -586,13 +611,15 @@ def cmd_run(args):
                         time.sleep(2)
                 for frame in batch:
                     got = records.get(frame["url"])
+                    client = stack.client_for[frame["host"]]
                     if isinstance(got, tuple):
                         emit(build_row(frame, {}, None, args.profile, args.engine,
-                                       tool_outcome=got[0], tool_reason=got[1]))
+                                       tool_outcome=got[0], tool_reason=got[1], client=client))
                     else:
                         task_id = (got or {}).get("taskId", "")
                         metrics = find_screen_metrics(log_path, task_id) if task_id else None
-                        emit(build_row(frame, got or {}, metrics, args.profile, args.engine))
+                        emit(build_row(frame, got or {}, metrics, args.profile, args.engine,
+                                       client=client))
     except KeyboardInterrupt:
         interrupted = True
         print("FAIL interrupted - manifest rows written so far are kept, rerun resumes")

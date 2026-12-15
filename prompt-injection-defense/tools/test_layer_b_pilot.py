@@ -168,6 +168,18 @@ class ScreenLogTest(unittest.TestCase):
             self.assertIsNone(pilot.find_screen_metrics(log, "missing", tries=1))
 
 
+class PartitionClientsTest(unittest.TestCase):
+    def test_cap_and_assignment(self):
+        hosts = [f"h{i:03}.example.com" for i in range(150)]
+        got = pilot.partition_clients(hosts)
+        counts = {}
+        for name in got.values():
+            counts[name] = counts.get(name, 0) + 1
+        self.assertEqual(sorted(counts.values()), [22, 64, 64])
+        self.assertEqual(got["h000.example.com"], "pilot-1")
+        self.assertEqual(got["h149.example.com"], "pilot-3")
+
+
 class EffectiveRowsTest(unittest.TestCase):
     def test_last_row_per_url_wins(self):
         rows = [
