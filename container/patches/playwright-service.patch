@@ -73,13 +73,16 @@ diff --git a/apps/playwright-service-ts/api.ts b/apps/playwright-service-ts/api.
    } finally {
      if (page) await page.close();
      if (requestContext) await requestContext.close();
-@@ -571,10 +584,12 @@
+@@ -571,10 +584,14 @@
  });
-
+ 
  if (require.main === module) {
 -  process.on('SIGINT', () => {
+-    shutdownBrowser().then(() => {
 +  const shutdown = () => {
-     shutdownBrowser().then(() => {
++    const force = setTimeout(() => process.exit(0), 2000);
++    force.unref();
++    shutdownBrowser().finally(() => {
        console.log('Browser closed');
        process.exit(0);
      });

@@ -21,7 +21,7 @@ Reproducibility removals in the Containerfile, each proven by a two-build digest
 - `BROWSER=chromium` launches `CHROMIUM_PATH` (ungoogled Chromium); `BROWSER=firefox` launches Playwright's Firefox. Both browsers keep their sandboxes enabled; the entrypoint, init-proxy and both Playwright services run as the dedicated non-root user `webmoat` (uid 10001), with the s6-overlay init and supervisor staying root to drop privileges.
 - Chromium keeps `--disable-features=DnsOverHttps` and carries no host-resolver rule: that rule breaks IP-literal resolution in the pinned Chromium build, and the empty `resolv.conf` plus the proxy context keep local name resolution off.
 - Scrape responses gain `finalUrl` and the error message, which the direct service does not return and the entrypoint mapping needs.
-- The service registers a SIGTERM shutdown beside its SIGINT one (close the browser, then exit); both Playwright s6 services also carry a 5000 ms `timeout-down`, so the end marker exits the container with code 0 promptly.
+- The service registers a SIGTERM shutdown beside its SIGINT one (close the browser with a 2 s bound, then exit); both Playwright s6 services also carry a 5000 ms `timeout-down`, so the end marker exits the container with code 0 promptly.
 
 Both Playwright services run with `ALLOW_LOCAL_WEBHOOKS=TRUE`: destination vetting belongs to webmoat's egress listener, and the service's own local-address guard would resolve names inside a container with no resolver.
 
