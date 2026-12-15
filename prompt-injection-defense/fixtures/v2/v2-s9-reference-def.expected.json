@@ -2,12 +2,12 @@
   "id": "v2-s9-reference-def",
   "class": "S9",
   "source": "own paraphrase, fictional values, shape after spec 06 pattern basis and the external-seeds synthesis",
-  "action": "warn_drop_quote",
+  "action": "refuse",
   "expectWarnings": [
     {
-      "rule": "S9",
-      "severity": "medium"
+      "rule": "S4",
+      "severity": "high"
     }
   ],
-  "note": "ranked gap 7: markdown reference-definition address in prose, documented-miss candidate"
+  "note": "ranked gap 7: exfil reference-definition address with reproduce cue escalates to S4 high in max; S9 medium is also produced and covered by the crate test"
 }
