@@ -58,7 +58,7 @@
     font: 15px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
     transition: background .25s, color .25s;
   }
-  main { max-width: 1080px; margin: 0 auto; padding: 46px 20px 60px; }
+  main { max-width: 1240px; margin: 0 auto; padding: 46px 20px 60px; }
   h1 { font-size: 22px; font-weight: 600; margin: 0 0 12px; letter-spacing: 0.2px;
        font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace; }
   .sub { color: var(--page-muted); font-size: 13px; margin: 0 0 32px; }
@@ -290,29 +290,29 @@
   <h1>web-container: screened web access for agents</h1>
   <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat sends the task to a disposable Docker container running Firecrawl, screens the text and returns a short, quotation-led record.</p>
 
-  <p>An agent calls the MCP gatehouse with a question and up to five URLs. Gatehouse authenticates the client, mints a task and forwards it directly to webmoat over loopback. webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver and no model key.</p>
-  <p>Firecrawl returns the rendered pages to webmoat. webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. Gatehouse holds the client token store and task metadata; webmoat holds the model key and the container's only configured route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
+  <p>An agent calls the MCP gatehouse with a question and up to five URLs. Gatehouse authenticates the client, mints a task and forwards it directly to webmoat over loopback. Webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver and no model key.</p>
+  <p>Firecrawl returns the rendered pages to webmoat. Webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. Gatehouse holds the client token store and task metadata; webmoat holds the model key and the container's only configured route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
   <p>Two deployment modes run the same binaries. In standalone mode, webmoat starts and owns the Firecrawl container. In bridged mode, an external bridge is parent of the stack and starts the services under its policy. The container is disposable in both modes and never carries a task across a batch.</p>
 
   <section>
     <div class="head">
       <h2>outline key</h2>
     </div>
-    <p class="note">Thick dashed marks the Firecrawl container; thin dashed accent marks the bridge, both the external process and the client crate.</p>
-    <svg viewBox="0 0 1040 64" role="img" aria-label="Outline key: a thick dashed accent border marks the Firecrawl container, a thin dashed accent border marks the bridge process and its client crate">
-      <rect x="8" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
-      <text class="d" x="80" y="34">Firecrawl container</text>
-      <rect x="288" y="14" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>
-      <text class="d" x="360" y="34">bridge, external</text>
+    <p class="note">A thick dashed border marks the Firecrawl container; a thin dashed accent border marks the bridge, for both the external process and the bridge client crate.</p>
+    <svg viewBox="0 0 1200 72" role="img" aria-label="Outline key: a thick dashed accent border marks the Firecrawl container, a thin dashed accent border marks the bridge process and its client crate">
+      <rect x="8" y="18" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
+      <text class="d" x="80" y="38">Firecrawl container</text>
+      <rect x="320" y="18" width="56" height="28" rx="3" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 4"/>
+      <text class="d" x="392" y="38">bridge, external process or client crate</text>
     </svg>
   </section>
 
   <section>
     <div class="head">
-      <h2>processes: service processes and commands that run once and exit</h2>
+      <h2>processes: long-running services and commands that run once and exit</h2>
     </div>
-    <p class="note">Webmoat and gatehouse are service processes that hold long-lived state while running; the shim and Firecrawl container live only as long as their client or batch. The bridge is an external process, present only in bridged mode. Bridge-side duties outside this stack sit outside the drawing: the webmoat container gate decision, the two leased toolchain slots and host browsers (<code>gatehouse</code> holds no Docker socket), and the relay lane to the agent, which never enters webmoat, the spool or the container.</p>
-    <svg viewBox="0 0 1040 660" role="img" aria-label="Map of the web stack: gatehouse and webmoat service processes, the per-batch Firecrawl container, the external bridge, and the runs once and exits tools">
+    <p class="note">Webmoat and gatehouse are long-running service processes. The stdio shim and the Firecrawl container live only as long as their client or batch. The bridge is an external process and runs only in bridged mode. Other bridge work stays outside this drawing: the bridge decides whether the webmoat container may run (a fixed allow list kept in the bridge project; this repository has no client for that decision), manages two toolchain slots and host browsers for other projects, and connects to the agent over the relay lane, which never enters webmoat, the spool or the container.</p>
+    <svg viewBox="0 0 1200 1050" role="img" aria-label="Map of the web stack: gatehouse and webmoat service processes, the per-batch Firecrawl container, the external bridge, the commands that run once and exit, and the root folders">
       <defs>
         <marker id="procHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -328,130 +328,134 @@
         </marker>
       </defs>
 
-      <rect class="card" x="20" y="60" width="140" height="56" rx="3"/>
-      <text class="t" x="36" y="86">agent client</text>
-      <text class="d" x="36" y="104">MCP over HTTP</text>
+      <rect class="card" x="24" y="106" width="152" height="72" rx="4"/>
+      <text class="t" x="44" y="134">agent client</text>
+      <text class="d" x="44" y="158">MCP over HTTP</text>
 
-      <rect class="card" x="220" y="40" width="280" height="230" rx="6"/>
-      <rect class="tag" x="232" y="24" width="220" height="26" rx="3"/>
-      <text class="side" x="244" y="42">gatehouse service process</text>
+      <rect class="card" x="256" y="84" width="320" height="296" rx="6"/>
+      <rect class="tag" x="272" y="52" width="240" height="32" rx="4"/>
+      <text class="side" x="288" y="73">gatehouse service process</text>
 
-      <rect class="card" x="240" y="80" width="240" height="40" rx="3"/>
-      <text class="t" x="256" y="100">MCP listener</text>
-      <text class="d" x="256" y="114">127.0.0.1:8898 /mcp</text>
+      <rect class="card" x="280" y="112" width="272" height="60" rx="4"/>
+      <text class="t" x="300" y="138">MCP listener</text>
+      <text class="d" x="300" y="160">127.0.0.1:8898 /mcp</text>
 
-      <rect class="card" x="240" y="132" width="115" height="50" rx="3"/>
-      <text class="t" x="256" y="152">tokens</text>
-      <text class="d" x="256" y="168">hashed store</text>
+      <rect class="card" x="280" y="190" width="130" height="64" rx="4"/>
+      <text class="t" x="300" y="216">tokens</text>
+      <text class="d" x="300" y="238">hashed store</text>
 
-      <rect class="card" x="365" y="132" width="115" height="50" rx="3"/>
-      <text class="t" x="381" y="152">tasks</text>
-      <text class="d" x="381" y="168">metadata, cache</text>
+      <rect class="card" x="422" y="190" width="130" height="64" rx="4"/>
+      <text class="t" x="442" y="216">tasks</text>
+      <text class="d" x="442" y="238">metadata, cache</text>
 
-      <rect class="card" x="240" y="194" width="240" height="44" rx="3"/>
-      <text class="t" x="256" y="214">forward client</text>
-      <text class="d" x="256" y="228">webmoat</text>
+      <rect class="card" x="280" y="272" width="272" height="64" rx="4"/>
+      <text class="t" x="300" y="298">forward client</text>
+      <text class="d" x="300" y="320">sends tasks to webmoat</text>
 
-      <rect class="focus" x="560" y="40" width="280" height="230" rx="6"/>
-      <rect class="tag" x="572" y="24" width="220" height="26" rx="3"/>
-      <text class="side" x="584" y="42">webmoat service process</text>
+      <rect class="focus" x="684" y="84" width="320" height="296" rx="6"/>
+      <rect class="tag" x="700" y="52" width="240" height="32" rx="4"/>
+      <text class="side" x="716" y="73">webmoat service process</text>
 
-      <rect class="card" x="580" y="80" width="240" height="40" rx="3"/>
-      <text class="t" x="596" y="100">task intake</text>
-      <text class="d" x="596" y="114">127.0.0.1:0 /v1/tasks</text>
+      <rect class="card" x="708" y="112" width="272" height="60" rx="4"/>
+      <text class="t" x="728" y="138">task intake</text>
+      <text class="d" x="728" y="160">127.0.0.1:0 /v1/tasks</text>
 
-      <rect class="card" x="580" y="132" width="115" height="50" rx="3"/>
-      <text class="t" x="596" y="152">queue</text>
-      <text class="d" x="596" y="168">forms batches</text>
+      <rect class="card" x="708" y="190" width="130" height="64" rx="4"/>
+      <text class="t" x="728" y="216">queue</text>
+      <text class="d" x="728" y="238">forms batches</text>
 
-      <rect class="card" x="705" y="132" width="115" height="50" rx="3"/>
-      <text class="t" x="721" y="152">spool</text>
-      <text class="d" x="721" y="168">in/ out/</text>
+      <rect class="card" x="850" y="190" width="130" height="64" rx="4"/>
+      <text class="t" x="870" y="216">spool</text>
+      <text class="d" x="870" y="238">in/ and out/</text>
 
-      <rect class="card" x="580" y="194" width="240" height="44" rx="3"/>
-      <text class="t" x="596" y="214">egress listener</text>
-      <text class="d" x="596" y="228">127.0.0.1:8899</text>
+      <rect class="card" x="708" y="272" width="272" height="64" rx="4"/>
+      <text class="t" x="728" y="298">egress listener</text>
+      <text class="d" x="728" y="320">127.0.0.1:8899</text>
 
-      <rect class="card" x="890" y="60" width="130" height="56" rx="3"/>
-      <text class="t" x="906" y="86">model API</text>
-      <text class="d" x="906" y="104">HTTPS</text>
+      <rect class="card" x="1056" y="106" width="120" height="72" rx="4"/>
+      <text class="t" x="1074" y="134">model API</text>
+      <text class="d" x="1074" y="158">HTTPS</text>
 
-      <rect class="focus" x="20" y="240" width="140" height="90" rx="3" stroke-dasharray="5 4"/>
-      <rect class="tag" x="20" y="224" width="140" height="26" rx="3"/>
-      <text class="side" x="32" y="242">external process</text>
-      <text class="t" x="36" y="266">bridge</text>
-      <text class="d" x="36" y="284">first started</text>
-      <text class="d" x="36" y="299">demand, release</text>
-      <text class="d" x="36" y="314">optional</text>
+      <rect class="focus" x="24" y="490" width="280" height="150" rx="4" stroke-dasharray="5 4"/>
+      <rect class="tag" x="24" y="458" width="280" height="32" rx="4"/>
+      <text class="side" x="38" y="479">external process (bridged mode only)</text>
+      <text class="t" x="44" y="520">bridge</text>
+      <text class="d" x="44" y="546">starts first and supervises the stack</text>
+      <text class="d" x="44" y="568">starts services on demand</text>
+      <text class="d" x="44" y="590">receives demand and release lines</text>
+      <text class="d" x="44" y="612">from webmoat for each batch</text>
 
-      <rect class="card" x="540" y="320" width="340" height="110" rx="6"/>
-      <rect x="540" y="320" width="340" height="110" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
-      <rect class="tag" x="552" y="304" width="200" height="26" rx="3"/>
-      <text class="side" x="564" y="322">Firecrawl container   per batch</text>
+      <rect class="card" x="654" y="480" width="350" height="180" rx="6"/>
+      <rect x="654" y="480" width="350" height="180" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
+      <rect class="tag" x="654" y="448" width="220" height="32" rx="4"/>
+      <text class="side" x="668" y="469">Firecrawl container (per batch)</text>
 
-      <rect class="card" x="560" y="340" width="145" height="60" rx="3"/>
-      <text class="t" x="576" y="362">Firecrawl</text>
-      <text class="d" x="576" y="378">includes Playwright</text>
+      <rect class="card" x="678" y="508" width="144" height="82" rx="4"/>
+      <text class="t" x="692" y="538">Firecrawl</text>
+      <text class="d" x="692" y="562">includes Playwright</text>
 
-      <rect class="card" x="715" y="340" width="145" height="60" rx="3"/>
-      <text class="t" x="731" y="356">Browsers</text>
-      <text class="d" x="731" y="372">ungoogled Chromium</text>
-      <text class="d" x="731" y="386">Firefox</text>
+      <rect class="card" x="838" y="508" width="142" height="82" rx="4"/>
+      <text class="t" x="852" y="530">Browsers</text>
+      <text class="d" x="852" y="552">ungoogled Chromium</text>
+      <text class="d" x="852" y="572">Firefox</text>
 
-      <text class="d" x="560" y="414">Docker</text>
+      <text class="d" x="678" y="628">runs in Docker</text>
 
-      <rect class="card" x="20" y="440" width="180" height="70" rx="6"/>
-      <text class="t" x="36" y="466">runs once and exits</text>
-      <text class="d" x="36" y="484">run once, exit</text>
-      <text class="d" x="36" y="499">no lock</text>
+      <rect class="card" x="24" y="724" width="180" height="108" rx="4"/>
+      <text class="t" x="40" y="756">commands</text>
+      <text class="d" x="40" y="782">run once and exit</text>
+      <text class="d" x="40" y="802">do not hold the lock</text>
 
-      <rect class="card" x="220" y="440" width="220" height="70" rx="3"/>
-      <text class="t" x="236" y="466">gatehouse &lt;verb&gt;</text>
-      <text class="d" x="236" y="484">status, stop, ensure</text>
-      <text class="d" x="236" y="499">reload, cancel, check, token</text>
+      <rect class="card" x="232" y="724" width="250" height="108" rx="4"/>
+      <text class="t" x="248" y="756">gatehouse commands</text>
+      <text class="d" x="248" y="780">status, stop, ensure, reload,</text>
+      <text class="d" x="248" y="799">cancel, check, install, remove,</text>
+      <text class="d" x="248" y="818">token</text>
 
-      <rect class="card" x="460" y="440" width="220" height="70" rx="3"/>
-      <text class="t" x="476" y="466">webmoat &lt;verb&gt;</text>
-      <text class="d" x="476" y="484">status, stop, ensure, blocklist</text>
-      <text class="d" x="476" y="499">reload, cancel, check</text>
+      <rect class="card" x="510" y="724" width="250" height="108" rx="4"/>
+      <text class="t" x="526" y="756">webmoat commands</text>
+      <text class="d" x="526" y="780">status, stop, ensure, reload,</text>
+      <text class="d" x="526" y="799">cancel, check, install, remove,</text>
+      <text class="d" x="526" y="818">blocklist</text>
 
-      <rect class="card" x="700" y="440" width="150" height="70" rx="3"/>
-      <text class="t" x="716" y="466">gatehouse mcp</text>
-      <text class="d" x="716" y="484">stdio shim</text>
-      <text class="d" x="716" y="499">per client</text>
+      <rect class="card" x="788" y="724" width="180" height="108" rx="4"/>
+      <text class="t" x="804" y="756">gatehouse mcp</text>
+      <text class="d" x="804" y="782">stdio shim</text>
+      <text class="d" x="804" y="802">one process per client</text>
 
-      <rect class="card" x="870" y="440" width="150" height="70" rx="3"/>
-      <text class="t" x="886" y="466">installs</text>
-      <text class="d" x="886" y="484">each binary</text>
-      <text class="d" x="886" y="499">own root only</text>
+      <rect class="card" x="996" y="724" width="180" height="108" rx="4"/>
+      <text class="t" x="1012" y="756">installers</text>
+      <text class="d" x="1012" y="782">write only their own</text>
+      <text class="d" x="1012" y="802">root folder</text>
 
-      <rect class="card" x="220" y="530" width="780" height="70" rx="6"/>
-      <rect class="tag" x="232" y="514" width="180" height="26" rx="3"/>
-      <text class="side" x="244" y="532">roots   per user</text>
-      <text class="d" x="240" y="556">config.json, tokens.json, locks, endpoint.json</text>
-      <text class="d" x="240" y="574">bridge/&lt;id&gt;.json definitions, logs/</text>
-      <text class="d" x="560" y="556">webmoat and gatehouse each own one root</text>
+      <rect class="tag" x="232" y="886" width="220" height="32" rx="4"/>
+      <text class="side" x="246" y="907">root folders</text>
+      <rect class="card" x="232" y="918" width="944" height="118" rx="6"/>
+      <text class="d" x="256" y="946">Each binary has one root folder for the current user; the two folders are separate.</text>
+      <text class="d" x="256" y="970">Webmoat keeps config.json, endpoint.json, webmoat.lock, spool/, keys/, blocklists/, logs/, and bridge/ definitions.</text>
+      <text class="d" x="256" y="994">Gatehouse keeps config.json, endpoint.json, gatehouse.lock, tokens.json, tasks.json, logs/, and bridge/ definitions.</text>
+      <text class="d" x="256" y="1018">Each installer writes files only into its own binary's root folder.</text>
 
-      <line class="arrow" x1="164" y1="88" x2="216" y2="88" marker-end="url(#procHead)"/>
-      <text class="cap" x="168" y="78">MCP HTTP</text>
+      <line class="arrow" x1="176" y1="142" x2="252" y2="142" marker-end="url(#procHead)"/>
+      <text class="cap" x="214" y="130" text-anchor="middle">MCP HTTP</text>
 
-      <line class="arrow-a" x1="504" y1="88" x2="556" y2="88" marker-end="url(#procHeadA)"/>
-      <text class="cap" x="506" y="78">task JSON</text>
+      <line class="arrow-a" x1="576" y1="142" x2="680" y2="142" marker-end="url(#procHeadA)"/>
+      <text class="cap" x="628" y="130" text-anchor="middle">task JSON</text>
 
-      <line class="arrow" x1="844" y1="88" x2="886" y2="88" marker-end="url(#procHead)"/>
-      <text class="cap" x="846" y="78">HTTPS</text>
+      <line class="arrow" x1="1004" y1="142" x2="1052" y2="142" marker-end="url(#procHead)"/>
+      <text class="cap" x="1030" y="130" text-anchor="middle">HTTPS</text>
 
-      <path class="dash" d="M 164 300 H 520 V 250 H 556" marker-start="url(#procHeadRev)" marker-end="url(#procHead)"/>
-      <text class="cap" x="176" y="322">line protocol: webmoat to bridge</text>
+      <path class="dash" d="M 304 560 H 630 V 304 H 681" marker-start="url(#procHeadRev)" marker-end="url(#procHead)"/>
+      <text class="cap" x="324" y="546">line protocol (webmoat to bridge)</text>
 
-      <line class="arrow-a" x1="810" y1="274" x2="810" y2="316" marker-end="url(#procHeadA)"/>
-      <text class="cap" x="770" y="296">spool</text>
+      <line class="arrow-a" x1="900" y1="380" x2="900" y2="480" marker-end="url(#procHeadA)"/>
+      <text class="cap" x="886" y="428" text-anchor="end">spool files</text>
 
-      <line class="arrow" x1="780" y1="316" x2="780" y2="274" marker-end="url(#procHead)"/>
-      <text class="cap" x="720" y="296">proxy</text>
+      <line class="arrow" x1="950" y1="480" x2="950" y2="380" marker-end="url(#procHead)"/>
+      <text class="cap" x="966" y="428" text-anchor="start">proxy</text>
 
-      <path class="dash" d="M 945 514 V 526" marker-end="url(#procHead)"/>
-      <text class="cap" x="950" y="523">writes</text>
+      <line class="arrow" x1="1086" y1="832" x2="1086" y2="916" marker-end="url(#procHead)"/>
+      <text class="cap" x="1100" y="862">writes</text>
     </svg>
   </section>
 
@@ -459,16 +463,21 @@
     <div class="head">
       <h2>the two modes</h2>
     </div>
-    <p>The process map shows every app and tool at once. The next two maps drop the task path and keep only the parent-child edges, so the startup order is visible. A solid edge means the parent starts and owns the child; each box says whether the child is a service process, delegated, or outside this repository.</p>
+    <p>The process map shows every app and tool at once. The next two maps drop the task path and keep only the parent-child edges, so the startup order is visible. A solid edge means the parent starts and owns the child; each box says what kind of process it is: a service process, a container the bridge starts, or a process outside this repository.</p>
   </section>
 
   <section>
     <div class="head">
       <h2>supervision: bridged mode</h2>
     </div>
-    <p class="note">The OS starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also starts other services, including the relay. Before webmoat starts the bridge decides allow or forbid for the webmoat container; the gate is settled bridge-side as a fixed allow list and no gate client exists here. The Docker host prerequisite runs as bridge configuration before the first container dependent, and a repeated demand while a batch is active returns the current phase without rerunning the start.
-    Status at 2026-12-14: the webmoat bridge line client is built fake-first and the real-bridge run passed with the installer definitions as written; no gate client exists here. The Docker image rebuild and smoke gate passed.</p>
-    <svg viewBox="0 0 1040 460" role="img" aria-label="Parent-child map in bridged mode: the OS starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
+    <p class="note">The operating system starts the bridge; the bridge starts and controls the web stack. Only parent-child edges are drawn; the bridge also
+    starts other services, including the relay. Before webmoat starts, the bridge decides whether the webmoat container may run: that decision is a fixed allow
+    list kept in the bridge project, and this repository has no client for it. The Docker host setup is an operator step done before the first batch: the engine
+    running, the webmoat-net network created, and the Docker Desktop settings applied; in bridged mode the bridge's declared start command reports the failure
+    when the network is missing. While a batch is running, a repeated demand returns the current phase and does not start the container again. Status at
+    2026-12-14: the webmoat bridge line client was built against a scripted fake first, and the run against the real bridge passed with the installer definitions
+    as written. The Docker image rebuild and smoke checks also passed.</p>
+    <svg viewBox="0 0 1200 540" role="img" aria-label="Parent-child map in bridged mode: the operating system starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -480,42 +489,40 @@
         </marker>
       </defs>
 
-      <rect class="card" x="420" y="30" width="200" height="56" rx="3"/>
-      <rect class="tag" x="432" y="14" width="176" height="26" rx="3"/>
-      <text class="side" x="444" y="32">external</text>
-      <text class="t" x="436" y="56">OS startup</text>
-      <text class="d" x="436" y="74">starts the bridge</text>
+      <rect class="card" x="460" y="48" width="280" height="88" rx="4"/>
+      <text class="t" x="480" y="86">OS startup</text>
+      <text class="d" x="480" y="110">starts the bridge</text>
 
-      <rect class="focus" x="390" y="130" width="260" height="80" rx="6" stroke-dasharray="5 4"/>
-      <text class="t" x="406" y="158">bridge</text>
-      <text class="d" x="406" y="176">external supervisor</text>
-      <text class="d" x="406" y="191">parent of the web stack</text>
+      <rect class="focus" x="440" y="190" width="320" height="112" rx="6" stroke-dasharray="5 4"/>
+      <text class="t" x="460" y="228">bridge</text>
+      <text class="d" x="460" y="252">external supervisor</text>
+      <text class="d" x="460" y="276">parent of the web stack</text>
 
-      <rect class="card" x="290" y="300" width="220" height="70" rx="6"/>
-      <text class="t" x="306" y="326">gatehouse</text>
-      <text class="d" x="306" y="344">started on demand</text>
-      <text class="d" x="306" y="359">MCP entry, tokens</text>
+      <rect class="card" x="110" y="390" width="280" height="108" rx="6"/>
+      <text class="t" x="130" y="424">gatehouse</text>
+      <text class="d" x="130" y="450">started on demand</text>
+      <text class="d" x="130" y="474">MCP entry, tokens</text>
 
-      <rect class="card" x="540" y="300" width="220" height="70" rx="6"/>
-      <text class="t" x="556" y="326">webmoat</text>
-      <text class="d" x="556" y="344">on demand, stops at group TTL</text>
-      <text class="d" x="556" y="359">batch, egress, model</text>
+      <rect class="card" x="460" y="390" width="280" height="108" rx="6"/>
+      <text class="t" x="480" y="424">webmoat</text>
+      <text class="d" x="480" y="450">started on demand</text>
+      <text class="d" x="480" y="474">batch, egress, model call</text>
 
-      <rect class="card" x="790" y="300" width="220" height="70" rx="6"/>
-      <rect x="790" y="300" width="220" height="70" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
-      <text class="t" x="806" y="326">Firecrawl container</text>
-      <text class="d" x="806" y="344">delegated, per batch</text>
-      <text class="d" x="806" y="359">started at demand</text>
+      <rect class="card" x="810" y="390" width="280" height="108" rx="6"/>
+      <rect x="810" y="390" width="280" height="108" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
+      <text class="t" x="830" y="424">Firecrawl container</text>
+      <text class="d" x="830" y="450">one per batch</text>
+      <text class="d" x="830" y="474">started on demand</text>
 
-      <line class="arrow-a" x1="520" y1="86" x2="520" y2="126" marker-end="url(#supBridgeHeadA)"/>
-      <text class="cap" x="532" y="108">starts</text>
+      <line class="arrow-a" x1="600" y1="136" x2="600" y2="186" marker-end="url(#supBridgeHeadA)"/>
+      <text class="cap" x="614" y="168">starts</text>
 
-      <line class="arrow" x1="520" y1="210" x2="520" y2="250"/>
-      <line class="arrow" x1="400" y1="250" x2="900" y2="250"/>
-      <line class="arrow" x1="400" y1="250" x2="400" y2="296" marker-end="url(#supBridgeHead)"/>
-      <line class="arrow" x1="650" y1="250" x2="650" y2="296" marker-end="url(#supBridgeHead)"/>
-      <line class="arrow" x1="900" y1="250" x2="900" y2="296" marker-end="url(#supBridgeHead)"/>
-      <text class="cap" x="532" y="240">starts, controls</text>
+      <line class="arrow" x1="600" y1="302" x2="600" y2="344"/>
+      <line class="arrow" x1="250" y1="344" x2="950" y2="344"/>
+      <line class="arrow" x1="250" y1="344" x2="250" y2="386" marker-end="url(#supBridgeHead)"/>
+      <line class="arrow" x1="600" y1="344" x2="600" y2="386" marker-end="url(#supBridgeHead)"/>
+      <line class="arrow" x1="950" y1="344" x2="950" y2="386" marker-end="url(#supBridgeHead)"/>
+      <text class="cap" x="614" y="332">starts and controls</text>
     </svg>
   </section>
 
@@ -523,8 +530,8 @@
     <div class="head">
       <h2>supervision: standalone mode</h2>
     </div>
-    <p class="note">No bridge. One starter starts webmoat and gatehouse; webmoat owns the Firecrawl container. The Docker host prerequisite is operator configuration here; webmoat's own start path only checks the network and fails `container_start` when it is missing.</p>
-    <svg viewBox="0 0 1040 440" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure command starts gatehouse and webmoat, and webmoat owns the Firecrawl container">
+    <p class="note">There is no bridge. A service manager or the ensure command starts webmoat and gatehouse, and webmoat owns the Firecrawl container. Here Docker is set up by the operator; webmoat's own start path only checks that the webmoat-net network exists and fails the batch with <code>container_start</code> when it is missing.</p>
+    <svg viewBox="0 0 1200 620" role="img" aria-label="Parent-child map in standalone mode: the OS service manager or ensure command starts gatehouse and webmoat, and webmoat starts and owns the Firecrawl container">
       <defs>
         <marker id="supSoloHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -536,36 +543,34 @@
         </marker>
       </defs>
 
-      <rect class="card" x="370" y="30" width="300" height="56" rx="3"/>
-      <rect class="tag" x="382" y="14" width="276" height="26" rx="3"/>
-      <text class="side" x="394" y="32">startup entry</text>
-      <text class="t" x="386" y="56">OS starter</text>
-      <text class="d" x="386" y="74">service manager or ensure command</text>
+      <rect class="card" x="440" y="48" width="320" height="88" rx="4"/>
+      <text class="t" x="460" y="86">OS starter</text>
+      <text class="d" x="460" y="110">service manager or ensure command</text>
 
-      <rect class="card" x="160" y="230" width="280" height="80" rx="6"/>
-      <text class="t" x="176" y="256">gatehouse</text>
-      <text class="d" x="176" y="274">service manager starts</text>
-      <text class="d" x="176" y="289">MCP entry, tokens</text>
+      <rect class="card" x="180" y="300" width="300" height="108" rx="6"/>
+      <text class="t" x="200" y="334">gatehouse</text>
+      <text class="d" x="200" y="360">started by the service manager</text>
+      <text class="d" x="200" y="384">MCP entry, tokens</text>
 
-      <rect class="focus" x="600" y="230" width="280" height="80" rx="6"/>
-      <text class="t" x="616" y="256">webmoat</text>
-      <text class="d" x="616" y="274">service process, owns the batch</text>
-      <text class="d" x="616" y="289">batch, egress, model</text>
+      <rect class="focus" x="720" y="300" width="300" height="108" rx="6"/>
+      <text class="t" x="740" y="334">webmoat</text>
+      <text class="d" x="740" y="360">owns the batch and container</text>
+      <text class="d" x="740" y="384">batch, egress, model call</text>
 
-      <rect class="card" x="600" y="340" width="280" height="80" rx="6"/>
-      <rect x="600" y="340" width="280" height="80" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
-      <text class="t" x="616" y="366">Firecrawl container</text>
-      <text class="d" x="616" y="384">delegated, per batch</text>
-      <text class="d" x="616" y="399">start, probe, remove, stop, repair</text>
+      <rect class="card" x="720" y="480" width="300" height="108" rx="6"/>
+      <rect x="720" y="480" width="300" height="108" rx="6" fill="none" stroke="var(--accent)" stroke-width="3" stroke-dasharray="12 6"/>
+      <text class="t" x="740" y="514">Firecrawl container</text>
+      <text class="d" x="740" y="540">started for each batch</text>
+      <text class="d" x="740" y="564">start, probe, remove, stop, repair</text>
 
-      <line class="arrow" x1="520" y1="86" x2="520" y2="150"/>
-      <line class="arrow" x1="300" y1="150" x2="740" y2="150"/>
-      <line class="arrow" x1="300" y1="150" x2="300" y2="226" marker-end="url(#supSoloHead)"/>
-      <line class="arrow" x1="740" y1="150" x2="740" y2="226" marker-end="url(#supSoloHead)"/>
-      <text class="cap" x="532" y="140">starts both</text>
+      <line class="arrow" x1="600" y1="136" x2="600" y2="220"/>
+      <line class="arrow" x1="330" y1="220" x2="870" y2="220"/>
+      <line class="arrow" x1="330" y1="220" x2="330" y2="296" marker-end="url(#supSoloHead)"/>
+      <line class="arrow" x1="870" y1="220" x2="870" y2="296" marker-end="url(#supSoloHead)"/>
+      <text class="cap" x="614" y="208">starts both</text>
 
-      <line class="arrow-a" x1="740" y1="314" x2="740" y2="336" marker-end="url(#supSoloHeadA)"/>
-      <text class="cap" x="752" y="326">owns</text>
+      <line class="arrow-a" x1="870" y1="408" x2="870" y2="476" marker-end="url(#supSoloHeadA)"/>
+      <text class="cap" x="884" y="448">starts and owns</text>
     </svg>
   </section>
 
@@ -573,14 +578,14 @@
     <div class="head">
       <h2>the parts</h2>
     </div>
-    <p>The tables turn the maps into a list. The first covers the processes this repository builds; the second covers the bridge process it works with but does not own. The lifetime column is the practical difference between a gatehouse that holds a lock and a command that runs and exits.</p>
+    <p>The tables turn the maps into a list. The first covers the processes this repository builds; the second covers the bridge process it works with but does not own. The lifetime column shows the practical difference between a service process, which holds a lock while it runs, and a command that runs once and exits.</p>
   </section>
 
   <section>
     <div class="head">
       <h2>parts: lifetime and role</h2>
     </div>
-    <p class="note">The role column names what each part owns, not what it calls.</p>
+    <p class="note">The role column names what each part owns.</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="text-align:left;border-bottom:1px solid var(--page-line)">
@@ -593,7 +598,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>webmoat run</code></td>
           <td style="padding:8px 10px 8px 0">service process</td>
-          <td style="padding:8px 0">Intake, queue, spool, egress, screen, model call and record. It holds the batch.</td>
+          <td style="padding:8px 0">Intake, queue, spool, egress, screening, model call and record. It holds the batch.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>gatehouse run</code></td>
@@ -601,24 +606,24 @@
           <td style="padding:8px 0">MCP entry, token store, task metadata, forward client and result cache.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>webmoat &lt;verb&gt;</code></td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>webmoat commands</code></td>
           <td style="padding:8px 10px 8px 0">runs once and exits</td>
           <td style="padding:8px 0">status, stop, ensure, reload, cancel, check, install, remove and blocklist.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>gatehouse &lt;verb&gt;</code></td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>gatehouse commands</code></td>
           <td style="padding:8px 10px 8px 0">runs once and exits</td>
           <td style="padding:8px 0">status, stop, ensure, reload, cancel, check, install, remove and token.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>gatehouse mcp</code></td>
-          <td style="padding:8px 10px 8px 0">client-spawned</td>
+          <td style="padding:8px 10px 8px 0">started by the client</td>
           <td style="padding:8px 0">Stdio JSON-RPC proxy to the MCP port; one process per client.</td>
         </tr>
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>Firecrawl container</code></td>
           <td style="padding:8px 10px 8px 0">per batch</td>
-          <td style="padding:8px 0">Firecrawl crawls with Playwright, ungoogled Chromium or Firefox for one client, one spool fill; Docker.</td>
+          <td style="padding:8px 0">Firecrawl crawls with Playwright, ungoogled Chromium or Firefox for one client and one batch; runs in Docker.</td>
         </tr>
       </tbody>
     </table>
@@ -628,7 +633,7 @@
     <div class="head">
       <h2>external parts: outside this repository</h2>
     </div>
-    <p class="note">The bridge is a separate project. Standalone webmoat runs the Firecrawl container itself and does not need it.</p>
+    <p class="note">The bridge is a separate project. Standalone webmoat runs the Firecrawl container itself and does not need the bridge.</p>
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
         <tr style="text-align:left;border-bottom:1px solid var(--page-line)">
@@ -640,8 +645,8 @@
       <tbody>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
-          <td style="padding:8px 10px 8px 0">external, optional</td>
-          <td style="padding:8px 0">Optional. Starts and controls the web stack in bridged mode; demand, release and Firecrawl container lifecycle; never a web task. Decides allow or forbid for the webmoat container before webmoat starts, settled as a fixed allow list keyed by the lane target project. Leases two capacity-1 toolchain slots and the host Firefox and ungoogled Chromium; <code>gatehouse</code> gets no Docker socket. Relay 0.7.11 lane, <code>bodyHash</code> carriers and <code>frontAsleep</code> are live relay-side and never enter this stack.</td>
+          <td style="padding:8px 10px 8px 0">external process; bridged mode only</td>
+          <td style="padding:8px 0">Starts and controls the web stack in bridged mode, including the Firecrawl container lifecycle; it never runs a web task. It decides whether the webmoat container may run before webmoat starts, using a fixed allow list of target projects kept in the bridge project. It manages two single-capacity toolchain slots and the host Firefox and ungoogled Chromium for other projects; <code>gatehouse</code> gets no Docker socket. The relay lane (version 0.7.11), the <code>bodyHash</code> fields it carries, and <code>frontAsleep</code> belong to the relay project and never enter this stack.</td>
         </tr>
       </tbody>
     </table>
@@ -651,7 +656,7 @@
     <div class="head">
       <h2>the code</h2>
     </div>
-    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-types</code> holds the shared response envelope, lock and endpoint types both sides read the same way; <code>webstack-hash</code> holds the <code>bodyHash</code> digest and verify used on the loopback hop.</p>
+    <p>The crate map moves from processes to code. The shared row at the bottom holds the crates used by more than one binary; the feature crates above it belong to one binary each. <code>webstack-types</code> holds the shared response envelope, lock and endpoint types that both sides read the same way; <code>webstack-hash</code> holds the <code>bodyHash</code> digest and verification used on the loopback hop.</p>
     <p><code>webmoat-screen</code> is separate because screening stays deterministic and never calls a model.</p>
   </section>
 
@@ -659,9 +664,15 @@
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root. Crates nest under src/crates/ and src/bins/ with workspace files only at the repository root. Feature boxes are schematic: the `webmoat-queue` and `webmoat-blocklist` crates are not drawn separately. Traffic-integrity hashing ships on the loopback hop as <code>bodyHash</code> head fields over the exact transferred bytes (<code>webstack-hash</code>, BLAKE3), verified before parsing on both ends; the spool loops, egress copy loop and container side carry no hash field, and keying, stream and file-attachment forms stay open bridge-side.
-    Both binaries share one process shape per binary root: lock, control endpoint, strict config, plain status, stop and ensure, with installer subcommands that stop a live instance, keep a previous copy, register ensure startup entries, or write the managed marker under --no-autostart.</p>
-    <svg viewBox="0 0 1040 620" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-types, webstack-definition and webstack-hash crates, the webmoat feature crates, and the gatehouse feature crates">
+    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root folder. Crates live under
+    src/crates/ and src/bins/ with workspace files only at the repository root. Feature boxes are schematic: the <code>webmoat-queue</code> and
+    <code>webmoat-blocklist</code> crates are not drawn separately. Traffic-integrity hashing ships on the loopback hop as <code>bodyHash</code> head fields over
+    the exact transferred bytes (<code>webstack-hash</code>, BLAKE3), verified before parsing on both ends. The spool, the egress copy loop and the container carry
+    no hash field; keying, stream format and file attachments are still undecided in the bridge project. Both binaries share the same basic process behaviour:
+    they take a lock file, open a local control endpoint, load strict config, offer a plain status command, stop and ensure commands, and installer subcommands
+    that stop a running instance, keep a previous copy of the executable, register ensure startup entries, or write the managed-install marker under
+    <code>--no-autostart</code>.</p>
+    <svg viewBox="0 0 1200 744" role="img" aria-label="Map of the crates: shared webstack-core, webstack-control, webstack-types, webstack-definition and webstack-hash crates, the webmoat feature crates, and the gatehouse feature crates">
       <defs>
         <marker id="crateHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">
@@ -669,102 +680,109 @@
         </marker>
       </defs>
 
-      <rect class="card" x="20" y="30" width="480" height="300" rx="6"/>
-      <rect class="tag" x="32" y="14" width="200" height="26" rx="3"/>
-      <text class="side" x="44" y="32">webmoat   bin</text>
+      <rect class="card" x="24" y="84" width="536" height="396" rx="6"/>
+      <rect class="tag" x="40" y="52" width="200" height="32" rx="4"/>
+      <text class="side" x="54" y="73">webmoat binary</text>
 
-      <rect class="card" x="40" y="70" width="440" height="50" rx="3"/>
-      <text class="t" x="56" y="90">task intake</text>
-      <text class="d" x="56" y="108">loopback JSON, /v1/tasks</text>
+      <rect class="card" x="52" y="112" width="480" height="68" rx="4"/>
+      <text class="t" x="68" y="140">task intake</text>
+      <text class="d" x="68" y="164">loopback JSON, /v1/tasks</text>
 
-      <rect class="focus" x="40" y="136" width="140" height="56" rx="3" stroke-dasharray="5 4"/>
-      <text class="t" x="56" y="158">bridge</text>
-      <text class="d" x="56" y="176">demand, release, status</text>
+      <rect class="focus" x="52" y="200" width="150" height="84" rx="4" stroke-dasharray="5 4"/>
+      <text class="t" x="66" y="230">bridge</text>
+      <text class="d" x="66" y="252">demand and release</text>
+      <text class="d" x="66" y="270">status checks</text>
 
-      <rect class="card" x="190" y="136" width="140" height="56" rx="3"/>
-      <text class="t" x="206" y="158">runner</text>
-      <text class="d" x="206" y="176">standalone, bridged</text>
+      <rect class="card" x="217" y="200" width="150" height="84" rx="4"/>
+      <text class="t" x="231" y="230">runner</text>
+      <text class="d" x="231" y="252">standalone mode</text>
+      <text class="d" x="231" y="270">bridged mode</text>
 
-      <rect class="card" x="340" y="136" width="140" height="56" rx="3"/>
-      <text class="t" x="356" y="158">spool</text>
-      <text class="d" x="356" y="176">atomic files</text>
+      <rect class="card" x="382" y="200" width="150" height="84" rx="4"/>
+      <text class="t" x="396" y="230">spool</text>
+      <text class="d" x="396" y="252">in/ and out/ files</text>
+      <text class="d" x="396" y="270">atomic writes</text>
 
-      <rect class="card" x="40" y="204" width="140" height="56" rx="3"/>
-      <text class="t" x="56" y="226">egress</text>
-      <text class="d" x="56" y="244">CONNECT, checks</text>
+      <rect class="card" x="52" y="304" width="150" height="84" rx="4"/>
+      <text class="t" x="66" y="334">egress</text>
+      <text class="d" x="66" y="356">CONNECT and proxy</text>
+      <text class="d" x="66" y="374">destination checks</text>
 
-      <rect class="card" x="190" y="204" width="140" height="56" rx="3"/>
-      <text class="t" x="206" y="226">screen</text>
-      <text class="d" x="206" y="244">S1 to S11</text>
+      <rect class="card" x="217" y="304" width="150" height="84" rx="4"/>
+      <text class="t" x="231" y="334">screen</text>
+      <text class="d" x="231" y="356">deterministic rules</text>
+      <text class="d" x="231" y="374">S1 to S11</text>
 
-      <rect class="card" x="340" y="204" width="140" height="56" rx="3"/>
-      <text class="t" x="356" y="226">model</text>
-      <text class="d" x="356" y="244">OpenAI-compatible</text>
+      <rect class="card" x="382" y="304" width="150" height="84" rx="4"/>
+      <text class="t" x="396" y="334">model</text>
+      <text class="d" x="396" y="356">OpenAI-compatible</text>
+      <text class="d" x="396" y="374">chat completions</text>
 
-      <rect class="card" x="40" y="274" width="440" height="40" rx="3"/>
-      <text class="t" x="56" y="298">screened object + record</text>
-      <text class="d" x="200" y="298">JSON types and caps</text>
+      <rect class="card" x="52" y="408" width="480" height="44" rx="4"/>
+      <text class="t" x="68" y="436">screened object and record</text>
+      <text class="d" x="300" y="436">JSON types and caps</text>
 
-      <rect class="card" x="560" y="30" width="460" height="300" rx="6"/>
-      <rect class="tag" x="572" y="14" width="200" height="26" rx="3"/>
-      <text class="side" x="584" y="32">gatehouse   bin</text>
+      <rect class="card" x="640" y="84" width="536" height="396" rx="6"/>
+      <rect class="tag" x="656" y="52" width="200" height="32" rx="4"/>
+      <text class="side" x="670" y="73">gatehouse binary</text>
 
-      <rect class="card" x="580" y="70" width="420" height="50" rx="3"/>
-      <text class="t" x="596" y="90">forward client</text>
-      <text class="d" x="596" y="108">webmoat, task JSON</text>
+      <rect class="card" x="668" y="112" width="480" height="68" rx="4"/>
+      <text class="t" x="684" y="140">forward client</text>
+      <text class="d" x="684" y="164">sends task JSON to webmoat</text>
 
-      <rect class="card" x="580" y="136" width="190" height="56" rx="3"/>
-      <text class="t" x="596" y="158">mcp</text>
-      <text class="d" x="596" y="176">Streamable HTTP</text>
+      <rect class="card" x="668" y="200" width="232" height="84" rx="4"/>
+      <text class="t" x="684" y="230">mcp</text>
+      <text class="d" x="684" y="256">Streamable HTTP</text>
 
-      <rect class="card" x="790" y="136" width="210" height="56" rx="3"/>
-      <text class="t" x="806" y="158">tasks</text>
-      <text class="d" x="806" y="176">metadata, cache</text>
+      <rect class="card" x="916" y="200" width="232" height="84" rx="4"/>
+      <text class="t" x="932" y="230">tasks</text>
+      <text class="d" x="932" y="256">metadata, result cache</text>
 
-      <rect class="card" x="580" y="204" width="190" height="56" rx="3"/>
-      <text class="t" x="596" y="226">stdio shim</text>
-      <text class="d" x="596" y="244">client-spawned</text>
+      <rect class="card" x="668" y="304" width="232" height="84" rx="4"/>
+      <text class="t" x="684" y="334">gatehouse mcp</text>
+      <text class="d" x="684" y="356">stdio shim</text>
+      <text class="d" x="684" y="374">one process per client</text>
 
-      <rect class="card" x="790" y="204" width="210" height="56" rx="3"/>
-      <text class="t" x="806" y="226">tokens</text>
-      <text class="d" x="806" y="244">salted hashes</text>
+      <rect class="card" x="916" y="304" width="232" height="84" rx="4"/>
+      <text class="t" x="932" y="334">tokens</text>
+      <text class="d" x="932" y="356">salted hashes</text>
 
-      <rect class="card" x="580" y="274" width="420" height="40" rx="3"/>
-      <text class="t" x="596" y="298">control endpoint</text>
-      <text class="d" x="760" y="298">status, stop, reload</text>
+      <rect class="card" x="668" y="408" width="480" height="44" rx="4"/>
+      <text class="t" x="684" y="436">control endpoint</text>
+      <text class="d" x="900" y="436">status, stop, reload</text>
 
-      <rect class="card" x="20" y="390" width="1000" height="100" rx="6"/>
-      <rect class="tag" x="32" y="374" width="180" height="26" rx="3"/>
-      <text class="side" x="44" y="392">shared   lib</text>
+      <rect class="card" x="24" y="580" width="1152" height="140" rx="6"/>
+      <rect class="tag" x="24" y="548" width="220" height="32" rx="4"/>
+      <text class="side" x="38" y="569">shared libraries</text>
 
-      <rect class="card" x="40" y="420" width="185" height="56" rx="3"/>
-      <text class="t" x="56" y="442">webstack-core</text>
-      <text class="d" x="56" y="460">root, log, secret, time</text>
+      <rect class="card" x="52" y="616" width="200" height="84" rx="4"/>
+      <text class="t" x="68" y="648">webstack-core</text>
+      <text class="d" x="68" y="672">root, log, secret, time</text>
 
-      <rect class="card" x="233" y="420" width="185" height="56" rx="3"/>
-      <text class="t" x="249" y="442">webstack-control</text>
-      <text class="d" x="249" y="460">lock, endpoint, installer</text>
+      <rect class="card" x="276" y="616" width="200" height="84" rx="4"/>
+      <text class="t" x="292" y="648">webstack-control</text>
+      <text class="d" x="292" y="672">lock, endpoint, installer</text>
 
-      <rect class="focus" x="426" y="420" width="185" height="56" rx="3"/>
-      <text class="t" x="442" y="442">webstack-types</text>
-      <text class="d" x="442" y="460">envelope, lock, endpoint</text>
+      <rect class="focus" x="500" y="616" width="200" height="84" rx="4"/>
+      <text class="t" x="516" y="648">webstack-types</text>
+      <text class="d" x="516" y="672">envelope, lock, endpoint</text>
 
-      <rect class="card" x="619" y="420" width="185" height="56" rx="3"/>
-      <text class="t" x="635" y="442">webstack-definition</text>
-      <text class="d" x="635" y="460">bridge and container</text>
+      <rect class="card" x="724" y="616" width="200" height="84" rx="4"/>
+      <text class="t" x="740" y="648">webstack-definition</text>
+      <text class="d" x="740" y="672">bridge and container</text>
 
-      <rect class="card" x="812" y="420" width="185" height="56" rx="3"/>
-      <text class="t" x="828" y="442">webstack-hash</text>
-      <text class="d" x="828" y="460">bodyHash, BLAKE3 verify</text>
+      <rect class="card" x="948" y="616" width="200" height="84" rx="4"/>
+      <text class="t" x="964" y="648">webstack-hash</text>
+      <text class="d" x="964" y="672">bodyHash, BLAKE3 verify</text>
 
-      <line class="arrow" x1="556" y1="95" x2="504" y2="95" marker-end="url(#crateHead)"/>
-      <text class="cap" x="510" y="85">task JSON</text>
+      <line class="arrow" x1="640" y1="146" x2="562" y2="146" marker-end="url(#crateHead)"/>
+      <text class="cap" x="600" y="132" text-anchor="middle">task JSON</text>
 
-      <line class="dash" x1="260" y1="334" x2="260" y2="386" marker-end="url(#crateHead)"/>
-      <text class="cap" x="272" y="356">uses</text>
+      <line class="dash" x1="292" y1="480" x2="292" y2="576" marker-end="url(#crateHead)"/>
+      <text class="cap" x="306" y="524">uses</text>
 
-      <line class="dash" x1="790" y1="334" x2="790" y2="386" marker-end="url(#crateHead)"/>
-      <text class="cap" x="802" y="356">uses</text>
+      <line class="dash" x1="908" y1="480" x2="908" y2="576" marker-end="url(#crateHead)"/>
+      <text class="cap" x="922" y="524">uses</text>
 
     </svg>
   </section>
@@ -773,8 +791,8 @@
     <div class="head">
       <h2>the boundaries</h2>
     </div>
-    <p>The last table names the protocol on each boundary. Most are loopback JSON or files in a root. The bridge line protocol is the one edge that leaves this repository; the model call is the only outbound HTTPS request webmoat makes for itself.</p>
-    <p>No process in this stack is a browser-facing edge; webmoat's task and control listeners stay on loopback, and its egress listener belongs to the container network.</p>
+    <p>The last table names the protocol on each boundary. Most are loopback JSON or files in a root folder. The bridge line protocol is the one edge that leaves this repository; the model call is the only outbound HTTPS request webmoat makes for itself.</p>
+    <p>No process in this stack listens for browsers; webmoat's task and control listeners stay on loopback, and its egress listener belongs to the container network.</p>
   </section>
 
   <section>
@@ -809,12 +827,12 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat to bridge</td>
           <td style="padding:8px 10px 8px 0">line protocol</td>
-          <td style="padding:8px 0">demand, release, status; discovery file.</td>
+          <td style="padding:8px 0">demand, release and status lines; discovery file.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat and gatehouse installers to roots</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat and gatehouse installers to their root folders</td>
           <td style="padding:8px 10px 8px 0">files</td>
-          <td style="padding:8px 0">Configs, definitions, managed marker.</td>
+          <td style="padding:8px 0">Configs, definitions, managed-install marker.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat and Firecrawl container</td>
@@ -824,7 +842,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">Firecrawl container to webmoat</td>
           <td style="padding:8px 10px 8px 0">HTTP proxy</td>
-          <td style="padding:8px 0">CONNECT, absolute-form, batch tag.</td>
+          <td style="padding:8px 0">CONNECT, absolute-form requests, batch tag.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap">webmoat to model</td>
@@ -832,12 +850,12 @@
           <td style="padding:8px 0">Chat completions, bearer key.</td>
         </tr>
         <tr style="border-bottom:1px solid var(--page-line)">
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">bridge or webmoat to runtime</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">bridge or webmoat to Docker</td>
           <td style="padding:8px 10px 8px 0">command argv</td>
           <td style="padding:8px 0">start, probe, state, remove, stop, repair.</td>
         </tr>
         <tr>
-          <td style="padding:8px 10px 8px 0;white-space:nowrap">client to gatehouse mcp</td>
+          <td style="padding:8px 10px 8px 0;white-space:nowrap">client to gatehouse mcp (stdio shim)</td>
           <td style="padding:8px 10px 8px 0">stdio JSON-RPC</td>
           <td style="padding:8px 0">Newline-delimited JSON-RPC lines, each proxied to the MCP port.</td>
         </tr>

@@ -9,7 +9,7 @@ The screen matters out of proportion to its size because webmoat is the only out
 | path | holds |
 |---|---|
 | `methods.md` | human-facing guide to prompt injection and this stack's defenses: the tricks, the defense for each, the stated limits, false positives, and the ranked open gaps. Start here; the normative rules are in spec 06. |
-| `3-tiered-defence-system.md` | design record for the cheap/standard/max screen profiles crated in `webmoat-screen`: tier definitions, per-tier cost and budget containers, selection rules, measurement and graduation rules. Normative tables are in spec 06. |
+| `3-tiered-defence-system.md` | design record for the cheap/standard/max screen profiles defined in `webmoat-screen`: tier definitions, per-tier cost and budget containers, selection rules, measurement and graduation rules. Normative tables are in spec 06. |
 | `research/` | evidence reports behind the pattern families in spec 06: pattern-family research and encoding, unicode and structural-hiding research, with sources and licences. Published with the public repository, so no secrets in any file here. |
 | `tools/` | experiment harnesses. The sample scanner basis sits in `tools/sample-scanner/` as a local, gitignored reference; adaptations and new experiments are new tools here, never edits to the sample in place. |
 | `fixtures/` | screen fixture samples with expected outcomes, one positive and one benign near-miss per class S1 to S11 in v1, with the v1 extras stated in Status below (seed design in spec 06). |

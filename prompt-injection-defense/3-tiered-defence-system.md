@@ -10,7 +10,7 @@ Normative authority stays in spec 06: rule classes S1 to S11, severities, action
   The Docker container holds no screen code and is untouched by this design; screening stays host-side in webmoat, which owns every returned byte.
 - The operator selects one profile in webmoat config. The requesting client never selects it: no task field, no gatehouse field, no per-request argument can downgrade screening. A page must not be able to talk its way into a cheaper screen.
 - Tiers change surfaces and budgets, **never severities**. A finding keeps its spec 06 class and severity in every tier. Cheap misses whole surface classes and says so in its baseline; it never downgrades a high to a medium.
-- **Standard is the default and the gate profile.** It runs the v1 surfaces plus the gated additions listed below. The v1 table alone is too weak to define the default, because it misses visible-surface shapes that cost compromise, and too expensive to call cheap, because it already costs about 81 ms on a capped page.
+- **Standard is the default profile and the one the gate tests use.** It runs the v1 surfaces plus the gated additions listed below. The v1 table alone is too weak to define the default, because it misses visible-surface shapes that cost compromise, and too expensive to call cheap, because it already costs about 81 ms on a capped page.
 - Cheap is genuinely cheap and genuinely weaker. Max is genuinely maximal and carries the false-positive risk, opt-in, until Layer B measurement graduates individual pieces into standard.
 - Max is extended in place; there is no fourth profile value. Cheap and standard surfaces are unchanged by the max extension apart from the hidden carrier collection that runs in every tier.
 
