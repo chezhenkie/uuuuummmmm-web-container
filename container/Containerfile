@@ -132,9 +132,14 @@ COPY --from=build /build/service/package.json /opt/playwright-service/package.js
 COPY --from=build /opt/playwright /opt/playwright
 COPY entrypoint/package.json entrypoint/package-lock.json /opt/entrypoint/
 # The service user runs the entrypoint, init-proxy and both Playwright
-# services with the browser sandboxes enabled (spec 04).
-RUN groupadd --gid 10001 webmoat && \
-    useradd --uid 10001 --gid 10001 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin webmoat
+# services with the browser sandboxes enabled (spec 04). Append the
+# account with fixed fields so no build-day stamp enters /etc/shadow.
+RUN printf 'webmoat:x:10001:10001:webmoat:/tmp:/usr/sbin/nologin\n' >> /etc/passwd && \
+    printf 'webmoat:x:10001:\n' >> /etc/group && \
+    printf 'webmoat:!:20000:0:99999:7:::\n' >> /etc/shadow && \
+    printf 'webmoat:!::\n' >> /etc/gshadow && \
+    test "$(id -u webmoat)" = "10001" && \
+    test "$(id -g webmoat)" = "10001"
 # Remove the npm cache and the Node compile cache in the same step:
 # the compile cache bytes differ between builds and must not ship.
 RUN set -eu; . /tmp/build.lock; cd /opt/entrypoint && NPM_CONFIG_CACHE=/tmp/npm-cache npm ci --omit=dev --ignore-scripts && rm -rf /tmp/npm-cache /tmp/node-compile-cache; \
