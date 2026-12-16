@@ -94,31 +94,6 @@ jobs:
           test -n "$id1"
           echo "FIRST_IMAGE_ID=$id1" >> "$GITHUB_ENV"
 
-      - name: Clean between reproducibility builds
-        run: |
-          set -eu
-          docker image rm webmoat-container:0.1.0
-          docker builder prune -af
-          docker system df
-          df -h /
-
-      - name: Build image second time and compare digest
-        run: |
-          set -eu
-          if ! DOCKER=docker bash container/build.sh > "$RUNNER_TEMP/build2.log" 2>&1; then
-            cat "$RUNNER_TEMP/build2.log"
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/build2.log"
-          id2=$(sed -n 's/^IMAGE_ID=//p' "$RUNNER_TEMP/build2.log")
-          test -n "$id2"
-          if [ "$id2" != "$FIRST_IMAGE_ID" ]; then
-            echo "FAIL digest differs: $FIRST_IMAGE_ID vs $id2"
-            exit 1
-          fi
-          echo "PASS two builds one digest $id2"
-          echo "IMAGE_ID=$id2" >> "$GITHUB_ENV"
-
       - name: P17 built image pins and P18 image metadata
         run: |
           set -eu
@@ -174,7 +149,7 @@ jobs:
           cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           docker run -d --name "$NAME" \
-            --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+            --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL \
             --security-opt no-new-privileges \
             --dns=127.0.0.1 \
             --mount "type=bind,src=$WORK/in,dst=/spool/in,readonly" \
@@ -273,7 +248,7 @@ jobs:
             shift 2
             docker rm -f "$name" >/dev/null 2>&1 || true
             docker run -d --name "$name" \
-              --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+              --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL \
               --security-opt no-new-privileges \
               --dns=127.0.0.1 \
               --mount "type=bind,src=$PWD/$in,dst=/spool/in,readonly" \
@@ -301,3 +276,28 @@ jobs:
           echo "failing service: $state"
           test "$state" = "exited 3"
           echo "PASS P16 startup failures exit 3"
+      - name: Clean between reproducibility builds
+        run: |
+          set -eu
+          docker image rm webmoat-container:0.1.0
+          docker builder prune -af
+          docker system df
+          df -h /
+
+      - name: Build image second time and compare digest
+        run: |
+          set -eu
+          if ! DOCKER=docker bash container/build.sh > "$RUNNER_TEMP/build2.log" 2>&1; then
+            cat "$RUNNER_TEMP/build2.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build2.log"
+          id2=$(sed -n 's/^IMAGE_ID=//p' "$RUNNER_TEMP/build2.log")
+          test -n "$id2"
+          if [ "$id2" != "$FIRST_IMAGE_ID" ]; then
+            echo "FAIL digest differs: $FIRST_IMAGE_ID vs $id2"
+            exit 1
+          fi
+          echo "PASS two builds one digest $id2"
+          echo "IMAGE_ID=$id2" >> "$GITHUB_ENV"
+
