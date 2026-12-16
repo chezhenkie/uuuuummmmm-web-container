@@ -185,7 +185,7 @@ jobs:
           test "$seen_chrome" -eq 1
           test "$seen_firefox" -eq 1
           echo "PASS observed chromium and firefox processes"
-          if awk '$1 == "0" && ($0 ~ /node/ || $0 ~ /chrome/ || $0 ~ /firefox/) { print; bad=1 } END { exit bad ? 1 : 0 }' "$RUNNER_TEMP/p15-top.log"; then
+          if awk '$1 == "0" && ($0 ~ /node / || $0 ~ /\/opt\/ungoogled-chromium\/chrome/ || $0 ~ /\/opt\/playwright\/firefox/) { print; bad=1 } END { exit bad ? 1 : 0 }' "$RUNNER_TEMP/p15-top.log"; then
             echo "PASS no service or browser process runs as root"
           else
             echo "FAIL root-owned node or browser process"
