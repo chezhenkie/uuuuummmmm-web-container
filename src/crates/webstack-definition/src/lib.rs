@@ -19,7 +19,7 @@ use webstack_core::FieldError;
 /// Digest-pinned image reference written into the container
 /// definition. Rebuilds from container/build.lock reproduce it.
 pub const CONTAINER_IMAGE: &str =
-    "webmoat-firecrawl@sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb";
+    "webmoat-container@sha256:58ff6bae41c9098f2342fe343d16602620c578b9052e23e9eb70ff58d13be489";
 pub const CONTAINER_NAME: &str = "webmoat-container";
 pub const CONTAINER_NETWORK: &str = "webmoat-net";
 
@@ -572,6 +572,38 @@ mod tests {
         assert_eq!(first_line("a\nb\n"), "a");
         assert_eq!(first_line("  spaced  \nnext"), "spaced");
         assert_eq!(first_line(""), "");
+    }
+
+    #[test]
+    fn container_image_constant_is_generic_and_pinned_by_digest() {
+        let prefix = "webmoat-container@sha256:";
+        assert!(
+            CONTAINER_IMAGE.starts_with(prefix),
+            "image must use the generic product name: {CONTAINER_IMAGE}"
+        );
+        let digest = &CONTAINER_IMAGE[prefix.len()..];
+        assert_eq!(digest.len(), 64, "digest must be 64 hex characters");
+        assert!(
+            digest
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "digest must be lowercase hex: {digest}"
+        );
+        assert!(
+            !CONTAINER_IMAGE.to_ascii_lowercase().contains("firecrawl"),
+            "external component name must not be a code entity"
+        );
+        let root = Path::new("/tmp/webstack-test-root");
+        let spool = root.join("spool");
+        let def = container_definition(&spool, "http://127.0.0.1:8899", 4096);
+        let args = def["commands"]["start"]["args"]
+            .as_array()
+            .expect("start args");
+        assert_eq!(
+            args.last().and_then(Value::as_str),
+            Some(CONTAINER_IMAGE),
+            "container start argv must end with CONTAINER_IMAGE"
+        );
     }
 
     #[cfg(unix)]

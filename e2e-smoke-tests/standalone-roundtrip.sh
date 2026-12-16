@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 REPO=$PWD
 SMOKE_DIR="$REPO/e2e-smoke-tests/smoke"
 DOCKER=${DOCKER:-docker}
-IMAGE=${IMAGE:-webmoat-firecrawl@sha256:d83f28a284e78c79e78d3ee5c31cf2595961c6272c863938d8ef0da6d1fb4bfb}
+IMAGE=${IMAGE:-webmoat-container@sha256:58ff6bae41c9098f2342fe343d16602620c578b9052e23e9eb70ff58d13be489}
 CONTAINER_NAME=webmoat-container
 NETWORK_NAME=webmoat-net
 TEST_URL=https://example.com/
