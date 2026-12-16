@@ -93,6 +93,7 @@ jobs:
           id1=$(sed -n 's/^IMAGE_ID=//p' "$RUNNER_TEMP/build1.log")
           test -n "$id1"
           echo "FIRST_IMAGE_ID=$id1" >> "$GITHUB_ENV"
+          echo "IMAGE_ID=$id1" >> "$GITHUB_ENV"
 
       - name: P17 built image pins and P18 image metadata
         run: |
