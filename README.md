@@ -17,6 +17,7 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 - [browser runtime note](docs/specsheet/05-browser-runtime.md)
 - [prompt injection defense specification](docs/specsheet/06-prompt-injection-defense.md)
 - [MCP surface specification](docs/specsheet/07-mcp-surface.md)
+- [traffic-integrity hashing specification](docs/specsheet/08-traffic-hashing.md)
 - [prompt injection defense methods](prompt-injection-defense/methods.md)
 - [architecture audit](audit/architecture-audit.md)
 - [future goals](docs/FUTURE-GOALS.md)
