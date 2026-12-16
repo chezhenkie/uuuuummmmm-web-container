@@ -40,13 +40,11 @@ RUN set -eu; . /tmp/build.lock; \
     rm /tmp/pnpm.tgz; \
     test "$(pnpm --version)" = "${PNPM_VERSION}"
 ENV CI=true PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
-# The patch sets the engine launch branch and two settings the
-# build smoke proved on this image: chromium without a
-# host-resolver rule (that rule breaks IP-literal resolution in
-# this build; the empty resolv.conf and the egress proxy context
-# keep local name resolution off), and firefox with its content
-# sandbox off (page creation hangs under the definition cap-drop
-# and no-new-privileges flags while the sandbox is on).
+# The patch sets the engine launch branch and two settings: chromium
+# without a host-resolver rule (that rule breaks IP-literal resolution
+# in this build; the runtime resolv.conf from --dns 127.0.0.1 and the
+# egress proxy context keep local name resolution off), and firefox
+# with its default content sandbox kept on.
 COPY patches/playwright-service.patch /tmp/playwright-service.patch
 RUN set -eu; . /tmp/build.lock; \
     curl -fsSL --connect-timeout 15 --max-time 600 -o /tmp/engine-src.tar.gz "https://github.com/firecrawl/firecrawl/archive/refs/tags/${ENGINE_VERSION}.tar.gz"; \
@@ -156,8 +154,6 @@ RUN chmod +x /usr/local/bin/healthcheck /usr/local/bin/init-proxy-run \
       /etc/s6-overlay/s6-rc.d/entrypoint/finish; \
     mkdir -p /spool/in /spool/out; \
     chown webmoat:webmoat /spool/out; \
-    printf '' > /etc/resolv.conf; \
-    printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' > /etc/hosts; \
     rm -f /tmp/build.lock; \
     rm -rf /var/log/apt; \
     rm -f /var/log/dpkg.log

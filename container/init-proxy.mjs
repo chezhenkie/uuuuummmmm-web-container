@@ -24,8 +24,8 @@ let tag = '';
 try {
   const batch = JSON.parse(readFileSync(BATCH_FILE, 'utf8'));
   if (typeof batch.tag === 'string') tag = batch.tag;
-} catch (err) {
-  console.error(`init-proxy unreadable batch.json: ${err.message}`);
+} catch {
+  console.error('init-proxy unreadable batch.json');
   process.exit(3);
 }
 
