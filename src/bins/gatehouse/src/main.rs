@@ -1,6 +1,6 @@
 //! gatehouse binary: run, status, stop, ensure, reload, cancel, check,
 //! install, remove, mcp (the stdio shim in this binary, not a third
-//! binary), token verbs (Phase 2), and version. gatehouse is a managed
+//! binary), token verbs, and version. gatehouse is a managed
 //! service process and the MCP server: it authenticates clients,
 //! admits and tracks tasks, and forwards directly to webmoat over
 //! loopback in both modes. It never calls the bridge and reads no
@@ -83,7 +83,7 @@ async fn async_main() -> i32 {
         if parsed.config.is_some() || !parsed.positionals.is_empty() || parsed.no_autostart || parsed.dry_run {
             return usage_err();
         }
-        println!("gatehouse 0.1.0");
+        println!("gatehouse {}", env!("CARGO_PKG_VERSION"));
         return 0;
     }
     let (root, config_path) = webstack_core::fsx::resolve_paths(
@@ -231,13 +231,23 @@ fn root_outside_localappdata(root: &Path) -> bool {
     let Ok(local) = std::env::var("LOCALAPPDATA") else {
         return false;
     };
-    !root.display().to_string().to_lowercase().starts_with(&local.to_lowercase())
+    !path_within(root, Path::new(&local))
+}
+
+fn path_within(child: &Path, base: &Path) -> bool {
+    let child_s = child.display().to_string().to_lowercase();
+    let base_s = base.display().to_string().to_lowercase();
+    Path::new(&child_s).starts_with(Path::new(&base_s))
 }
 
 async fn print_status(root: &Path, config_path: &Path) -> i32 {
     let mut resolved = true;
     let mut rows: Vec<String> = Vec::new();
-    rows.push(format!("binary {} 0.1.0", display(&current_exe())));
+    rows.push(format!(
+        "binary {} {}",
+        display(&current_exe()),
+        env!("CARGO_PKG_VERSION")
+    ));
     rows.push(format!("root {}", display(root)));
 
     let cfg: Option<GatehouseConfig> = match load_validated(config_path) {
@@ -287,7 +297,7 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
     let mut snapshot: Option<serde_json::Value> = None;
     match read_endpoint(root) {
         Some(endpoint) => {
-            snapshot = fetch_snapshot(&endpoint, 500).await;
+            snapshot = fetch_snapshot(&root, &endpoint, 500).await;
             if snapshot.is_some() {
                 rows.push(format!(
                     "endpoint {} port={} listening",
@@ -444,6 +454,7 @@ async fn cancel_task(root: &Path, task_id: &str) -> i32 {
         return 3;
     }
     let client = match reqwest::Client::builder()
+        .no_proxy()
         .timeout(std::time::Duration::from_secs(5))
         .build()
     {
@@ -557,7 +568,7 @@ async fn shim_main(root: &Path, config_path: &Path) -> i32 {
             return 3;
         }
     };
-    let client = match reqwest::Client::builder().build() {
+    let client = match reqwest::Client::builder().no_proxy().build() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("FAIL unavailable: {e}");
@@ -1062,4 +1073,30 @@ fn template_config(webmoat_endpoint: &str) -> String {
 #[allow(dead_code)]
 fn _addr(cfg: &GatehouseConfig) -> String {
     host_port(&cfg.mcp.bind, cfg.mcp.port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_within;
+    use std::path::Path;
+
+    #[test]
+    fn path_within_uses_path_component_boundary_and_case() {
+        assert!(path_within(
+            Path::new("/home/user/AppData/Local/gatehouse"),
+            Path::new("/home/user/AppData/Local")
+        ));
+        assert!(path_within(
+            Path::new("/home/user/appdata/local/gatehouse"),
+            Path::new("/home/user/AppData/Local")
+        ));
+        assert!(!path_within(
+            Path::new("/home/user/AppData/Local2"),
+            Path::new("/home/user/AppData/Local")
+        ));
+        assert!(!path_within(
+            Path::new("/home/user/AppData/Local-other/gatehouse"),
+            Path::new("/home/user/AppData/Local")
+        ));
+    }
 }

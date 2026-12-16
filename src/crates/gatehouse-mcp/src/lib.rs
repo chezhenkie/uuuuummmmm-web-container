@@ -16,17 +16,110 @@ use axum::Router;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex, RwLock, Semaphore};
+use tokio::sync::{oneshot, Mutex, RwLock, Semaphore};
 use webstack_core::{now_iso, now_ms, random_hex, Logger};
 
 use gatehouse_tasks::{RecordsFile, ResultCache, TakeOutcome, TaskRecord};
 
 // ---------------------------------------------------------------------
 // Task flow
+
+const EVICTED_TOMBSTONES: usize = 1024;
+const FORWARD_POLL_LOG_INTERVAL_MS: i64 = 60_000;
+
+struct WriterState {
+    next_gen: u64,
+    pending: Option<(u64, PathBuf, RecordsFile)>,
+    worker_active: bool,
+    waiters: Vec<(u64, oneshot::Sender<Result<(), String>>)>,
+}
+
+/// Offloads records serialization and atomic writes to a blocking
+/// worker. Pending snapshots coalesce to the newest one; ordered
+/// generations make every transition await a durable snapshot that
+/// includes its mutation.
+struct RecordsWriter {
+    state: StdMutex<WriterState>,
+}
+
+impl RecordsWriter {
+    fn new() -> Self {
+        Self {
+            state: StdMutex::new(WriterState {
+                next_gen: 0,
+                pending: None,
+                worker_active: false,
+                waiters: Vec::new(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, WriterState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn enqueue(
+        self: &Arc<Self>,
+        snapshot: RecordsFile,
+        path: PathBuf,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        let (tx, rx) = oneshot::channel();
+        let spawn = {
+            let mut state = self.lock();
+            state.next_gen += 1;
+            let gen = state.next_gen;
+            state.pending = Some((gen, path, snapshot));
+            state.waiters.push((gen, tx));
+            if state.worker_active {
+                false
+            } else {
+                state.worker_active = true;
+                true
+            }
+        };
+        if spawn {
+            let writer = self.clone();
+            tokio::spawn(async move { writer.run_worker().await; });
+        }
+        rx
+    }
+
+    async fn run_worker(self: Arc<Self>) {
+        loop {
+            let job = {
+                let mut state = self.lock();
+                match state.pending.take() {
+                    Some(job) => Some(job),
+                    None => {
+                        state.worker_active = false;
+                        None
+                    }
+                }
+            };
+            let Some((gen, path, snapshot)) = job else {
+                return;
+            };
+            let outcome = match tokio::task::spawn_blocking(move || snapshot.save(&path)).await {
+                Ok(result) => result,
+                Err(e) => Err(format!("records save task failed: {e}")),
+            };
+            let mut state = self.lock();
+            let mut remaining = Vec::with_capacity(state.waiters.len());
+            for (waiting_gen, tx) in state.waiters.drain(..) {
+                if waiting_gen <= gen {
+                    let _ = tx.send(outcome.clone());
+                } else {
+                    remaining.push((waiting_gen, tx));
+                }
+            }
+            state.waiters = remaining;
+        }
+    }
+}
 
 /// Task-flow settings the flow reads live, so a reload applies the
 /// `task` and `results` limits without a restart.
@@ -101,6 +194,8 @@ pub struct TaskFlow {
     cfg: RwLock<FlowConfig>,
     records: Arc<RwLock<RecordsFile>>,
     cache: Arc<RwLock<ResultCache>>,
+    writer: Arc<RecordsWriter>,
+    metadata_evicted: StdMutex<VecDeque<(String, String)>>,
     forward: gatehouse_forward::ForwardClient,
     logger: Option<Arc<Logger>>,
     stopping: AtomicBool,
@@ -119,6 +214,8 @@ impl TaskFlow {
             cfg: RwLock::new(cfg),
             records,
             cache: Arc::new(RwLock::new(ResultCache::new())),
+            writer: Arc::new(RecordsWriter::new()),
+            metadata_evicted: StdMutex::new(VecDeque::new()),
             forward,
             logger,
             stopping: AtomicBool::new(false),
@@ -146,15 +243,74 @@ impl TaskFlow {
     /// Persist the in-memory records as they stand (stop flush).
     pub async fn flush_records(&self) {
         let cfg = self.config().await;
-        let records = self.records.read().await;
-        if let Err(e) = records.save(&cfg.records_path) {
-            self.log_warn("records save failed", &e.to_string());
+        let _transition = self.transitions.lock().await;
+        let rx = {
+            let records = self.records.read().await;
+            self.enqueue_save(&records, &cfg.records_path)
+        };
+        drop(_transition);
+        self.await_save(rx).await;
+    }
+
+    fn enqueue_save(
+        &self,
+        records: &RecordsFile,
+        path: &Path,
+    ) -> oneshot::Receiver<Result<(), String>> {
+        self.writer.enqueue(records.clone(), path.to_path_buf())
+    }
+
+    async fn await_save(&self, rx: oneshot::Receiver<Result<(), String>>) {
+        match rx.await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => self.log_warn("records save failed", &e),
+            Err(_) => self.log_warn("records save failed", "records writer stopped"),
+        }
+    }
+
+    fn take_metadata_evicted(&self, task_id: &str, client: &str) -> bool {
+        let mut queue = self
+            .metadata_evicted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = queue
+            .iter()
+            .position(|(id, owner)| id.as_str() == task_id && owner.as_str() == client)
+        {
+            queue.remove(pos);
+            true
+        } else {
+            false
         }
     }
 
     fn log_warn(&self, msg: &str, reason: &str) {
         if let Some(logger) = &self.logger {
             logger.warn(msg, &[("reason", reason.to_string())]);
+        }
+    }
+
+    fn log_poll_failure(&self, reason: &str, suppressed: u64) {
+        if let Some(logger) = &self.logger {
+            logger.warn(
+                "forward get failed",
+                &[
+                    ("reason", reason.to_string()),
+                    ("suppressed", suppressed.to_string()),
+                ],
+            );
+        }
+    }
+
+    fn log_unknown_client(&self, client: &str) {
+        if let Some(logger) = &self.logger {
+            logger.warn(
+                "unknown_client configuration mismatch",
+                &[
+                    ("client", client.to_string()),
+                    ("reason", "unknown_client".to_string()),
+                ],
+            );
         }
     }
 
@@ -175,11 +331,27 @@ impl TaskFlow {
     async fn save_record(&self, record: TaskRecord) {
         let cfg = self.config().await;
         let _transition = self.transitions.lock().await;
-        let mut records = self.records.write().await;
-        records.put(record, cfg.max_records);
-        if let Err(e) = records.save(&cfg.records_path) {
-            self.log_warn("records save failed", &e.to_string());
-        }
+        let rx = {
+            let mut records = self.records.write().await;
+            let evicted = records.put_evicting(record, cfg.max_records);
+            if !evicted.is_empty() {
+                let mut cache = self.cache.write().await;
+                let mut tombstones = self
+                    .metadata_evicted
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                for gone in evicted {
+                    cache.remove(&gone.task_id);
+                    tombstones.push_back((gone.task_id, gone.client));
+                }
+                while tombstones.len() > EVICTED_TOMBSTONES {
+                    tombstones.pop_front();
+                }
+            }
+            self.enqueue_save(&records, &cfg.records_path)
+        };
+        drop(_transition);
+        self.await_save(rx).await;
     }
 
     /// Apply one metadata change and persist it. Returns false when
@@ -192,15 +364,17 @@ impl TaskFlow {
     ) -> bool {
         let cfg = self.config().await;
         let _transition = self.transitions.lock().await;
-        let mut records = self.records.write().await;
-        let Some(record) = records.record_mut(task_id) else {
-            return false;
+        let rx = {
+            let mut records = self.records.write().await;
+            let Some(record) = records.record_mut(task_id) else {
+                return false;
+            };
+            change(record);
+            record.updated_at = now_iso();
+            self.enqueue_save(&records, &cfg.records_path)
         };
-        change(record);
-        record.updated_at = now_iso();
-        if let Err(e) = records.save(&cfg.records_path) {
-            self.log_warn("records save failed", &e.to_string());
-        }
+        drop(_transition);
+        self.await_save(rx).await;
         true
     }
 
@@ -210,20 +384,22 @@ impl TaskFlow {
     async fn mark_active_lost(&self, task_id: &str, reason: &str) -> bool {
         let cfg = self.config().await;
         let _transition = self.transitions.lock().await;
-        let mut records = self.records.write().await;
-        let Some(record) = records.record_mut(task_id) else {
-            return false;
+        let rx = {
+            let mut records = self.records.write().await;
+            let Some(record) = records.record_mut(task_id) else {
+                return false;
+            };
+            if record.state != "queued" && record.state != "running" {
+                return false;
+            }
+            record.state = "lost".to_string();
+            record.outcome = None;
+            record.reason = Some(reason.to_string());
+            record.updated_at = now_iso();
+            self.enqueue_save(&records, &cfg.records_path)
         };
-        if record.state != "queued" && record.state != "running" {
-            return false;
-        }
-        record.state = "lost".to_string();
-        record.outcome = None;
-        record.reason = Some(reason.to_string());
-        record.updated_at = now_iso();
-        if let Err(e) = records.save(&cfg.records_path) {
-            self.log_warn("records save failed", &e.to_string());
-        }
+        drop(_transition);
+        self.await_save(rx).await;
         true
     }
 
@@ -290,11 +466,10 @@ impl TaskFlow {
                 meta.read = true;
                 meta.updated_at = now_iso();
             }
-            if let Err(e) = records.save(&cfg.records_path) {
-                self.log_warn("records save failed", &e.to_string());
-            }
+            let rx = self.enqueue_save(&records, &cfg.records_path);
             drop(records);
             drop(_transition);
+            self.await_save(rx).await;
             self.log_task(task_id, client, "done", &outcome);
             return FinishOutcome::Consumed(record);
         }
@@ -321,11 +496,10 @@ impl TaskFlow {
         for id in &put_outcome.evicted {
             mark_unread_done_lost(&mut records, id, "evicted");
         }
-        if let Err(e) = records.save(&cfg.records_path) {
-            self.log_warn("records save failed", &e.to_string());
-        }
+        let rx = self.enqueue_save(&records, &cfg.records_path);
         drop(records);
         drop(_transition);
+        self.await_save(rx).await;
         self.log_task(task_id, client, "done", &outcome);
         FinishOutcome::Cached
     }
@@ -341,11 +515,16 @@ impl TaskFlow {
         let _transition = self.transitions.lock().await;
         let mut records = self.records.write().await;
         let Some(meta) = records.record(task_id).cloned() else {
-            return ResultStep::Reply(ToolReply::error(
-                "not_found",
-                "task not found",
-                None,
-            ));
+            let reply = if self.take_metadata_evicted(task_id, client) {
+                ToolReply::error(
+                    "lost",
+                    "task record lost",
+                    Some(json!({"reason": "evicted"})),
+                )
+            } else {
+                ToolReply::error("not_found", "task not found", None)
+            };
+            return ResultStep::Reply(reply);
         };
         if meta.client != client {
             return ResultStep::Reply(ToolReply::error(
@@ -364,16 +543,23 @@ impl TaskFlow {
                     entry.read = true;
                     entry.updated_at = now_iso();
                 }
-                if let Err(e) = records.save(&cfg.records_path) {
-                    self.log_warn("records save failed", &e.to_string());
-                }
+                let rx = self.enqueue_save(&records, &cfg.records_path);
+                drop(records);
+                drop(_transition);
+                self.await_save(rx).await;
                 return ResultStep::Reply(ToolReply::Success(record));
             }
             TakeOutcome::Expired => {
                 if mark_unread_done_lost(&mut records, task_id, "retention") {
-                    if let Err(e) = records.save(&cfg.records_path) {
-                        self.log_warn("records save failed", &e.to_string());
-                    }
+                    let rx = self.enqueue_save(&records, &cfg.records_path);
+                    drop(records);
+                    drop(_transition);
+                    self.await_save(rx).await;
+                    return ResultStep::Reply(ToolReply::error(
+                        "lost",
+                        "task record lost",
+                        Some(json!({"reason": "retention"})),
+                    ));
                 }
             }
             TakeOutcome::Miss => {}
@@ -399,10 +585,15 @@ impl TaskFlow {
                 Some(json!({"reason": "consumed"})),
             )),
             "done" => {
-                if mark_unread_done_lost(&mut records, task_id, "evicted") {
-                    if let Err(e) = records.save(&cfg.records_path) {
-                        self.log_warn("records save failed", &e.to_string());
-                    }
+                let rx = if mark_unread_done_lost(&mut records, task_id, "evicted") {
+                    Some(self.enqueue_save(&records, &cfg.records_path))
+                } else {
+                    None
+                };
+                if let Some(rx) = rx {
+                    drop(records);
+                    drop(_transition);
+                    self.await_save(rx).await;
                 }
                 ResultStep::Reply(ToolReply::error(
                     "lost",
@@ -450,6 +641,8 @@ impl TaskFlow {
     }
 
     async fn poll_background(&self, task_id: &str, client: &str, bound_ms: i64) {
+        let mut last_fail_log_ms: Option<i64> = None;
+        let mut suppressed_failures: u64 = 0;
         loop {
             if self.stopping() {
                 return;
@@ -464,10 +657,21 @@ impl TaskFlow {
                     return;
                 }
                 PollState::Running(_) => {}
-                PollState::Retry(e) => self.log_warn("forward get failed", &e),
+                PollState::Retry(e) => {
+                    let now = now_ms();
+                    let due = last_fail_log_ms
+                        .map_or(true, |t| now.saturating_sub(t) >= FORWARD_POLL_LOG_INTERVAL_MS);
+                    if due {
+                        self.log_poll_failure(&e, suppressed_failures);
+                        last_fail_log_ms = Some(now);
+                        suppressed_failures = 0;
+                    } else {
+                        suppressed_failures = suppressed_failures.saturating_add(1);
+                    }
+                }
             }
             if now_ms() >= bound_ms {
-                self.mark_active_lost(task_id, "retention").await;
+                self.mark_active_lost(task_id, "expired").await;
                 return;
             }
             let wait = self.config().await.poll_ms;
@@ -554,6 +758,7 @@ impl TaskFlow {
                         ToolReply::error("host_denied", &message, details)
                     }
                     (403, "unknown_client") => {
+                        self.log_unknown_client(client);
                         self.mark_active_lost(&task_id, "auth").await;
                         ToolReply::error(
                             "internal",
@@ -824,13 +1029,60 @@ struct ClientGate {
     state: Mutex<ClientGateState>,
 }
 
+struct ConnectionLimiterState {
+    limit: usize,
+    active: usize,
+}
+
+struct ConnectionLimiter {
+    state: StdMutex<ConnectionLimiterState>,
+}
+
+struct ConnectionPermit(Arc<ConnectionLimiter>);
+
+impl ConnectionLimiter {
+    fn new(limit: usize) -> Self {
+        Self {
+            state: StdMutex::new(ConnectionLimiterState {
+                limit: limit.max(1),
+                active: 0,
+            }),
+        }
+    }
+
+    fn set_limit(&self, limit: usize) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.limit = limit.max(1);
+    }
+
+    fn try_acquire(self: &Arc<Self>) -> Option<ConnectionPermit> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.active >= state.limit {
+            return None;
+        }
+        state.active += 1;
+        Some(ConnectionPermit(self.clone()))
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active = state.active.saturating_sub(1);
+    }
+}
+
+impl Drop for ConnectionPermit {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
 pub struct McpState {
     pub store: Arc<RwLock<gatehouse_tokens::TokenStore>>,
     pub flow: Arc<TaskFlow>,
     limits: RwLock<Limits>,
-    connections: RwLock<Arc<Semaphore>>,
+    connections: Arc<ConnectionLimiter>,
     gates: Mutex<HashMap<String, Arc<ClientGate>>>,
-    store_path: PathBuf,
+    store_path: RwLock<PathBuf>,
     max_body_bytes: usize,
     bind: String,
 }
@@ -844,23 +1096,37 @@ impl McpState {
         max_body_bytes: usize,
         bind: String,
     ) -> Self {
-        let connections = Arc::new(Semaphore::new(limits.max_connections.max(1)));
         Self {
             store,
             flow,
             limits: RwLock::new(limits),
-            connections: RwLock::new(connections),
+            connections: Arc::new(ConnectionLimiter::new(limits.max_connections.max(1))),
             gates: Mutex::new(HashMap::new()),
-            store_path,
+            store_path: RwLock::new(store_path),
             max_body_bytes,
             bind,
         }
     }
 
     pub async fn update_limits(&self, limits: Limits) {
-        *self.connections.write().await =
-            Arc::new(Semaphore::new(limits.max_connections.max(1)));
-        *self.limits.write().await = limits;
+        let mut current = self.limits.write().await;
+        let connections_changed = current.max_connections != limits.max_connections;
+        *current = limits;
+        if connections_changed {
+            self.connections.set_limit(limits.max_connections.max(1));
+        }
+    }
+
+    /// Swap the shared token store and its flush path together, holding
+    /// the store write lock so a concurrent flush sees one consistent pair.
+    pub async fn update_store(&self, store: gatehouse_tokens::TokenStore, path: PathBuf) {
+        let mut current = self.store.write().await;
+        *current = store;
+        *self.store_path.write().await = path;
+    }
+
+    fn try_acquire_connection(&self) -> Option<ConnectionPermit> {
+        self.connections.try_acquire()
     }
 
     async fn gate_for(&self, client: &str, max_in_flight: usize) -> Arc<ClientGate> {
@@ -903,12 +1169,8 @@ async fn gate(
         *resp.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
         return resp;
     }
-    let connection_permit = {
-        let permits = state.connections.read().await.clone();
-        match permits.try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => return too_many(),
-        }
+    let Some(connection_permit) = state.try_acquire_connection() else {
+        return too_many();
     };
     let _connection_permit = connection_permit;
     let token = req
@@ -978,8 +1240,11 @@ async fn gate(
 }
 
 async fn flush_last_used(state: &Arc<McpState>) {
-    let memory = state.store.read().await.clone();
-    let path = state.store_path.clone();
+    let (memory, path) = {
+        let store = state.store.read().await;
+        let path = state.store_path.read().await.clone();
+        (store.clone(), path)
+    };
     if let Err(e) = gatehouse_tokens::apply_last_used(&path, &memory) {
         state.flow.log_warn("token store flush failed", &e);
     }
@@ -1032,7 +1297,8 @@ impl rmcp::ServerHandler for GatehouseHandler {
             rmcp::model::ServerCapabilities::builder().enable_tools().build(),
         );
         info.protocol_version = rmcp::model::ProtocolVersion::V_2025_06_18;
-        info.server_info = rmcp::model::Implementation::new("gatehouse", "0.1.0");
+        info.server_info =
+            rmcp::model::Implementation::new("gatehouse", env!("CARGO_PKG_VERSION"));
         info
     }
 
@@ -1181,6 +1447,7 @@ mod tests {
         HostDenied,
         Busy,
         UnknownClient,
+        GetFail,
     }
 
     #[derive(Default)]
@@ -1223,6 +1490,9 @@ mod tests {
             };
         }
         if method == "GET" && path.starts_with("/v1/tasks/") {
+            if mode == Mode::GetFail {
+                return (500, json!({"ok": false, "error": {"code": "internal", "message": "boom"}}));
+            }
             let task_id = path.trim_start_matches("/v1/tasks/").to_string();
             let Some(client) = state.clients.get(&task_id) else {
                 return (404, json!({"ok": false, "error": {"code": "not_found", "message": "nope"}}));
@@ -1316,11 +1586,22 @@ mod tests {
         (state, endpoint)
     }
 
-    async fn make_flow(mode: Mode, tag: &str) -> (Arc<TaskFlow>, Arc<Mutex<FakeState>>, PathBuf) {
+    async fn make_flow_inner(
+        mode: Mode,
+        tag: &str,
+        with_logger: bool,
+    ) -> (Arc<TaskFlow>, Arc<Mutex<FakeState>>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("gatehouse-mcp-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (fake, endpoint) = start_fake(mode, &dir).await;
+        let logger = if with_logger {
+            Some(Arc::new(
+                Logger::new(&dir.join("gatehouse.log"), 1_048_576).unwrap(),
+            ))
+        } else {
+            None
+        };
         let cfg = FlowConfig {
             ask_wait_ms: 300,
             poll_ms: 20,
@@ -1338,9 +1619,20 @@ mod tests {
             cfg,
             Arc::new(RwLock::new(RecordsFile::default())),
             gatehouse_forward::ForwardClient::new(endpoint),
-            None,
+            logger,
         ));
         (flow, fake, dir)
+    }
+
+    async fn make_flow(mode: Mode, tag: &str) -> (Arc<TaskFlow>, Arc<Mutex<FakeState>>, PathBuf) {
+        make_flow_inner(mode, tag, false).await
+    }
+
+    async fn make_flow_logged(
+        mode: Mode,
+        tag: &str,
+    ) -> (Arc<TaskFlow>, Arc<Mutex<FakeState>>, PathBuf) {
+        make_flow_inner(mode, tag, true).await
     }
 
     fn ask_args() -> Value {
@@ -1587,6 +1879,8 @@ mod tests {
         assert!(!head.to_ascii_lowercase().contains("mcp-session-id"), "stateless: no session id: {head}");
         assert!(body.contains("\"protocolVersion\":\"2025-03-26\""), "{body}");
         assert!(body.contains("\"name\":\"gatehouse\""), "{body}");
+        let version_field = format!("\"version\":\"{}\"", env!("CARGO_PKG_VERSION"));
+        assert!(body.contains(&version_field), "{body}");
 
         let init_new = r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}"#;
         let (_, _, body) = raw_http(port, "POST", Some(&raw_a), Some(init_new)).await;
@@ -1873,6 +2167,266 @@ mod tests {
             Some("2026-01-04T00:00:00.000Z")
         );
         assert!(final_store.entry_for_client("extra").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn metadata_eviction_drops_cache_and_reports_lost_evicted() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "metaevict").await;
+        let mut cfg = flow.config().await;
+        cfg.max_records = 1;
+        flow.update_config(cfg).await;
+        submit_running(&flow, "task-evict-a").await;
+        let first = flow
+            .finish_record(
+                "task-evict-a",
+                "local",
+                fake_record("local", "task-evict-a", "answered"),
+                false,
+            )
+            .await;
+        assert!(matches!(first, FinishOutcome::Cached));
+        assert!(!flow.cache.read().await.is_empty());
+        submit_running(&flow, "task-evict-b").await;
+        assert!(
+            flow.cache.read().await.is_empty(),
+            "metadata eviction must drop the orphan cached record"
+        );
+        let reply = flow
+            .result("local", &json!({"taskId": "task-evict-a"}))
+            .await;
+        let (code, details) = error_code(&reply);
+        assert_eq!(code, "lost", "{reply:?}");
+        assert_eq!(
+            details.unwrap().get("reason").and_then(Value::as_str),
+            Some("evicted")
+        );
+        let records = flow.records.read().await;
+        assert!(records.record("task-evict-a").is_none());
+        assert!(records.record("task-evict-b").is_some());
+        drop(records);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn poll_background_deadline_marks_expired_not_retention() {
+        let (flow, _fake, dir) = make_flow(Mode::RunningUntilFlip, "expired").await;
+        submit_running(&flow, "task-expire-a").await;
+        flow.spawn_background(
+            "task-expire-a".to_string(),
+            "local".to_string(),
+            now_ms() + 80,
+        );
+        let mut reason = None;
+        for _ in 0..200 {
+            let current = {
+                let records = flow.records.read().await;
+                records
+                    .record("task-expire-a")
+                    .map(|r| (r.state.clone(), r.reason.clone()))
+            };
+            if let Some((state, found)) = current {
+                if state == "lost" {
+                    reason = found;
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(reason.as_deref(), Some("expired"));
+        let reply = flow
+            .result("local", &json!({"taskId": "task-expire-a"}))
+            .await;
+        let (code, details) = error_code(&reply);
+        assert_eq!(code, "lost", "{reply:?}");
+        assert_eq!(
+            details.unwrap().get("reason").and_then(Value::as_str),
+            Some("expired")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn background_poll_failures_are_rate_limited() {
+        let (flow, _fake, dir) = make_flow_logged(Mode::GetFail, "pollrate").await;
+        submit_running(&flow, "task-pollrate").await;
+        flow.spawn_background(
+            "task-pollrate".to_string(),
+            "local".to_string(),
+            now_ms() + 250,
+        );
+        let mut state = None;
+        for _ in 0..200 {
+            state = {
+                let records = flow.records.read().await;
+                records
+                    .record("task-pollrate")
+                    .map(|r| (r.state.clone(), r.reason.clone()))
+            };
+            if matches!(&state, Some((s, _)) if s == "lost") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(state, Some(("lost".to_string(), Some("expired".to_string()))));
+        let log = std::fs::read_to_string(dir.join("gatehouse.log")).unwrap();
+        let failures = log
+            .lines()
+            .filter(|line| line.contains("forward get failed"))
+            .count();
+        assert_eq!(failures, 1, "repeated poll failures must be rate limited: {log}");
+        assert!(log.contains("suppressed=0"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn unknown_client_mismatch_logs_client_id() {
+        let (flow, _fake, dir) = make_flow_logged(Mode::UnknownClient, "unknownlog").await;
+        let reply = flow.ask("ghost", &ask_args()).await;
+        assert_eq!(error_code(&reply).0, "internal");
+        let log = std::fs::read_to_string(dir.join("gatehouse.log")).unwrap();
+        assert!(log.contains("unknown_client configuration mismatch"), "{log}");
+        assert!(log.contains("client=ghost"), "{log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn records_persistence_is_durable_for_sequential_transitions() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "persist").await;
+        for i in 0..8 {
+            let task_id = format!("persist-{i:04}");
+            submit_running(&flow, &task_id).await;
+            let outcome = flow
+                .finish_record(
+                    &task_id,
+                    "local",
+                    fake_record("local", &task_id, "answered"),
+                    true,
+                )
+                .await;
+            assert!(matches!(outcome, FinishOutcome::Consumed(_)));
+        }
+        assert!(flow.update_record("persist-0000", |r| r.cancel_requested = true).await);
+        let path = dir.join("tasks.json");
+        let loaded = RecordsFile::load(&path).expect("durable records snapshot loads");
+        assert_eq!(loaded.records.len(), 8);
+        let first = loaded.record("persist-0000").unwrap();
+        assert_eq!(first.state, "done");
+        assert!(first.read);
+        assert!(first.cancel_requested);
+        flow.flush_records().await;
+        assert!(RecordsFile::load(&path).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reload_store_path_flushes_last_used_to_new_file() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "reloadstore").await;
+        let old_path = dir.join("old-tokens.json");
+        let new_path = dir.join("new-tokens.json");
+        let mut old_store = gatehouse_tokens::TokenStore::default();
+        let (old_raw, _) = old_store
+            .mint_new("local", "test", "2026-01-01T00:00:00.000Z")
+            .unwrap();
+        old_store.save(&old_path).unwrap();
+        let mut new_store = gatehouse_tokens::TokenStore::default();
+        let (new_raw, _) = new_store
+            .mint_new("local", "test", "2026-01-02T00:00:00.000Z")
+            .unwrap();
+        new_store.save(&new_path).unwrap();
+        let state = Arc::new(McpState::new(
+            Arc::new(RwLock::new(old_store)),
+            flow,
+            Limits {
+                max_in_flight_per_client: 4,
+                requests_per_minute_per_client: 10,
+                max_connections: 64,
+            },
+            old_path.clone(),
+            32768,
+            "127.0.0.1".to_string(),
+        ));
+        state.update_store(new_store, new_path.clone()).await;
+        {
+            let mut memory = state.store.write().await;
+            assert!(gatehouse_tokens::verify_token(&memory, &new_raw).is_some());
+            assert!(gatehouse_tokens::verify_token(&memory, &old_raw).is_none());
+            let entry = memory
+                .tokens
+                .iter_mut()
+                .find(|e| e.client == "local")
+                .unwrap();
+            entry.last_used_at = Some("2026-01-03T00:00:00.000Z".to_string());
+        }
+        flush_store_last_used(&state).await;
+        let old_disk = gatehouse_tokens::TokenStore::load(&old_path).unwrap();
+        assert_eq!(
+            old_disk.entry_for_client("local").unwrap().last_used_at,
+            None,
+            "old token file must not be rewritten after reload"
+        );
+        let new_disk = gatehouse_tokens::TokenStore::load(&new_path).unwrap();
+        assert_eq!(
+            new_disk
+                .entry_for_client("local")
+                .unwrap()
+                .last_used_at
+                .as_deref(),
+            Some("2026-01-03T00:00:00.000Z")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn update_limits_keeps_connection_bound_and_ignores_unchanged_limits() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "connlimit").await;
+        let limits = Limits {
+            max_in_flight_per_client: 4,
+            requests_per_minute_per_client: 10,
+            max_connections: 2,
+        };
+        let state = Arc::new(McpState::new(
+            Arc::new(RwLock::new(gatehouse_tokens::TokenStore::default())),
+            flow,
+            limits,
+            dir.join("tokens.json"),
+            32768,
+            "127.0.0.1".to_string(),
+        ));
+        let p1 = state.try_acquire_connection().expect("permit 1");
+        let p2 = state.try_acquire_connection().expect("permit 2");
+        assert!(state.try_acquire_connection().is_none());
+        state.update_limits(limits).await;
+        assert!(
+            state.try_acquire_connection().is_none(),
+            "unchanged limits must not replace the limiter or free held permits"
+        );
+        drop(p1);
+        state
+            .update_limits(Limits {
+                max_connections: 1,
+                ..limits
+            })
+            .await;
+        assert!(
+            state.try_acquire_connection().is_none(),
+            "lowered limit must count the surviving permit"
+        );
+        drop(p2);
+        let p3 = state.try_acquire_connection().expect("permit after drain");
+        assert!(state.try_acquire_connection().is_none());
+        drop(p3);
+        state
+            .update_limits(Limits {
+                max_connections: 3,
+                ..limits
+            })
+            .await;
+        let a = state.try_acquire_connection().expect("raised 1");
+        let b = state.try_acquire_connection().expect("raised 2");
+        let c = state.try_acquire_connection().expect("raised 3");
+        assert!(state.try_acquire_connection().is_none());
+        drop((a, b, c));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

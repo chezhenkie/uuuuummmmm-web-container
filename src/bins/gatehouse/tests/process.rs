@@ -1,4 +1,4 @@
-//! Phase 1 process-form evidence for gatehouse: install with the
+//! Process-form evidence for gatehouse: install with the
 //! managed marker, run to ready in the lock with the MCP listener
 //! bound, second run exits 4, unauthenticated MCP and control calls
 //! are refused, plain status exits 0, stop removes lock and endpoint.
@@ -135,6 +135,13 @@ fn process_form_install_run_status_stop() {
     assert!(status.status.success(), "status must exit 0");
     let text = String::from_utf8_lossy(&status.stdout);
     assert!(text.starts_with("binary "), "status first row: {text}");
+    assert!(
+        text.lines()
+            .next()
+            .unwrap_or("")
+            .ends_with(&format!(" {}", env!("CARGO_PKG_VERSION"))),
+        "status binary row carries package version: {text}"
+    );
     assert!(text.contains("mcp 127.0.0.1:8898 bound"), "status mcp row: {text}");
     assert!(text.contains("\nresult: "), "status result row: {text}");
 
@@ -159,6 +166,17 @@ fn process_form_install_run_status_stop() {
     assert!(!root.join("gatehouse.lock").exists());
     assert!(!root.join("endpoint.json").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn version_cli_matches_package_version() {
+    let output = run_output(Path::new(bin()), &["version"]);
+    assert!(output.status.success(), "version failed: {output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        text.trim(),
+        format!("gatehouse {}", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 #[cfg(unix)]

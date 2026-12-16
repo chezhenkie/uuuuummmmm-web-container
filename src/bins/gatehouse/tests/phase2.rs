@@ -1,4 +1,4 @@
-//! Phase 2 gatehouse evidence: token CLI writes (mint, rotate,
+//! Gatehouse evidence: token CLI writes (mint, rotate,
 //! revoke, list, status), MCP ask and result over rmcp against a
 //! scripted fake webmoat, per-client ownership, the cancel CLI, and
 //! the stdio shim re-reading its token file on every tools/call.
@@ -737,6 +737,12 @@ fn shim_reloads_on_401_errors_and_malformed_lines_stay_alive() {
     let config = minimal_config(&root, port);
     let mut shim = Command::new(bin())
         .args(["mcp", "--config", config.to_str().unwrap()])
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("http_proxy", "http://127.0.0.1:9")
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .env("all_proxy", "http://127.0.0.1:9")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -884,5 +890,130 @@ fn shim_status_and_check_distinguish_unreadable_token_file() {
         .expect("run mcp missing");
     assert_eq!(mcp_missing.status.code(), Some(3), "mcp missing: {mcp_missing:?}");
     assert!(String::from_utf8_lossy(&mcp_missing.stderr).contains("missing"));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+fn raw_control(port: u16, token: &str, route: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect control");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("control read timeout");
+    let body = "{}";
+    let request = format!(
+        "POST {route} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).expect("write control");
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    let status = buf
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("0")
+        .parse()
+        .unwrap_or(0);
+    (status, buf)
+}
+
+#[test]
+fn reload_tokens_file_switch_updates_flush_path() {
+    let base = temp_dir("reloadstore");
+    let root = base.join("gatehouse");
+    std::fs::create_dir_all(&root).unwrap();
+    let probe = TcpListener::bind("127.0.0.1:0").expect("probe bind");
+    let mcp_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let config = root.join("config.json");
+    let endpoint_path = root.join("webmoat-endpoint.json");
+    let render = |tokens_file: &str| {
+        serde_json::json!({
+            "v": 1,
+            "mcp": {"bind": "127.0.0.1", "port": mcp_port},
+            "forward": {"webmoatEndpoint": endpoint_path.to_str().unwrap()},
+            "task": {"askWaitMs": 5000, "pollMs": 100},
+            "tokens": {
+                "file": tokens_file,
+                "shimClient": "local",
+                "shimFile": "tokens/local.token"
+            },
+            "logging": {"file": "gatehouse.log"}
+        })
+    };
+    std::fs::write(&config, serde_json::to_string_pretty(&render("tokens-a.json")).unwrap()).unwrap();
+
+    let make_store = |name: &str| {
+        let path = root.join(name);
+        let mut store = gatehouse_tokens::TokenStore::default();
+        let (raw, _) = store
+            .mint_new("local", "test", "2026-01-01T00:00:00.000Z")
+            .unwrap();
+        store.save(&path).unwrap();
+        raw
+    };
+    let raw_a = make_store("tokens-a.json");
+    let raw_b = make_store("tokens-b.json");
+
+    let mut child = Command::new(bin())
+        .args(["run", "--config", config.to_str().unwrap()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn gatehouse");
+    if !wait_ready(&root.join("gatehouse.lock")) {
+        let _ = child.kill();
+        panic!("gatehouse did not reach ready");
+    }
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let (status, _) = raw_request(mcp_port, Some(&raw_a), ping);
+    assert_eq!(status, 200, "token A must authenticate before reload");
+
+    std::fs::write(&config, serde_json::to_string_pretty(&render("tokens-b.json")).unwrap()).unwrap();
+    let endpoint_text = std::fs::read_to_string(root.join("endpoint.json")).expect("endpoint");
+    let endpoint_value: serde_json::Value = serde_json::from_str(&endpoint_text).unwrap();
+    let control_port = endpoint_value["port"].as_u64().unwrap() as u16;
+    let control_token = endpoint_value["token"].as_str().unwrap().to_string();
+    let (reload_status, reload_body) = raw_control(control_port, &control_token, "/v1/reload");
+    assert_eq!(reload_status, 200, "reload failed: {reload_body}");
+    assert!(reload_body.contains("\"applied\":true"), "{reload_body}");
+
+    let (status_a, _) = raw_request(mcp_port, Some(&raw_a), ping);
+    assert_eq!(status_a, 401, "old token file token must fail after reload");
+    let (status_b, _) = raw_request(mcp_port, Some(&raw_b), ping);
+    assert_eq!(status_b, 200, "new token file token must authenticate after reload");
+
+    let stop = run_output(
+        Path::new(bin()),
+        &["stop", "--config", config.to_str().unwrap()],
+    );
+    assert!(stop.status.success(), "stop: {stop:?}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                panic!("gatehouse did not exit after stop");
+            }
+        }
+    }
+    let old_disk = gatehouse_tokens::TokenStore::load(&root.join("tokens-a.json")).unwrap();
+    assert_eq!(
+        old_disk.entry_for_client("local").unwrap().last_used_at,
+        None,
+        "old token file must not receive last-used stamps after reload"
+    );
+    let new_disk = gatehouse_tokens::TokenStore::load(&root.join("tokens-b.json")).unwrap();
+    assert!(
+        new_disk
+            .entry_for_client("local")
+            .unwrap()
+            .last_used_at
+            .is_some(),
+        "new token file must receive last-used stamps after reload"
+    );
     let _ = std::fs::remove_dir_all(&base);
 }

@@ -67,6 +67,13 @@ impl RecordsFile {
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let text = serde_json::to_string(self)
             .map_err(|e| format!("cannot encode records: {e}"))?;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|e| {
+                    format!("cannot create records directory {}: {e}", parent.display())
+                })?;
+            }
+        }
         write_atomic(path, text.as_bytes())
             .map_err(|e| format!("cannot write records {}: {e}", path.display()))
     }
@@ -101,6 +108,15 @@ impl RecordsFile {
     /// Insert or replace one record, then drop the oldest records by
     /// createdAt until the cap holds. Returns the evicted task ids.
     pub fn put(&mut self, record: TaskRecord, max_records: usize) -> Vec<String> {
+        self.put_evicting(record, max_records)
+            .into_iter()
+            .map(|r| r.task_id)
+            .collect()
+    }
+
+    /// Same as `put`, returning the evicted records so callers can
+    /// clean up cached results and remember their client owner.
+    pub fn put_evicting(&mut self, record: TaskRecord, max_records: usize) -> Vec<TaskRecord> {
         match self.records.iter_mut().find(|r| r.task_id == record.task_id) {
             Some(existing) => *existing = record,
             None => self.records.push(record),
@@ -113,7 +129,7 @@ impl RecordsFile {
                     oldest = i;
                 }
             }
-            evicted.push(self.records.remove(oldest).task_id);
+            evicted.push(self.records.remove(oldest));
         }
         evicted
     }
@@ -184,6 +200,16 @@ impl ResultCache {
     fn drop_entry(&mut self, task_id: &str) {
         self.entries.remove(task_id);
         self.order.retain(|id| id != task_id);
+    }
+
+    /// Remove one entry without consuming it, reporting whether it was present.
+    pub fn remove(&mut self, task_id: &str) -> bool {
+        if self.entries.remove(task_id).is_some() {
+            self.order.retain(|id| id != task_id);
+            true
+        } else {
+            false
+        }
     }
 
     fn purge_expired(&mut self, now_ms: i64, retention_ms: i64) -> Vec<String> {
@@ -315,6 +341,37 @@ mod tests {
         assert!(file.put(replaced, 2).is_empty());
         assert_eq!(file.records.len(), 2);
         assert_eq!(file.record("b").unwrap().created_at, "2026-01-01T03:00:00.000Z");
+    }
+
+    #[test]
+    fn save_creates_missing_parent_directory() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "gh-tasks-parent-{}-{nanos}",
+            std::process::id()
+        ));
+        let path = dir.join("nested").join("deeper").join("tasks.json");
+        let mut file = RecordsFile::default();
+        file.records.push(record("done", true));
+        file.save(&path).expect("first save creates parent directories");
+        assert!(path.is_file());
+        let loaded = RecordsFile::load(&path).unwrap();
+        assert_eq!(loaded.records.len(), 1);
+        assert_eq!(loaded.record("t1").unwrap().state, "done");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_remove_drops_entry_without_reading() {
+        let mut cache = ResultCache::new();
+        cache.put("t1", serde_json::json!({"v": 1}), 1_000, 4, 10_000);
+        assert!(cache.remove("t1"));
+        assert!(!cache.remove("t1"));
+        assert!(cache.is_empty());
+        assert_eq!(cache.take("t1", 1_000, 10_000), TakeOutcome::Miss);
     }
 
     #[test]

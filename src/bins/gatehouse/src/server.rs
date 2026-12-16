@@ -372,9 +372,10 @@ async fn handle_reload(
             ));
         }
     }
-    match gatehouse_tokens::TokenStore::load(&new_cfg.tokens_abs(&state.root)) {
+    let new_store_path = new_cfg.tokens_abs(&state.root);
+    match gatehouse_tokens::TokenStore::load(&new_store_path) {
         Ok(store) => {
-            *state.store.write().await = store;
+            state.mcp.update_store(store, new_store_path).await;
         }
         Err(e) => {
             return Ok(json_err(

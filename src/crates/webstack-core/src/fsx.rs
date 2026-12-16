@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Write through a temp sibling and rename, so a reader never sees half a
-/// body. On Unix the file is created owner-only (0600).
+/// body. On Unix the file is created owner-only (0600). A temp name
+/// collision reports the open error and leaves the existing path alone.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path
         .file_name()
@@ -17,25 +18,44 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp_name = format!("{name}.tmp-{}-{n}", std::process::id());
     let tmp = path.with_file_name(tmp_name);
-    let result = (|| {
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut file = opts.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.flush()?;
-        drop(file);
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
-    result
+    let mut file = opts.open(&tmp)?;
+    let write_result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    sync_parent_dir(path);
+    Ok(())
 }
+
+#[cfg(unix)]
+fn sync_parent_dir(path: &Path) {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    if let Ok(dir) = std::fs::File::open(parent) {
+        let _ = dir.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_parent_dir(_path: &Path) {}
 
 /// Absolute form of `path`, resolved against the current directory when
 /// relative, without requiring the path to exist.
@@ -169,11 +189,46 @@ pub fn count_residue(root: &Path) -> usize {
 }
 
 pub fn last_log_line(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .last()
-        .map(|l| l.to_string())
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len == 0 {
+        return None;
+    }
+    let mut pos = len;
+    let mut reversed: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while pos > 0 {
+        let take = pos.min(chunk.len() as u64) as usize;
+        pos -= take as u64;
+        file.seek(SeekFrom::Start(pos)).ok()?;
+        file.read_exact(&mut chunk[..take]).ok()?;
+        for &b in chunk[..take].iter().rev() {
+            if b == b'\n' {
+                if let Some(line) = finish_log_line(&mut reversed)? {
+                    return Some(line);
+                }
+            } else {
+                reversed.push(b);
+            }
+        }
+    }
+    finish_log_line(&mut reversed)?
+}
+
+fn finish_log_line(reversed: &mut Vec<u8>) -> Option<Option<String>> {
+    if reversed.is_empty() {
+        return Some(None);
+    }
+    reversed.reverse();
+    let bytes = std::mem::take(reversed);
+    let text = String::from_utf8(bytes).ok()?;
+    let text = text.strip_suffix('\r').unwrap_or(&text);
+    if text.trim().is_empty() {
+        Some(None)
+    } else {
+        Some(Some(text.to_string()))
+    }
 }
 
 pub fn display(path: &Path) -> String {
@@ -210,5 +265,83 @@ mod tests {
         );
         assert!(root.is_absolute());
         assert_eq!(root, cwd);
+    }
+
+    static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("fsx-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn write_atomic_writes_replaces_and_leaves_no_temp() {
+        let _lock = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("atomic");
+        let target = dir.join("data.json");
+        write_atomic(&target, b"one").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"one");
+        write_atomic(&target, b"two").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"two");
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["data.json".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_atomic_collision_preserves_existing_temp_path() {
+        let _lock = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = temp_dir("collision");
+        let target = dir.join("data.json");
+        let next = TEMP_COUNTER.load(Ordering::Relaxed);
+        let occupied = dir.join(format!(
+            "data.json.tmp-{}-{next}",
+            std::process::id()
+        ));
+        std::fs::write(&occupied, b"keep me").unwrap();
+        let err = write_atomic(&target, b"new body").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"keep me");
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn last_log_line_reads_tail_across_chunk_and_crlf() {
+        let dir = temp_dir("lastlog");
+        let path = dir.join("app.log");
+        let mut text = String::new();
+        text.push_str(&"a".repeat(10_000));
+        text.push_str("\nsecond\n");
+        text.push_str(&"b".repeat(5_000));
+        text.push_str("\nlast line\r\n\r\n");
+        std::fs::write(&path, &text).unwrap();
+        assert_eq!(last_log_line(&path).as_deref(), Some("last line"));
+
+        std::fs::write(&path, "only line").unwrap();
+        assert_eq!(last_log_line(&path).as_deref(), Some("only line"));
+
+        let long_line = "c".repeat(5_000);
+        std::fs::write(&path, format!("head\n{long_line}\n")).unwrap();
+        assert_eq!(last_log_line(&path).as_deref(), Some(long_line.as_str()));
+
+        std::fs::write(&path, "first\n   \n\n").unwrap();
+        assert_eq!(last_log_line(&path).as_deref(), Some("first"));
+
+        std::fs::write(&path, " \n\t\n").unwrap();
+        assert_eq!(last_log_line(&path), None);
+        std::fs::write(&path, "").unwrap();
+        assert_eq!(last_log_line(&path), None);
+        assert_eq!(last_log_line(&dir.join("missing.log")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -87,11 +87,19 @@ struct Reply {
 #[derive(Debug, Clone)]
 pub struct ForwardClient {
     endpoint_path: PathBuf,
+    client: reqwest::Client,
 }
 
 impl ForwardClient {
     pub fn new(endpoint_path: PathBuf) -> Self {
-        Self { endpoint_path }
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("build forward client");
+        Self {
+            endpoint_path,
+            client,
+        }
     }
 
     pub fn endpoint_path(&self) -> &Path {
@@ -197,10 +205,6 @@ impl ForwardClient {
         body: Option<Value>,
         timeout_ms: u64,
     ) -> Result<Reply, String> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_millis(timeout_ms))
-            .build()
-            .map_err(|e| e.to_string())?;
         let mut last_err = String::new();
         for _attempt in 0..2 {
             let Some((_pid, port)) = read_webmoat_target(&self.endpoint_path) else {
@@ -209,8 +213,8 @@ impl ForwardClient {
             };
             let url = format!("http://127.0.0.1:{port}{route}");
             let request = match method {
-                "POST" => client.post(&url),
-                _ => client.get(&url),
+                "POST" => self.client.post(&url),
+                _ => self.client.get(&url),
             };
             let request = match &body {
                 Some(b) => {
@@ -223,6 +227,7 @@ impl ForwardClient {
                 }
                 None => request,
             };
+            let request = request.timeout(Duration::from_millis(timeout_ms));
             match request.send().await {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
@@ -385,7 +390,9 @@ fn check_url(url: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::VecDeque;
     use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     fn record(client: &str, task_id: &str) -> Value {
@@ -566,6 +573,188 @@ mod tests {
             client.get("task-1", "local").await,
             GetOutcome::Transport(_)
         ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl EnvGuard {
+        fn bogus_proxy(proxy_url: &str) -> Self {
+            let keys = [
+                "HTTP_PROXY",
+                "http_proxy",
+                "HTTPS_PROXY",
+                "https_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+                "NO_PROXY",
+                "no_proxy",
+            ];
+            let mut saved = Vec::with_capacity(keys.len());
+            for key in keys {
+                saved.push((key, std::env::var_os(key)));
+            }
+            let saved_guard = Self(saved);
+            for key in [
+                "HTTP_PROXY",
+                "http_proxy",
+                "HTTPS_PROXY",
+                "https_proxy",
+                "ALL_PROXY",
+                "all_proxy",
+            ] {
+                std::env::set_var(key, proxy_url);
+            }
+            std::env::remove_var("NO_PROXY");
+            std::env::remove_var("no_proxy");
+            saved_guard
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (key, value) in self.0.drain(..) {
+                match value {
+                    Some(v) => std::env::set_var(key, v),
+                    None => std::env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    fn read_keepalive_request(stream: &mut std::net::TcpStream) -> Option<String> {
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..pos]).into_owned();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .map(|v| v.trim().parse().unwrap_or(0))
+                    })
+                    .unwrap_or(0);
+                while buf.len() < pos + 4 + len {
+                    let n = stream.read(&mut chunk).ok()?;
+                    if n == 0 {
+                        return None;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                return Some(head);
+            }
+            let n = stream.read(&mut chunk).ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+    }
+
+    fn keepalive_server(
+        replies: Vec<(u16, Value)>,
+    ) -> (u16, Arc<AtomicUsize>, Arc<Mutex<Vec<String>>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let replies = Arc::new(Mutex::new(replies.into_iter().collect::<VecDeque<_>>()));
+        let connections_thread = connections.clone();
+        let seen_thread = seen.clone();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                connections_thread.fetch_add(1, Ordering::SeqCst);
+                let replies = replies.clone();
+                let seen = seen_thread.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    loop {
+                        let Some(head) = read_keepalive_request(&mut stream) else {
+                            break;
+                        };
+                        seen.lock().unwrap().push(head);
+                        let reply = replies.lock().unwrap().pop_front();
+                        let Some((status, body)) = reply else {
+                            break;
+                        };
+                        let text = body.to_string();
+                        let keep = !replies.lock().unwrap().is_empty();
+                        let connection = if keep { "keep-alive" } else { "close" };
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {connection}\r\n\r\n{text}",
+                            text.len()
+                        );
+                        let _ = stream.flush();
+                        if !keep {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (port, connections, seen)
+    }
+
+    #[tokio::test]
+    async fn shared_client_reuses_loopback_connection() {
+        let dir = std::env::temp_dir().join(format!("gh-forward-reuse-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let running = json!({"ok": true, "data": {"taskId": "task-1", "state": "running", "record": null}});
+        let (port, connections, seen) = keepalive_server(vec![(200, running.clone()), (200, running)]);
+        let client = ForwardClient::new(endpoint_file(&dir, port));
+        assert_eq!(
+            client.get("task-1", "local").await,
+            GetOutcome::Running { state: "running".to_string() }
+        );
+        assert_eq!(
+            client.get("task-1", "local").await,
+            GetOutcome::Running { state: "running".to_string() }
+        );
+        assert_eq!(seen.lock().unwrap().len(), 2, "two requests must reach webmoat");
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            1,
+            "shared forward client must reuse one keep-alive connection"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn forward_bypasses_bogus_proxy_for_loopback() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_port = proxy.local_addr().unwrap().port();
+        let proxy_hits = Arc::new(AtomicUsize::new(0));
+        let hits_thread = proxy_hits.clone();
+        std::thread::spawn(move || {
+            for mut stream in proxy.incoming().flatten() {
+                hits_thread.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let proxy_url = format!("http://127.0.0.1:{proxy_port}");
+        let _guard = EnvGuard::bogus_proxy(&proxy_url);
+        let dir = std::env::temp_dir().join(format!("gh-forward-proxy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let running = json!({"ok": true, "data": {"taskId": "task-1", "state": "running", "record": null}});
+        let (port, _seen) = scripted_server(vec![(200, running, Carrier::Absent)]);
+        let client = ForwardClient::new(endpoint_file(&dir, port));
+        assert_eq!(
+            client.get("task-1", "local").await,
+            GetOutcome::Running { state: "running".to_string() }
+        );
+        assert_eq!(
+            proxy_hits.load(Ordering::SeqCst),
+            0,
+            "loopback forward request must not use HTTP_PROXY or ALL_PROXY"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

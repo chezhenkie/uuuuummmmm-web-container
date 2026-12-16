@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::fmt;
 
 /// `{"ok":true,"data":{...}}` success envelope.
 #[derive(Debug, Clone, Serialize)]
@@ -74,13 +75,25 @@ impl Default for LockBody {
 }
 
 /// Control endpoint body: pid, port, per-process token, started.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct EndpointBody {
     pub v: u32,
     pub pid: u32,
     pub port: u16,
     pub token: String,
     pub started: String,
+}
+
+impl fmt::Debug for EndpointBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EndpointBody")
+            .field("v", &self.v)
+            .field("pid", &self.pid)
+            .field("port", &self.port)
+            .field("token", &"<redacted>")
+            .field("started", &self.started)
+            .finish()
+    }
 }
 
 #[cfg(test)]
@@ -114,5 +127,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(body.phase, "starting");
+    }
+
+    #[test]
+    fn endpoint_debug_redacts_token() {
+        let body = EndpointBody {
+            v: 1,
+            pid: 42,
+            port: 51234,
+            token: "super-secret-control-token".to_string(),
+            started: "2026-01-01T00:00:00.000Z".to_string(),
+        };
+        let rendered = format!("{body:?}");
+        assert!(!rendered.contains("super-secret-control-token"), "{rendered}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(rendered.contains("51234"), "{rendered}");
     }
 }

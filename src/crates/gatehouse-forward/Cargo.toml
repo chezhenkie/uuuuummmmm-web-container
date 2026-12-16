@@ -3,7 +3,7 @@ name = "gatehouse-forward"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "gatehouse forward client to webmoat over loopback (phase 2 task flow)"
+description = "gatehouse forward client to webmoat over loopback"
 
 [dependencies]
 tokio = { workspace = true }
