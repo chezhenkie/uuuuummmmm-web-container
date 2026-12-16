@@ -5,7 +5,7 @@ Status: design specification. The gatehouse MCP surface is built (spec 03 sectio
 ## 1. The surface in one view
 
 - Transport: MCP Streamable HTTP, POST `/mcp` on the fixed `mcp.bind` and `mcp.port`, stateless JSON responses, one JSON-RPC object per request (spec 03 section 6).
-- Local client: the `gatehouse mcp` stdio shim proxies newline-delimited JSON-RPC to the same listener and re-reads the config and `tokens/local.token` on every `tools/call` (spec 03 section 11). The raw token stays in that file, so the agent host never carries it in its own configuration.
+- Local client: the `gatehouse mcp` stdio shim proxies newline-delimited JSON-RPC to the same listener and re-reads the config and `tokens/local.token` on every request (spec 03 section 11). The raw token stays in that file, so the agent host never carries it in its own configuration.
 - Authentication: `Authorization: Bearer <token>` on every HTTP POST, mapped to one client id. A missing, unknown or revoked token is 401 with no detail.
 - Tools: `ask` and `result`, one schema each (spec 03 section 6). `ask` takes a query, one to five URLs in the advertised schema (query at most 2000 characters; runtime acceptance follows the operator config caps, spec 03 section 4) and an optional engine; `result` takes a task id.
 - Identity: `initialize` returns `serverInfo` `{"name":"gatehouse","version":"0.1.0"}`, `capabilities: {"tools":{}}`, supports protocol versions up to 2025-06-18, and sets no `instructions` field.

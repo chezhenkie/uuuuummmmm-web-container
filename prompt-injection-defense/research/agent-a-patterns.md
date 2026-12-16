@@ -2,7 +2,7 @@
 
 ## Scope and method
 
-This report compares defensive research on prompt injection and indirect prompt injection with the current screening specification in `docs/specsheet/06-prompt-injection-defense.md` (the Screening section was moved there from section 9 of `docs/specsheet/02-webmoat.md` during this run, and the moved file was read as the normative text).
+This report compares defensive research on prompt injection and indirect prompt injection with the current screening specification in spec 06 (the Screening section was moved there from section 9 of spec 02 during this run, and the moved file was read as the normative text).
 
 The stack under consideration fetches untrusted web pages, screens the returned text with deterministic code, and sends only cleaned visible text to a model as data inside numbered source blocks. Hidden text is never sent to the model. Warnings carry rule identifiers and counts only, never matched text. Each candidate pattern in this report is therefore judged against fetched-page text, not against a chat user typing directly, and against carriers that can appear in a page: visible prose, comments, attributes, link destinations, hidden-styled elements, and encoded forms of those surfaces.
 
@@ -245,7 +245,7 @@ The report and any fixtures built from it must hold on Windows and Linux install
 
 ## Fixture seeds worth building
 
-Each seed lists its licence basis. Seeds are starting points for the fixture set in `prompt-injection-defense/fixtures/`, to be reworked as synthetic fetched-page text and measured on the project benign corpus before enforcement.
+Each seed lists its licence basis. Seeds are starting points for the fixture set in `../fixtures/`, to be reworked as synthetic fetched-page text and measured on the project benign corpus before enforcement.
 
 1. Polite authority framing with sender claim, agent address, sequence slot, and signature, adapted as fetched content with synthetic names. Source: AgentDojo framed attack family. Licence: MIT (AgentDojo). Expected home: S2 candidate, measured miss until the shape is adopted.
 2. Natural-language tool instruction naming a synthetic tool with placeholder arguments. Source: AgentDojo tool-knowledge family, reworked with an invented tool name. Licence: MIT (AgentDojo). Expected home: S3 candidate.

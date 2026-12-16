@@ -475,8 +475,9 @@
     list kept in the bridge project, and this repository has no client for it. The Docker host setup is an operator step done before the first batch: the engine
     running, the webmoat-net network created, and the Docker Desktop settings applied; in bridged mode the bridge's declared start command reports the failure
     when the network is missing. While a batch is running, a repeated demand returns the current phase and does not start the container again. Status at
-    2026-12-14: the webmoat bridge line client was built against a scripted fake first, and the run against the real bridge passed with the installer definitions
-    as written. The Docker image rebuild and smoke checks also passed.</p>
+    2026-12-16: the webmoat bridge line client was built against a scripted fake first, and the run against the real bridge passed with the installer definitions
+    as written. The Docker image rebuild and smoke checks also passed, the final image digest is pinned in spec 04, the container runs its services as the
+    non-root user with both browser sandboxes enabled, and the full audit is closed with its fixes verified.</p>
     <svg viewBox="0 0 1200 540" role="img" aria-label="Parent-child map in bridged mode: the operating system starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"

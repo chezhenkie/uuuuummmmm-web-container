@@ -19,7 +19,7 @@ Reproducibility removals in the Containerfile, each proven by a two-build digest
 `patches/playwright-service.patch` patches Firecrawl's `apps/playwright-service-ts` at the launch call and in the scrape response:
 
 - `BROWSER=chromium` launches `CHROMIUM_PATH` (ungoogled Chromium); `BROWSER=firefox` launches Playwright's Firefox. Both browsers keep their sandboxes enabled; the entrypoint, init-proxy and both Playwright services run as the dedicated non-root user `webmoat` (uid 10001), with the s6-overlay init and supervisor staying root to drop privileges.
-- Chromium keeps `--disable-features=DnsOverHttps` and carries no host-resolver rule: that rule breaks IP-literal resolution in the pinned Chromium build, and the empty `resolv.conf` plus the proxy context keep local name resolution off.
+- Chromium keeps `--disable-features=DnsOverHttps` and carries no host-resolver rule: that rule breaks IP-literal resolution in the pinned Chromium build, and the runtime `resolv.conf` listing `127.0.0.1` (from `--dns 127.0.0.1`; the image carries no resolver config) plus the proxy context keep local name resolution off.
 - Scrape responses gain `finalUrl` and the error message, which the direct service does not return and the entrypoint mapping needs.
 - The service registers a SIGTERM shutdown beside its SIGINT one (close the browser with a 2 s bound, then exit); both Playwright s6 services also carry a 5000 ms `timeout-down`, so the end marker exits the container with code 0 promptly.
 
@@ -31,4 +31,4 @@ The container smoke lives in [e2e-smoke-tests](../e2e-smoke-tests/README.md) and
 
 ## Runtime notes
 
-The image sets no memory limit: the container definition carries `--memory` from webmoat config `container.memoryMiB` at every install. At the Phase 3 measurement the container used 578293760 bytes current and 632532992 bytes peak since start over both-engine test scrapes, against the 4096 MiB installer template value. The Docker container smoke printed 1.207GiB usage after both-engine scrapes. The image ships an empty `/etc/resolv.conf`; the definition dns setting (`--dns 127.0.0.1`) keeps host nameservers out at runtime.
+The image sets no memory limit: the container definition carries `--memory` from webmoat config `container.memoryMiB` at every install. At the Phase 3 measurement the container used 578293760 bytes current and 632532992 bytes peak since start over both-engine test scrapes, against the 4096 MiB installer template value. The Docker container smoke printed 1.207GiB usage after both-engine scrapes. The image carries no resolver config; the definition dns setting (`--dns 127.0.0.1`) makes the runtime `/etc/resolv.conf` list `127.0.0.1` and keeps host nameservers out.

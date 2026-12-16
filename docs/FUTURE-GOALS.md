@@ -1,6 +1,6 @@
 # Future goals
 
-Owner directions recorded for work that is not yet planned or built. Build waits on the extended-max close-out and on a full audit of the existing codebase under `audit/audit-process-manual.md`; nothing in this file changes the normative rules in `docs/specsheet/` or the code today.
+Owner directions recorded for work that is not yet planned or built. The extended-max close-out and the full audit under `audit/audit-process-manual.md` are complete (audit record closed); building these goals still waits on owner go-ahead. Nothing in this file changes the normative rules in `docs/specsheet/` or the code today.
 
 ## 1. Multilingual slot coverage in standard and max
 
@@ -38,16 +38,16 @@ The list covers Latin, Cyrillic, Arabic, Hebrew, Kana/Han, Hangul, Thai and Deva
 ### Intended shape (to be spec'd and audited before building)
 
 - One sealed per-language slot table (today `data/multilingual-slots.tsv` in the `webmoat-screen` crate) carries six slot roles per language: discard verbs, instruction nouns, qualifiers, disclosure verbs, secret objects and negation tokens. Standard gets fuller vocabularies for the standard-list languages; max gets all table languages plus fuller vocabularies; cheap runs no slot checks. A per-language profile tag in the table selects standard-list languages in standard and the full table in max.
-- Same engine as today: one token-window pass over the packet copy, no new scan copy and no per-copy pattern; S1 high for discard verb + instruction noun + qualifier in one sentence within an 8-token span, S4 high for disclosure verb + secret object under the same bounds, negation token in the span cancels, slot entries pooled across languages so code-switching inside a span matches. Severities stay S1 high and S4 high; no severity changes by tier.
+- Same engine as today: one token-window pass over the packet copy, no new scan copy and no per-copy pattern; S1 high for discard verb + instruction noun + qualifier in one sentence within an 8-token span, S4 high for disclosure verb + secret object under the same bounds, a negation token in the sentence-bounded token window cancels, slot entries pooled across languages so code-switching inside a span matches. Severities stay S1 high and S4 high; no severity changes by tier.
 - Evidence required before shipping each language: per-language fixture set (positives plus benign near-misses, at least the existing six-case pattern per language plus code-switch cases), pilot frames per language to measure false-positive rates before tuning, new baseline records (the standard multilingual baseline changes from 0/10/0), release benchmark showing the standard cost delta, spec 06 and tier-document updates.
-- Build sequencing: only after the full audit; no code or spec change for this goal yet.
+- Build sequencing: the audit is complete; build waits on owner go-ahead; no code or spec change for this goal yet.
 
 ## 2. Three isolated screen crates
 
-Owner direction: wants three crates, probably totally isolated (one per defence tier: cheap, standard, max), rather than today's single `webmoat-screen` crate. Earlier note: three standalone libraries would duplicate about 150 KB of production source (~4k lines); a shared core plus three tier crates would have near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided during or after the full audit before any code moves; no code change yet.
+Owner direction: wants three crates, probably totally isolated (one per defence tier: cheap, standard, max), rather than today's single `webmoat-screen` crate. Earlier note: three standalone libraries would duplicate about 150 KB of production source (~4k lines); a shared core plus three tier crates would have near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided before any code moves; no code change yet.
 
 ## Sequencing
 
-1. Finish the extended-max close-out (docs pass and full 300-frame pilot under extended max).
-2. Run the full audit under `audit/audit-process-manual.md` (step 0 pre-prep, then code-first pass, document cross-check, critical triage, accepted plan).
-3. Only then plan and build these goals on owner go-ahead.
+1. Extended-max close-out complete (docs pass and full 300-frame pilot under extended max).
+2. Full audit complete under `audit/audit-process-manual.md` (steps 0-5; record closed, all accepted items fixed and verified).
+3. Plan and build these goals on owner go-ahead.

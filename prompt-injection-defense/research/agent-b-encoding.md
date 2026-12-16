@@ -1,11 +1,11 @@
 # Encoding, Unicode and Structural Hiding Research
 
-This report gathers defensive evidence for the deterministic screen in `docs/specsheet/06-prompt-injection-defense.md`.
+This report gathers defensive evidence for the deterministic screen in spec 06.
 The evidence covers encoded text that must be decoded and rescanned, derived scan copies built from visible text, markup and link surfaces that carry text outside the visible prose, and tiered Unicode handling that removes some characters, folds others for scanning, warns only when unusual characters coincide with instruction-shaped language, and leaves legitimate sequences alone.
 The report uses defensive sources only and it paraphrases them.
 Payload fragments in the report are short, synthetic, or limited to pattern slot names that the specification already publishes.
 No source text is reproduced at length and no real secret, credential, token, private address, or private machine path appears in the report.
-All paths in the report are repository-relative paths written with forward slashes, and all platform statements are written to hold on Windows and Linux installs or they state the difference explicitly.
+Paths in the report are written with forward slashes, and all platform statements are written to hold on Windows and Linux installs or they state the difference explicitly.
 
 The current specification already contains the main shape that the evidence supports.
 The specification decodes bounded candidates for inspection only, it scans several derived copies without forwarding those copies, it separates hidden carriers from visible text, it analyzes links in code, and it refuses to treat the mere presence of unusual characters as a finding.
