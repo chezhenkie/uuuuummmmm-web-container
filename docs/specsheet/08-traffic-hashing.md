@@ -1,23 +1,25 @@
 # 08-traffic-hashing.md - traffic-integrity hashing
 
-Status: design specification. Hashing is built on the loopback hop between gatehouse and webmoat (`bodyHash` head fields, library `webstack-hash`, commit 5a88857). This part is the normative home for body-byte hashing: algorithm and value shape, loopback carriers, error shape, library API, pinned vectors and the bridge decisions still open. `02-webmoat.md` section 13 keeps the bridge contract and lifecycle and points here for hashing; `03-gatehouse.md` section 7 keeps the task flow and forward client and points here for the hash carrier on it.
+Status: design specification. Hashing is built on the loopback hop between gatehouse and webmoat (`bodyHash` head fields, library `webstack-hash`, commit 5a88857). This part is the normative home for body-byte hashing: algorithm and value shape, loopback carriers, error shape, library API, pinned vectors, and the shared pin decisions applied here. `02-webmoat.md` section 13 keeps the bridge contract and lifecycle and points here for hashing; `03-gatehouse.md` section 7 keeps the task flow and forward client and points here for the hash carrier on it.
 This part covers only the shared value pin and what gatehouse and webmoat ship on the loopback hop. The shared pin (`bodyHash`, BLAKE3, value shape, opt-in by presence with absent accepted in v1) is settled in `foton-api-bridge-proj/docs/specsheet/11-traffic-hashing.md`; carriers of other surfaces are not specified here.
 
 ## 1. Scope and place in the chain
 
-- Chain: agent to gatehouse over MCP, gatehouse directly to webmoat over loopback, webmoat to the container. Hashing covers the loopback hop: the `POST /v1/tasks` task submit request body from gatehouse to webmoat and the `GET /v1/tasks/{id}` task state reply body from webmoat to gatehouse.
+- Chain: agent to gatehouse over MCP, gatehouse directly to webmoat over loopback, webmoat to the container. Version 1 carries one hash per transfer, `bodyHash`. On the loopback hop this project's built carrier covers the `POST /v1/tasks` task submit request body from gatehouse to webmoat and the `GET /v1/tasks/{id}` task state reply body from webmoat to gatehouse. The bridge neither reads nor writes this loopback carrier; spool and task content stay outside it.
 - The spool read and write loops, the egress copy loop, the container side, the model call, the control endpoints and the bridge line carry no hash field. The container is untrusted: a hash arriving from inside the container is untrusted data and is never trusted. Any spool manifest is produced and verified inside webmoat outside the container. The egress listener has no verifying peer on the public internet, so hashing tunnel bytes there is telemetry only and never a forwarding gate. The batch password value is a per-batch selector and proxy password, not a hash key.
-- Hashing runs inside each binary as a linked library (`webstack-hash`), never as a separate hasher process. The library holds no key and persists no digest.
+- Hashing runs inside each binary as a linked library (`webstack-hash`), never as a separate hasher process, daemon, sidecar or external command. The library holds no key and persists no digest.
 - No shared code: the algorithm comes from the upstream `blake3` crate; `webstack-hash` is workspace-local to this repository.
 
 ## 2. Algorithm and value
 
-- Algorithm: unkeyed BLAKE3 (upstream `blake3` crate 1.8.9, pinned in the workspace).
+- Algorithm: unkeyed BLAKE3 in version 1 (upstream `blake3` crate 1.8.9, pinned in the workspace); keying per hop is parked (section 7).
 - Field name: `bodyHash`, one spelling.
-- Value shape: `blake3:` followed by 64 lowercase hex characters; no other shape is valid.
-- Bytes covered: the exact bytes of the body as transferred. Hash after decoding, over those exact bytes, never over escaped JSON text and never after re-serialization.
+- Value shape: `<algorithm>:<hex>`, where the tag names the algorithm and the hex is the fingerprint of the exact bytes it covers. For BLAKE3 the value is `blake3:` followed by 64 lowercase hex characters (the 32-byte digest); a later algorithm takes its own tag in the same shape, and the tag is part of the value, never inferred. No other shape is valid.
+- Bytes covered: the exact bytes of the body as transferred. Hash after decoding, over those exact bytes, never over escaped JSON text and never after re-serialization. There is no canonical form: the bytes hashed are the bytes on the line, after decoding the transport and before parsing the body.
+- Sender and receiver: the sender computes `bodyHash` over the exact bytes it writes when it opts in; the receiver verifies it over the exact bytes it reads before it parses, forwards, delivers or queues the body. A proxy that forwards a segment unchanged carries the received bytes on, so the hash still covers them; a proxy that transforms the payload verifies the received segment, then computes a new hash over the transformed segment it sends, and the old hash stays with the old segment record and is not carried across the transform.
 - Opt-in by presence. Absent is accepted in v1. A present but wrong or malformed value fails closed.
-- Unkeyed hashing detects corruption, truncation and wrong-body delivery, not a hand that alters bytes and recomputes the digest; endpoint checks stay the authentication.
+- Version 1 is per transfer. The carried content hash that earlier drafts described is out of scope, is not `bodyHash`, and needs its own name if it returns.
+- Unkeyed hashing detects corruption, truncation and wrong-body delivery, not a hand that alters bytes and recomputes the digest; it is not authentication or a keyed MAC, and access control stays where it is.
 
 ## 3. Loopback carrier
 
@@ -26,7 +28,7 @@ This part covers only the shared value pin and what gatehouse and webmoat ship o
 - State reply: webmoat serializes the `GET /v1/tasks/{id}` reply once, sets `bodyHash` over those bytes and sends them unchanged. The hash covers the entire serialized `{"ok":true,"data":{...}}` envelope bytes, not only the `record` or `data` member. gatehouse verifies the head field over the exact received bytes before parsing; a 404 reply carries no field.
 - Other routes: the forward client computes the head field on any request body it sends (the cancel request carries `{}`) and verifies any reply that carries the field; webmoat verifies only the submit and sets the field only on the task state reply. Absent on either side is accepted in v1.
 - A present but wrong or malformed field fails closed. webmoat answers 400 `hash-mismatch` with details `{"length": <body length>, "expected": <short>, "actual": <short>}` and no body bytes. gatehouse maps that submit refusal to tool error `internal` with the same length and short-prefix detail and metadata `lost` with reason `forward` (spec 03 section 7 admission table). On a reply, gatehouse treats the mismatch as a forward transport error carrying the body length and short prefixes only: tool error `unavailable` with `{"reason":"forward"}` and metadata `lost` with reason `forward` (spec 03 section 7). The batch password value is not a hash key.
-- Short form: `blake3:` plus the first eight lowercase hex characters of a well-formed value, the literal `invalid` for a malformed value, never received bytes. A mismatch message prints `hash-mismatch bodyLength=<n> expected=<short> actual=<short>` and never body bytes.
+- Short form: `blake3:` plus the first eight lowercase hex characters of a well-formed value, the literal `invalid` for a malformed value, never received bytes. A mismatch message prints `hash-mismatch bodyLength=<n> expected=<short> actual=<short>` and never body bytes. Bodies and full received or expected hashes are never logged: the mismatch message carries only the body length and short prefixes (or `invalid`), and webmoat logs nothing from the body or the hash.
 - The head field is not logged; the screen log line's `bodyHash` field (spec 02 section 12) is a separate per-page log value over rendered body bytes, not this carrier. The Layer B pilot tool writes that screen-log value into manifest rows under `contentHash`.
 
 ## 4. Library API
@@ -102,10 +104,12 @@ The `webstack-hash` unit tests hold the algorithm vectors, streaming equals one-
 - A tampered body with the original field fails verification; a field carrying any value other than `blake3:` plus 64 lowercase hex fails as malformed without echoing received bytes.
 - Hashing covers the exact bytes as transferred: hashing after decoding, never escaped JSON text and never a re-serialized body.
 - The streaming `Hasher` equals the one-shot digest over the same bytes.
-- No hash field exists on spool files, egress tunnel bytes, container responses, model calls, control endpoints or the bridge line, and no key or persisted digest exists in `webstack-hash`.
+- No hash field exists on spool files, egress tunnel bytes, container responses, model calls, control endpoints or the bridge line; no key, config file, persisted digest or separate hasher process exists in this project.
+- Logs and error details carry no body bytes and no full received or expected hash, only the body length and short prefixes in the mismatch message.
 
 ## 7. Open items
 
-- Keying per transfer, the stream chunk and trailer format, file attachment hashing, and the log and error format for those forms are still undecided in the bridge project (bridge spec 09/11). The streaming, keyed and file forms wait on those decisions; the built carrier is the unkeyed loopback head field above.
-- Production paths hash buffered bodies (accepted audit finding DOC32). Streaming hashing on the spool read/write and egress copy loops, or any other route, is new work by spec change with its own vectors.
-- The bridge pin accepts an absent `bodyHash` in v1 and adding the field as a new optional field that older versions ignore is the shared pin's design intent (bridge spec 11). No relay carrier is built or specified here.
+- The shared pin's 2026-12-15 decisions settle the earlier open bridge points: keying per hop is parked (unkeyed version 1 stays as built; when keying is picked up it is done together with transport encryption in the bridge security register, bridge spec 12); the stream chunk and trailer format is deferred until the peer inference stream path exists; and file attachment hashing is deferred to the paths that own prompt attachments and one-shot result files. None of these adds a carrier to this project; the built carrier is the unkeyed loopback head field above.
+- A carried content hash separate from `bodyHash` is out of scope in the shared pin, is not `bodyHash`, and needs its own name if it returns.
+- Production paths here hash buffered bodies (accepted audit finding DOC32), and no streaming hasher is wired into production paths; streaming hashing on the spool read/write and egress copy loops, keying, stream framing or file attachment hashing on any route here is new work by spec change with its own vectors.
+- The bridge pin accepts an absent `bodyHash` in v1 and adding the field as a new optional field that older versions ignore is the shared pin's design intent (bridge spec 11). No relay carrier is built or specified here. Hashing on the web side is settled; re-check only if the bridge posts a correction to the shared pin or the carriers change.

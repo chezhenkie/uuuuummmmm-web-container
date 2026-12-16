@@ -669,7 +669,7 @@
     src/crates/ and src/bins/ with workspace files only at the repository root. Feature boxes are schematic: the <code>webmoat-queue</code> and
     <code>webmoat-blocklist</code> crates are not drawn separately. Traffic-integrity hashing ships on the loopback hop as <code>bodyHash</code> head fields over
     the exact transferred bytes (<code>webstack-hash</code>, BLAKE3), verified before parsing on both ends. The spool, the egress copy loop and the container carry
-    no hash field; keying, stream format and file attachments are still undecided in the bridge project. Both binaries share the same basic process behaviour:
+    no hash field; keying is parked and stream format and file attachments are deferred in the bridge project. Both binaries share the same basic process behaviour:
     they take a lock file, open a local control endpoint, load strict config, offer a plain status command, stop and ensure commands, and installer subcommands
     that stop a running instance, keep a previous copy of the executable, register ensure startup entries, or write the managed-install marker under
     <code>--no-autostart</code>.</p>
