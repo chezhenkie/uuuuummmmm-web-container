@@ -207,27 +207,119 @@ pub fn network_state(exit_ok: Option<bool>) -> NetworkState {
     }
 }
 
+const NETWORK_INSPECT_TIMEOUT_MS: u64 = 5_000;
+const NETWORK_INSPECT_OUTPUT_CAP: u64 = 64 * 1024;
+const NETWORK_INSPECT_COLLECT_MS: u64 = 500;
+
+#[derive(Debug)]
+struct NetworkInspectOutcome {
+    success: bool,
+    stderr: Vec<u8>,
+}
+
 /// Check that the container network exists. Read-only: the operator
-/// creates the network (spec 01, Deployment modes).
+/// creates the network (spec 01, Deployment modes). The inspect call
+/// is bounded in time and output size so a hung Docker CLI or daemon
+/// cannot block the batch start indefinitely.
 pub fn container_network_check(network: &str) -> NetworkCheck {
-    match std::process::Command::new("docker")
-        .args(["network", "inspect", network])
-        .stdin(std::process::Stdio::null())
-        .output()
-    {
-        Ok(out) if out.status.success() => NetworkCheck {
+    match network_inspect("docker", network, NETWORK_INSPECT_TIMEOUT_MS) {
+        Ok(outcome) if outcome.success => NetworkCheck {
             state: NetworkState::Present,
             detail: None,
         },
-        Ok(out) => NetworkCheck {
+        Ok(outcome) => NetworkCheck {
             state: NetworkState::Missing,
-            detail: Some(first_line(&String::from_utf8_lossy(&out.stderr))),
+            detail: Some(first_line(&String::from_utf8_lossy(&outcome.stderr))),
         },
-        Err(e) => NetworkCheck {
+        Err(detail) => NetworkCheck {
             state: NetworkState::RuntimeUnavailable,
-            detail: Some(e.to_string()),
+            detail: Some(detail),
         },
     }
+}
+
+fn network_inspect(
+    program: &str,
+    network: &str,
+    timeout_ms: u64,
+) -> Result<NetworkInspectOutcome, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(program)
+        .args(["network", "inspect", network])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let (tx, rx) = mpsc::channel::<(u8, Vec<u8>)>();
+    let mut readers = 0usize;
+    if let Some(stdout) = child.stdout.take() {
+        let tx = tx.clone();
+        readers += 1;
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout
+                .take(NETWORK_INSPECT_OUTPUT_CAP)
+                .read_to_end(&mut buf);
+            let _ = tx.send((1, buf));
+        });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        let tx = tx.clone();
+        readers += 1;
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stderr
+                .take(NETWORK_INSPECT_OUTPUT_CAP)
+                .read_to_end(&mut buf);
+            let _ = tx.send((2, buf));
+        });
+    }
+    drop(tx);
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(1));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{program} network inspect timed out"));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        }
+    };
+    let mut stderr_buf = Vec::new();
+    let collect_deadline =
+        Instant::now() + Duration::from_millis(NETWORK_INSPECT_COLLECT_MS);
+    let mut received = 0usize;
+    while received < readers {
+        let remaining = collect_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok((2, buf)) => {
+                stderr_buf = buf;
+                received += 1;
+            }
+            Ok(_) => received += 1,
+            Err(_) => break,
+        }
+    }
+    Ok(NetworkInspectOutcome {
+        success: status.success(),
+        stderr: stderr_buf,
+    })
 }
 
 fn first_line(text: &str) -> String {
@@ -482,4 +574,54 @@ mod tests {
         assert_eq!(first_line(""), "");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn network_inspect_times_out_hung_command() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "webstack-def-timeout-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("hang.sh");
+        std::fs::write(&script, "#!/bin/sh\nexec sleep 5\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let err = network_inspect(&script.display().to_string(), "webmoat-net", 150)
+            .unwrap_err();
+        assert!(err.contains("timed out"), "err: {err}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "hung inspect blocked for {:?}",
+            started.elapsed()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn network_inspect_maps_exit_and_stderr() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "webstack-def-outcome-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("ok.sh");
+        std::fs::write(&ok, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&ok, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let outcome = network_inspect(&ok.display().to_string(), "webmoat-net", 2000).unwrap();
+        assert!(outcome.success);
+        let missing = dir.join("missing.sh");
+        std::fs::write(&missing, "#!/bin/sh\necho 'network webmoat-net not found' >&2\nexit 1\n")
+            .unwrap();
+        std::fs::set_permissions(&missing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let outcome = network_inspect(&missing.display().to_string(), "webmoat-net", 2000).unwrap();
+        assert!(!outcome.success);
+        assert!(
+            String::from_utf8_lossy(&outcome.stderr).contains("not found"),
+            "stderr missing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

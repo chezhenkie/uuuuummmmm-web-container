@@ -1034,3 +1034,118 @@ fn second_run_during_active_batch_keeps_live_spool() {
     let _ = child.wait();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn cancel_running_task_completes_cancelled_running() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp_root();
+    let config = root.join("config.json");
+    let built = PathBuf::from(bin());
+    let install = run_output(
+        &built,
+        &[
+            "install",
+            "--config",
+            config.to_str().unwrap(),
+            "--no-autostart",
+        ],
+    );
+    assert!(install.status.success(), "install failed: {install:?}");
+    let mut text = std::fs::read_to_string(&config).expect("config");
+    text = text.replace(
+        "\"clients\": {}",
+        "\"clients\": {\"proj-a\": {\"hosts\": [\"example.com\"], \"pendingMax\": 16}}",
+    );
+    text = text.replace(
+        "\"bind\": \"127.0.0.1:8899\"",
+        &format!("\"bind\": \"127.0.0.1:{}\"", free_port()),
+    );
+    text = text.replace("\"defaultDeadlineMs\": 60000", "\"defaultDeadlineMs\": 1000");
+    text = text.replace("\"minDeadlineMs\": 5000", "\"minDeadlineMs\": 1000");
+    text = text.replace("\"maxDeadlineMs\": 300000", "\"maxDeadlineMs\": 1000");
+    std::fs::write(&config, text).expect("write config");
+
+    let fakebin = root.join("fakebin");
+    std::fs::create_dir_all(&fakebin).expect("fakebin");
+    let fake = fakebin.join("docker");
+    let end_marker = root.join("spool/in/end");
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"network\" ]; then exit 0; fi\nif [ \"$1\" = \"run\" ]; then exit 0; fi\nif [ \"$1\" = \"inspect\" ]; then\n  case \"$3\" in\n    *Health*) echo healthy ;;\n    *) if [ -f \"{}\" ]; then echo \"exited 0\"; else echo \"running 0\"; fi ;;\n  esac\n  exit 0\nfi\nexit 0\n",
+        end_marker.display()
+    );
+    std::fs::write(&fake, script).expect("write fake docker");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod fake docker");
+    let path = format!(
+        "{}:{}",
+        fakebin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let installed = root.join(exe_name());
+    let mut child = Command::new(&installed)
+        .args(["run", "--config", config.to_str().unwrap()])
+        .env("PATH", &path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn run");
+    if !wait_ready(&root.join("webmoat.lock")) {
+        let _ = child.kill();
+        panic!("webmoat did not reach ready");
+    }
+    let port = endpoint_port(&root);
+
+    let body = envelope("task-canc1", "proj-a", &["https://example.com/page"])
+        .replace("\"deadlineMs\":60000", "\"deadlineMs\":1000");
+    let resp = raw_request(port, "POST", "/v1/tasks", &body);
+    assert!(resp.contains("202"), "accepted status: {resp}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let resp = raw_request(port, "GET", "/v1/tasks/task-canc1", "");
+        if resp.contains("\"running\"") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "task never became running: {resp}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let cancel = raw_request(port, "POST", "/v1/tasks/task-canc1/cancel", "{}");
+    assert!(cancel.contains("200"), "cancel status: {cancel}");
+    assert!(cancel.contains("\"running\""), "cancel state: {cancel}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let final_resp = loop {
+        let resp = raw_request(port, "GET", "/v1/tasks/task-canc1", "");
+        if resp.contains("\"done\"") {
+            break resp;
+        }
+        assert!(Instant::now() < deadline, "cancelled task never completed: {resp}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(final_resp.contains("\"cancelled\""), "resp: {final_resp}");
+    assert!(
+        final_resp.contains("cancelled_running"),
+        "resp: {final_resp}"
+    );
+
+    let stop = run_output(
+        &installed,
+        &["stop", "--config", config.to_str().unwrap()],
+    );
+    assert!(stop.status.success(), "stop failed: {stop:?}");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            _ => {
+                let _ = child.kill();
+                panic!("webmoat did not exit after stop");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

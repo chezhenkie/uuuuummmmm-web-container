@@ -237,8 +237,9 @@ pub async fn run_main(
         logger: logger.clone(),
     });
 
-    // Runner: settings snapshot per batch, so reload host lists,
-    // quotas and model values apply at the next batch boundary.
+    // Runner: host lists, quotas and batch caps keep the batch snapshot;
+    // the runner re-reads model settings and key per task so reload
+    // model values apply at the next task.
     let provider_state = state.clone();
     let settings_provider: Arc<dyn Fn() -> RunnerSettings + Send + Sync> = Arc::new(move || {
         let cfg = provider_state.cfg.read().unwrap().clone();

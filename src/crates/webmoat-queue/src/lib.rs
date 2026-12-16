@@ -140,7 +140,9 @@ impl Queue {
         if total >= global_max {
             return Err(EnqueueError::QueueFull);
         }
-        let deadline_at_ms = received_at_ms + spec.deadline_ms as i64;
+        let deadline_at_ms = received_at_ms.saturating_add(
+            spec.deadline_ms.min(i64::MAX as u64) as i64,
+        );
         let task_id = spec.task_id.clone();
         let client = spec.client.clone();
         inner.seq += 1;
@@ -186,6 +188,7 @@ impl Queue {
     pub fn cancel(&self, task_id: &str) -> CancelView {
         let mut inner = self.inner.lock().unwrap();
         let now = now_ms();
+        self.prune(&mut inner, now);
         let state = match inner.tasks.get(task_id) {
             None => return CancelView::NotFound,
             Some(task) => task.state.clone(),
@@ -576,5 +579,32 @@ mod tests {
         assert!(picked.is_empty());
         let view = q.get("task-x001").unwrap();
         assert_eq!(view.record.unwrap()["outcome"], "expired");
+    }
+
+    #[test]
+    fn cancel_prunes_expired_completed_task_like_get() {
+        let q = Queue::new();
+        let now = now_ms();
+        q.enqueue(spec("task-c001", "a", 60_000), now, 10, 10).unwrap();
+        let picked = q.take_batch(1, now + 60_000, now);
+        assert_eq!(picked.len(), 1);
+        assert!(q.complete("task-c001", json!({"outcome": "answered"})));
+        {
+            let mut inner = q.inner.lock().unwrap();
+            let task = inner.tasks.get_mut("task-c001").unwrap();
+            task.completed_at_ms = Some(now_ms() - RETENTION_MS - 1_000);
+        }
+        assert_eq!(q.cancel("task-c001"), CancelView::NotFound);
+        assert!(q.get("task-c001").is_none());
+    }
+
+    #[test]
+    fn huge_deadline_does_not_wrap_negative() {
+        let q = Queue::new();
+        let now = now_ms();
+        q.enqueue(spec("task-h001", "a", u64::MAX), now, 10, 10).unwrap();
+        let inner = q.inner.lock().unwrap();
+        let task = inner.tasks.get("task-h001").unwrap();
+        assert!(task.deadline_at_ms > now);
     }
 }

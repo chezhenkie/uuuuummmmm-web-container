@@ -19,7 +19,7 @@ use tokio::sync::watch;
 use webmoat_blocklist::Blocklist;
 use webmoat_egress::SharedPolicy;
 use webmoat_intake::TaskSpec;
-use webmoat_model::{ModelErrorKind, ModelSettings};
+use webmoat_model::{ModelClient, ModelError, ModelErrorKind, ModelSettings};
 use webmoat_queue::{BatchTask, Queue};
 use webmoat_screen::{HiddenInput, PageInput, ScreenError, ScreenedPage};
 pub use webmoat_screen::Profile;
@@ -33,6 +33,8 @@ const REDIRECTS_MAX: usize = 5;
 const CONTENT_TYPE_MAX_CHARS: usize = 256;
 const CHARSET_MAX_CHARS: usize = 64;
 const FETCHED_AT_MAX_CHARS: usize = 64;
+const COMMAND_DRAIN_TIMEOUT_MS: u64 = 500;
+const WAIT_INACTIVE_MAX_MS: i64 = 15_000;
 
 // ---------------------------------------------------------------------------
 // Settings and snapshot
@@ -148,6 +150,11 @@ pub trait ContainerRuntime: Send + Sync {
     fn finish(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>>;
     fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
     fn ready_timeout_ms(&self) -> u64;
+    /// Probe stdout value that means ready; bridged mode reports
+    /// `healthy`, standalone uses the definition's `expectOutput`.
+    fn probe_ready_value(&self) -> String {
+        "healthy".to_string()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -207,18 +214,44 @@ where
     bytes
 }
 
+#[cfg(unix)]
+fn kill_process_group(pid: Option<u32>) {
+    let Some(pid) = pid else {
+        return;
+    };
+    if pid > i32::MAX as u32 {
+        return;
+    }
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    unsafe {
+        kill(-(pid as i32), 9);
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_process_group(_pid: Option<u32>) {}
+
 async fn run_command(spec: &CommandSpec) -> Result<(i32, String), String> {
     let mut command = tokio::process::Command::new(&spec.program);
     command
         .args(&spec.args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let _ = command.as_std_mut().process_group(0);
+    }
     let mut child = command
         .spawn()
         .map_err(|e| format!("spawn {} failed: {e}", spec.program))?;
-    let stdout_task = tokio::spawn(drain_pipe(child.stdout.take()));
-    let stderr_task = tokio::spawn(drain_pipe(child.stderr.take()));
+    let child_pid = child.id();
+    let mut stdout_task = tokio::spawn(drain_pipe(child.stdout.take()));
+    let mut stderr_task = tokio::spawn(drain_pipe(child.stderr.take()));
     let status = tokio::time::timeout(
         Duration::from_millis(spec.timeout_ms.max(1)),
         child.wait(),
@@ -226,16 +259,48 @@ async fn run_command(spec: &CommandSpec) -> Result<(i32, String), String> {
     .await;
     let status = match status {
         Ok(Ok(status)) => status,
-        Ok(Err(e)) => return Err(format!("{} failed: {e}", spec.program)),
+        Ok(Err(e)) => {
+            kill_process_group(child_pid);
+            stdout_task.abort();
+            stderr_task.abort();
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
+            return Err(format!("{} failed: {e}", spec.program));
+        }
         Err(_) => {
             let _ = child.start_kill();
+            kill_process_group(child_pid);
             let _ = child.wait().await;
+            stdout_task.abort();
+            stderr_task.abort();
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
             return Err(format!("{} timed out", spec.program));
         }
     };
     let code = status.code().unwrap_or(-1);
-    let stdout_bytes = stdout_task.await.unwrap_or_default();
-    let _ = stderr_task.await;
+    let drained = tokio::time::timeout(
+        Duration::from_millis(COMMAND_DRAIN_TIMEOUT_MS),
+        async {
+            let out = (&mut stdout_task).await.unwrap_or_default();
+            let _ = (&mut stderr_task).await;
+            out
+        },
+    )
+    .await;
+    let stdout_bytes = match drained {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            // A surviving descendant is holding the pipes open: stop
+            // the process group and drop the drain tasks.
+            kill_process_group(child_pid);
+            stdout_task.abort();
+            stderr_task.abort();
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
+            Vec::new()
+        }
+    };
     let stdout = String::from_utf8_lossy(&stdout_bytes).trim().to_string();
     Ok((code, stdout))
 }
@@ -291,10 +356,16 @@ impl StandaloneRuntime {
 
     async fn probe_command(&self) -> Result<String, String> {
         let (code, stdout) = run_command(&self.probe).await?;
-        if code == self.probe_expect_exit && stdout.trim() == self.probe_expect_output {
+        let expected = self.probe_expect_output.trim();
+        if code == self.probe_expect_exit && stdout.trim() == expected {
             Ok(self.probe_expect_output.clone())
         } else {
-            Ok(stdout)
+            Err(format!(
+                "probe exited {code}, output {:?}; expected exit {} and {:?}",
+                head(stdout.trim()),
+                self.probe_expect_exit,
+                expected
+            ))
         }
     }
 
@@ -401,6 +472,10 @@ impl ContainerRuntime for StandaloneRuntime {
     fn ready_timeout_ms(&self) -> u64 {
         self.ready_timeout_ms
     }
+
+    fn probe_ready_value(&self) -> String {
+        self.probe_expect_output.clone()
+    }
 }
 
 fn head(text: &str) -> String {
@@ -429,13 +504,6 @@ fn set_flag(flag: &Mutex<bool>, value: bool) {
     *flag.lock().unwrap() = value;
 }
 
-fn take_flag(flag: &Mutex<bool>) -> bool {
-    let mut guard = flag.lock().unwrap();
-    let value = *guard;
-    *guard = false;
-    value
-}
-
 pub struct BridgedRuntime {
     client: BridgeClient,
     repair: Option<CommandSpec>,
@@ -445,6 +513,7 @@ pub struct BridgedRuntime {
     known_running: Mutex<bool>,
     repair_done: Mutex<bool>,
     release_pending: Mutex<bool>,
+    release_error: Mutex<Option<String>>,
 }
 
 impl BridgedRuntime {
@@ -476,6 +545,7 @@ impl BridgedRuntime {
             known_running: Mutex::new(false),
             repair_done: Mutex::new(false),
             release_pending: Mutex::new(false),
+            release_error: Mutex::new(None),
         })
     }
 
@@ -538,18 +608,11 @@ impl BridgedRuntime {
     }
 
     async fn start_inner(&self) -> Result<(), StartError> {
-        // After a repair the next demand is preceded by a release
-        // attempt. The pending flag clears only when that attempt
-        // reaches the bridge; while the bridge is unreachable it
-        // stays for the following demand.
+        // After a repair, or after a failed or cancelled release, the
+        // next demand is preceded by a release attempt. Holding and
+        // pending stay set unless that release succeeds.
         if flag_value(&self.release_pending) {
-            match self.client.release(BRIDGE_CONTAINER_ID).await {
-                Err(e) if e.is_unreachable() => {}
-                _ => {
-                    set_flag(&self.release_pending, false);
-                    set_flag(&self.holding, false);
-                }
-            }
+            let _ = self.release_attempt("demand").await;
         }
         match self.client.demand(BRIDGE_CONTAINER_ID).await {
             Ok(_) => {
@@ -565,8 +628,7 @@ impl BridgedRuntime {
                 if !duplicate_or_unowned {
                     return Err(self.map_demand_error(error).await);
                 }
-                let _ = self.client.release(BRIDGE_CONTAINER_ID).await;
-                set_flag(&self.holding, false);
+                let _ = self.release_attempt("duplicate").await;
                 match self.client.demand(BRIDGE_CONTAINER_ID).await {
                     Ok(_) => {
                         self.mark_demanded();
@@ -578,17 +640,50 @@ impl BridgedRuntime {
         }
     }
 
-    async fn release_if_holding(&self, cause: &str) {
-        if !take_flag(&self.holding) {
-            return;
-        }
+    /// One release call. The pending flag is set before the call and
+    /// cleared only after the bridge accepts the release; holding and
+    /// known_running clear on the same success. A failed or cancelled
+    /// call leaves the release pending for the next demand, and the
+    /// last error is retained for diagnostics.
+    async fn release_attempt(&self, cause: &str) -> Result<(), LineError> {
+        set_flag(&self.release_pending, true);
+        // A cancelled future drops out of the await below; keep an
+        // error marker alongside the pending flag until the bridge
+        // accepts a release.
+        *self.release_error.lock().unwrap() =
+            Some("release not confirmed".to_string());
         match self.client.release(BRIDGE_CONTAINER_ID).await {
-            Ok(_) => set_flag(&self.known_running, false),
-            Err(error) if error.is_unreachable() => {
-                let _ = self.maybe_repair(cause).await;
+            Ok(_) => {
+                set_flag(&self.holding, false);
+                set_flag(&self.known_running, false);
+                set_flag(&self.release_pending, false);
+                *self.release_error.lock().unwrap() = None;
+                Ok(())
             }
-            Err(_) => {}
+            Err(error) => {
+                let message = error.to_string();
+                *self.release_error.lock().unwrap() = Some(message.clone());
+                self.logger.warn(
+                    "bridge release failed",
+                    &[
+                        ("service", BRIDGE_CONTAINER_ID.to_string()),
+                        ("cause", cause.to_string()),
+                        ("error", message),
+                    ],
+                );
+                if error.is_unreachable() {
+                    let _ = self.maybe_repair(cause).await;
+                }
+                Err(error)
+            }
         }
+    }
+
+    async fn release_if_holding(&self, cause: &str) -> Result<(), String> {
+        if !flag_value(&self.holding) {
+            return Ok(());
+        }
+        self.release_attempt(cause).await.map_err(|e| e.to_string())
     }
 
     async fn probe_inner(&self) -> Result<String, String> {
@@ -631,7 +726,9 @@ impl BridgedRuntime {
     }
 
     async fn finish_inner(&self) -> Result<ContainerState, String> {
-        self.release_if_holding("release").await;
+        if let Err(message) = self.release_if_holding("release").await {
+            return Err(format!("bridge release failed: {message}"));
+        }
         let deadline = now_ms() + 15_000;
         loop {
             match self.client.status_entry(BRIDGE_CONTAINER_ID).await {
@@ -639,13 +736,8 @@ impl BridgedRuntime {
                     if matches!(entry.phase.as_str(), "exited" | "idle" | "stopped") =>
                 {
                     set_flag(&self.known_running, false);
-                    let status = match entry.phase.as_str() {
-                        "exited" => "exited".to_string(),
-                        "ready" | "starting" | "stopping" => "running".to_string(),
-                        other => other.to_string(),
-                    };
                     return Ok(ContainerState {
-                        status,
+                        status: entry.phase.clone(),
                         exit_code: entry.exit_code,
                         forced: entry.forced,
                     });
@@ -675,8 +767,7 @@ impl BridgedRuntime {
     }
 
     async fn abort_inner(&self) -> Result<(), String> {
-        self.release_if_holding("abort").await;
-        Ok(())
+        self.release_if_holding("abort").await
     }
 }
 
@@ -722,13 +813,14 @@ pub struct RunnerDeps<R: ContainerRuntime> {
 
 pub async fn run_loop<R: ContainerRuntime>(deps: RunnerDeps<R>) {
     let mut shutdown = deps.shutdown.clone();
+    let model_client = ModelClient::new();
     loop {
         if *shutdown.borrow() {
             break;
         }
         let settings = (deps.settings)();
         let now = now_ms();
-        let batch_deadline = now + settings.batch_max_ms as i64;
+        let batch_deadline = now.saturating_add(settings.batch_max_ms as i64);
         let picked = deps
             .queue
             .take_batch(settings.batch_max_tasks, batch_deadline, now);
@@ -740,7 +832,7 @@ pub async fn run_loop<R: ContainerRuntime>(deps: RunnerDeps<R>) {
             }
             continue;
         }
-        if process_batches(&deps, &settings, picked).await {
+        if process_batches(&deps, &settings, picked, &model_client).await {
             wait_container_inactive(&deps).await;
         }
     }
@@ -749,9 +841,11 @@ pub async fn run_loop<R: ContainerRuntime>(deps: RunnerDeps<R>) {
 /// Re-poll the container record until it is no longer active
 /// (spec 02 section 6: after a bridged finish timeout the next
 /// batch is not formed while the bridge still reports the record
-/// stopping). A state poll error proceeds: the next demand
-/// handles an unreachable bridge itself.
+/// stopping). A state poll error or the bounded wait expiry
+/// proceeds: the next demand handles an unreachable bridge or a
+/// retained release itself.
 async fn wait_container_inactive<R: ContainerRuntime>(deps: &RunnerDeps<R>) {
+    let deadline = now_ms() + WAIT_INACTIVE_MAX_MS;
     loop {
         if *deps.shutdown.borrow() {
             return;
@@ -763,6 +857,12 @@ async fn wait_container_inactive<R: ContainerRuntime>(deps: &RunnerDeps<R>) {
                 (deps.on_error)(format!("container state poll failed: {e}"));
                 return;
             }
+        }
+        if now_ms() >= deadline {
+            (deps.on_error)(
+                "container still active after finish timeout".to_string(),
+            );
+            return;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
@@ -781,6 +881,7 @@ async fn process_batches<R: ContainerRuntime>(
     deps: &RunnerDeps<R>,
     settings: &RunnerSettings,
     picked: Vec<BatchTask>,
+    model_client: &ModelClient,
 ) -> bool {
     let mut remaining = picked;
     for attempt in 0..2 {
@@ -788,7 +889,8 @@ async fn process_batches<R: ContainerRuntime>(
         let batch_id = format!("b-{}", random_hex(8).unwrap_or_default());
         let tag = random_hex(16).unwrap_or_default();
         let batch_start = now_ms();
-        let batch_deadline = (batch_start + settings.batch_max_ms as i64)
+        let batch_deadline = batch_start
+            .saturating_add(settings.batch_max_ms as i64)
             .min(batch_start + MAX_LIFETIME_MS - 60_000);
         let task_ids: Vec<String> = remaining.iter().map(|t| t.spec.task_id.clone()).collect();
         let hosts = settings
@@ -905,6 +1007,7 @@ async fn process_batches<R: ContainerRuntime>(
 
         // Readiness probe every 500 ms up to the definition timeout.
         let ready_deadline = now_ms() + deps.container.ready_timeout_ms() as i64;
+        let ready_value = deps.container.probe_ready_value();
         let mut ready = false;
         loop {
             if *deps.shutdown.borrow() {
@@ -919,7 +1022,7 @@ async fn process_batches<R: ContainerRuntime>(
                 return stop_batch_early(deps, settings, &remaining, &batch_id).await;
             };
             match probe_result {
-                Ok(health) if health.trim() == "healthy" => {
+                Ok(health) if health.trim() == ready_value.trim() => {
                     ready = true;
                     break;
                 }
@@ -970,15 +1073,15 @@ async fn process_batches<R: ContainerRuntime>(
                 break;
             }
             let now = now_ms();
-            if now > batch_deadline {
+            if now >= batch_deadline {
                 end = BatchEnd::BatchCap;
                 break;
             }
-            if now > batch_start + MAX_LIFETIME_MS {
+            if now >= batch_start + MAX_LIFETIME_MS {
                 end = BatchEnd::Lifetime;
                 break;
             }
-            if now > task.deadline_at_ms {
+            if now >= task.deadline_at_ms {
                 complete_task(
                     deps,
                     &task,
@@ -987,7 +1090,15 @@ async fn process_batches<R: ContainerRuntime>(
                 index += 1;
                 continue;
             }
-            match wait_result(deps, settings, &task, batch_start, batch_deadline).await {
+            let deadlines = Deadlines::new(&task, batch_start, batch_deadline);
+            // Model endpoint, name, key and timeouts reload at the next
+            // task; host lists, caps and the batch keep the snapshot.
+            let fresh = (deps.settings)();
+            let mut task_settings = settings.clone();
+            task_settings.model = fresh.model;
+            task_settings.model_key = fresh.model_key;
+            task_settings.max_input_chars = fresh.max_input_chars;
+            match wait_result(deps, &task_settings, &task, deadlines).await {
                 Wait::Ready(read) => {
                     let record = tokio::select! {
                         biased;
@@ -995,7 +1106,7 @@ async fn process_batches<R: ContainerRuntime>(
                             end = BatchEnd::Stopped;
                             break;
                         }
-                        record = build_record(deps, settings, &task, read) => record,
+                        record = build_record(deps, &task_settings, &task, read, model_client, deadlines) => record,
                     };
                     complete_task(deps, &task, record);
                     index += 1;
@@ -1155,6 +1266,41 @@ async fn end_container<R: ContainerRuntime>(
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Deadlines {
+    task_ms: i64,
+    batch_ms: i64,
+    lifetime_ms: i64,
+}
+
+impl Deadlines {
+    fn new(task: &BatchTask, batch_start: i64, batch_deadline: i64) -> Deadlines {
+        Deadlines {
+            task_ms: task.deadline_at_ms,
+            batch_ms: batch_deadline,
+            lifetime_ms: batch_start + MAX_LIFETIME_MS,
+        }
+    }
+
+    fn effective_ms(self) -> i64 {
+        self.task_ms.min(self.batch_ms).min(self.lifetime_ms)
+    }
+
+    fn remaining_ms(self, now: i64) -> i64 {
+        self.effective_ms().saturating_sub(now)
+    }
+
+    fn expiry(self) -> (&'static str, &'static str) {
+        if self.task_ms <= self.batch_ms && self.task_ms <= self.lifetime_ms {
+            ("expired", "task_deadline")
+        } else if self.batch_ms <= self.lifetime_ms {
+            ("expired", "batch_cap")
+        } else {
+            ("container_expired", "lifetime")
+        }
+    }
+}
+
 enum Wait {
     Ready(Result<Value, webmoat_spool::ResultReadError>),
     TaskDeadline,
@@ -1164,20 +1310,53 @@ enum Wait {
     Stopped,
 }
 
+fn deadline_wait(deadlines: Deadlines, now: i64) -> Option<Wait> {
+    if now < deadlines.effective_ms() {
+        return None;
+    }
+    let (_, reason) = deadlines.expiry();
+    Some(match reason {
+        "task_deadline" => Wait::TaskDeadline,
+        "batch_cap" => Wait::BatchCap,
+        _ => Wait::Lifetime,
+    })
+}
+
 async fn wait_result<R: ContainerRuntime>(
     deps: &RunnerDeps<R>,
     settings: &RunnerSettings,
     task: &BatchTask,
-    batch_start: i64,
-    batch_deadline: i64,
+    deadlines: Deadlines,
 ) -> Wait {
     let mut ticks = 0u64;
     loop {
-        match webmoat_spool::read_result(
-            &settings.spool_path,
-            &task.spec.task_id,
-            settings.per_file_bytes,
-        ) {
+        if *deps.shutdown.borrow() || deps.queue.is_stop_requested(&task.spec.task_id) {
+            return Wait::Stopped;
+        }
+        if let Some(expired) = deadline_wait(deadlines, now_ms()) {
+            return expired;
+        }
+        let spool = settings.spool_path.clone();
+        let task_id = task.spec.task_id.clone();
+        let cap = settings.per_file_bytes;
+        let read = tokio::task::spawn_blocking(move || {
+            webmoat_spool::read_result(&spool, &task_id, cap)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(webmoat_spool::ResultReadError::Malformed(
+                "result read task did not finish".to_string(),
+            ))
+        });
+        if *deps.shutdown.borrow() || deps.queue.is_stop_requested(&task.spec.task_id) {
+            return Wait::Stopped;
+        }
+        // Reject a result that landed at or after a deadline while the
+        // blocking read was running.
+        if let Some(expired) = deadline_wait(deadlines, now_ms()) {
+            return expired;
+        }
+        match read {
             Ok(value) => return Wait::Ready(Ok(value)),
             Err(webmoat_spool::ResultReadError::Oversize) => {
                 return Wait::Ready(Err(webmoat_spool::ResultReadError::Oversize))
@@ -1188,19 +1367,6 @@ async fn wait_result<R: ContainerRuntime>(
                 )))
             }
             Err(webmoat_spool::ResultReadError::Missing) => {}
-        }
-        let now = now_ms();
-        if *deps.shutdown.borrow() || deps.queue.is_stop_requested(&task.spec.task_id) {
-            return Wait::Stopped;
-        }
-        if now > batch_start + MAX_LIFETIME_MS {
-            return Wait::Lifetime;
-        }
-        if now > batch_deadline {
-            return Wait::BatchCap;
-        }
-        if now > task.deadline_at_ms {
-            return Wait::TaskDeadline;
         }
         ticks += 1;
         if ticks % 10 == 0 {
@@ -1310,11 +1476,43 @@ struct PageData {
     fetched_at: String,
 }
 
+enum ModelOutcome {
+    Reply(webmoat_model::ModelReply),
+    Failed(ModelError),
+    Deadline,
+}
+
+fn log_model_error<R: ContainerRuntime>(
+    deps: &RunnerDeps<R>,
+    task: &BatchTask,
+    attempt: u32,
+    error: &ModelError,
+) {
+    let status = error
+        .status()
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "none".to_string());
+    deps.logger.warn(
+        "model call failed",
+        &[
+            ("task", task.spec.task_id.clone()),
+            ("client", task.spec.client.clone()),
+            ("attempt", attempt.to_string()),
+            ("status", status),
+            ("code", error.short_code()),
+            ("reason", error.reason_code().to_string()),
+            ("detail", error.message.clone()),
+        ],
+    );
+}
+
 async fn build_record<R: ContainerRuntime>(
     deps: &RunnerDeps<R>,
     settings: &RunnerSettings,
     task: &BatchTask,
     read: Result<Value, webmoat_spool::ResultReadError>,
+    model_client: &ModelClient,
+    deadlines: Deadlines,
 ) -> Value {
     let started = task.queued_at_ms;
     let make = |outcome: &str,
@@ -1591,24 +1789,67 @@ Reply with JSON only, shaped as \
         .budget
         .answer_tokens
         .min(settings.model.max_output_tokens);
-    let mut attempt = 0;
+    let mut attempt = 0u32;
     let reply = loop {
         attempt += 1;
-        match webmoat_model::complete(&settings.model, &key, system, &user, max_tokens).await {
-            Ok(r) => break Ok(r),
+        let remaining_ms = deadlines.remaining_ms(now_ms());
+        if remaining_ms <= 0 {
+            break ModelOutcome::Deadline;
+        }
+        let mut attempt_settings = settings.model.clone();
+        attempt_settings.timeout_ms = attempt_settings
+            .timeout_ms
+            .min(remaining_ms as u64)
+            .max(1);
+        let call = model_client.complete(
+            &attempt_settings,
+            &key,
+            system,
+            &user,
+            max_tokens,
+        );
+        let result = match tokio::time::timeout(
+            Duration::from_millis(remaining_ms as u64),
+            call,
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => break ModelOutcome::Deadline,
+        };
+        match result {
+            Ok(r) => break ModelOutcome::Reply(r),
             Err(e) => {
+                log_model_error(deps, task, attempt, &e);
                 let retryable = e.is_retryable();
                 if retryable && attempt < 2 {
-                    continue;
+                    if deadlines.remaining_ms(now_ms()) > 0 {
+                        continue;
+                    }
+                    break ModelOutcome::Deadline;
                 }
-                break Err(e);
+                break ModelOutcome::Failed(e);
             }
         }
     };
     let reply = match reply {
-        Ok(r) => r,
-        Err(e) => {
-            let (reason, outcome) = match e.kind {
+        ModelOutcome::Reply(r) => r,
+        ModelOutcome::Deadline => {
+            let (outcome, reason) = deadlines.expiry();
+            let mut warnings = aggregated;
+            warnings.extend(process_warnings);
+            return make(
+                outcome,
+                Some(reason),
+                "",
+                json!([]),
+                json!(provenance),
+                json!(cap_warnings(warnings)),
+                input_partial,
+            );
+        }
+        ModelOutcome::Failed(e) => {
+            let (reason, outcome) = match &e.kind {
                 ModelErrorKind::BadOutput => ("model_output", "failed"),
                 _ => ("model_http", "failed"),
             };
@@ -1907,6 +2148,7 @@ mod tests {
     use std::collections::HashMap;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use webmoat_intake::{Budget, TaskSpec};
 
     struct FakeContainer {
@@ -1970,6 +2212,144 @@ mod tests {
         }
     }
 
+    struct RetryRuntime {
+        spool: PathBuf,
+        starts: Arc<AtomicUsize>,
+        result: Value,
+    }
+
+    impl ContainerRuntime for RetryRuntime {
+        fn start(&self) -> Pin<Box<dyn Future<Output = Result<(), StartError>> + Send + '_>> {
+            let spool = self.spool.clone();
+            let starts = self.starts.clone();
+            let result = self.result.clone();
+            Box::pin(async move {
+                let count = starts.fetch_add(1, Ordering::SeqCst) + 1;
+                if count >= 2 {
+                    std::fs::create_dir_all(spool.join("out")).unwrap();
+                    std::fs::write(
+                        spool.join("out").join("task-rt01.json"),
+                        serde_json::to_string(&result).unwrap(),
+                    )
+                    .unwrap();
+                }
+                Ok(())
+            })
+        }
+        fn probe(&self) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
+            Box::pin(async move { Ok("healthy".to_string()) })
+        }
+        fn state(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>> {
+            let spool = self.spool.clone();
+            let starts = self.starts.clone();
+            Box::pin(async move {
+                if starts.load(Ordering::SeqCst) == 1 {
+                    return Ok(ContainerState {
+                        status: "exited".to_string(),
+                        exit_code: Some(0),
+                        forced: false,
+                    });
+                }
+                if spool.join("in").join("end").exists() {
+                    Ok(ContainerState {
+                        status: "exited".to_string(),
+                        exit_code: Some(0),
+                        forced: false,
+                    })
+                } else {
+                    Ok(ContainerState {
+                        status: "running".to_string(),
+                        exit_code: None,
+                        forced: false,
+                    })
+                }
+            })
+        }
+        fn finish(&self) -> Pin<Box<dyn Future<Output = Result<ContainerState, String>> + Send + '_>> {
+            Box::pin(async move {
+                Ok(ContainerState {
+                    status: "exited".to_string(),
+                    exit_code: Some(0),
+                    forced: false,
+                })
+            })
+        }
+        fn abort(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+            Box::pin(async move { Ok(()) })
+        }
+        fn ready_timeout_ms(&self) -> u64 {
+            5_000
+        }
+    }
+
+    fn test_settings(
+        spool: PathBuf,
+        endpoint: String,
+        timeout_ms: u64,
+        key: Option<&str>,
+    ) -> Arc<dyn Fn() -> RunnerSettings + Send + Sync> {
+        let key = key.map(str::to_string);
+        Arc::new(move || RunnerSettings {
+            spool_path: spool.clone(),
+            per_file_bytes: 16_777_216,
+            batch_max_tasks: 8,
+            batch_max_ms: 600_000,
+            clients: BTreeMap::from([(
+                "proj-a".to_string(),
+                ClientSettings {
+                    hosts: vec!["example.com".to_string()],
+                    pending_max: 16,
+                },
+            )]),
+            model: ModelSettings {
+                endpoint: endpoint.clone(),
+                name: "test-model".to_string(),
+                timeout_ms,
+                max_output_tokens: 700,
+            },
+            model_key: key.clone(),
+            max_input_chars: 24_000,
+            screen_profile: Profile::Standard,
+            blocklist: Arc::new(Blocklist::new()),
+        })
+    }
+
+    fn spawn_runner<R: ContainerRuntime + 'static>(
+        queue: Arc<Queue>,
+        settings: Arc<dyn Fn() -> RunnerSettings + Send + Sync>,
+        logger: Arc<Logger>,
+        container: Arc<R>,
+    ) -> (watch::Sender<bool>, tokio::task::JoinHandle<()>) {
+        let (tx, rx) = watch::channel(false);
+        let deps = RunnerDeps {
+            queue,
+            settings,
+            egress_policy: webmoat_egress::shared_policy(),
+            logger,
+            container,
+            on_batch: Arc::new(|_| {}),
+            on_error: Arc::new(|_| {}),
+            shutdown: rx,
+        };
+        let handle = tokio::spawn(run_loop(deps));
+        (tx, handle)
+    }
+
+    async fn wait_record(queue: &Queue, task_id: &str) -> Value {
+        let deadline = now_ms() + 15_000;
+        loop {
+            match queue.get(task_id) {
+                Some(view) if view.state == "done" => {
+                    return view.record.expect("record")
+                }
+                _ => {
+                    assert!(now_ms() < deadline, "task did not complete in time");
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+
     fn fake_model(answer: &str, quote: &str) -> (u16, std::thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -2015,9 +2395,13 @@ mod tests {
     }
 
     fn result_page(body_html: &str) -> Value {
+        result_page_for("task-rt01", body_html)
+    }
+
+    fn result_page_for(task_id: &str, body_html: &str) -> Value {
         json!({
             "v": 1,
-            "taskId": "task-rt01",
+            "taskId": task_id,
             "engine": "chromium",
             "pages": [{
                 "status": "ok",
@@ -2036,11 +2420,21 @@ mod tests {
         })
     }
 
-    async fn run_case(
+    fn spec_with_deadline(task_id: &str, deadline_ms: u64) -> TaskSpec {
+        let mut value = spec(task_id);
+        value.deadline_ms = deadline_ms;
+        value
+    }
+
+    async fn run_case_at(
         body_html: &str,
         model_key: Option<&str>,
         fail_start: bool,
-    ) -> (Value, PathBuf, Vec<BatchSnapshot>) {
+        endpoint: String,
+        model_timeout_ms: u64,
+        task_deadline_ms: u64,
+        result_delay_ms: Option<u64>,
+    ) -> (Value, String, Vec<BatchSnapshot>) {
         let base = std::env::temp_dir().join(format!(
             "webmoat-runner-test-{}-{}-{}",
             std::process::id(),
@@ -2050,17 +2444,23 @@ mod tests {
         let spool = base.join("spool");
         std::fs::create_dir_all(spool.join("in")).unwrap();
         std::fs::create_dir_all(spool.join("out")).unwrap();
-        let (model_port, _model_thread) = fake_model(
-            "It shipped on Monday.",
-            "The release shipped on Monday.",
-        );
         let queue = Arc::new(Queue::new());
-        let task_spec = spec("task-rt01");
+        let task_spec = spec_with_deadline("task-rt01", task_deadline_ms);
         queue
             .enqueue(task_spec, now_ms(), 16, 64)
             .expect("enqueue");
+        let page = result_page(body_html);
         let mut results = HashMap::new();
-        results.insert("task-rt01".to_string(), result_page(body_html));
+        if let Some(delay_ms) = result_delay_ms {
+            let spool_copy = spool.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                let path = spool_copy.join("out").join("task-rt01.json");
+                let _ = std::fs::write(&path, serde_json::to_string(&page).unwrap());
+            });
+        } else {
+            results.insert("task-rt01".to_string(), page);
+        }
         let container = Arc::new(FakeContainer {
             spool: spool.clone(),
             results,
@@ -2068,10 +2468,10 @@ mod tests {
         });
         let log_path = base.join("webmoat.log");
         let logger = Arc::new(Logger::new(&log_path, 1_048_576).unwrap());
-        let model_port2 = model_port;
         let model_key_owned = model_key.map(str::to_string);
         let settings: Arc<dyn Fn() -> RunnerSettings + Send + Sync> = {
             let spool = spool.clone();
+            let endpoint = endpoint.clone();
             Arc::new(move || RunnerSettings {
                 spool_path: spool.clone(),
                 per_file_bytes: 16_777_216,
@@ -2085,9 +2485,9 @@ mod tests {
                     },
                 )]),
                 model: ModelSettings {
-                    endpoint: format!("http://127.0.0.1:{model_port2}/v1/chat/completions"),
+                    endpoint: endpoint.clone(),
                     name: "test-model".to_string(),
-                    timeout_ms: 5_000,
+                    timeout_ms: model_timeout_ms,
                     max_output_tokens: 700,
                 },
                 model_key: model_key_owned.clone(),
@@ -2123,15 +2523,39 @@ mod tests {
                 Some(view) if view.state == "done" => break view.record.expect("record"),
                 _ => {
                     assert!(now_ms() < deadline, "task did not complete in time");
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
             }
         };
         tx.send(true).ok();
         let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+        let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
         let snapshots = snapshots.lock().unwrap().clone();
         let _ = std::fs::remove_dir_all(&base);
-        (record, base, snapshots)
+        (record, log_text, snapshots)
+    }
+
+    async fn run_case(
+        body_html: &str,
+        model_key: Option<&str>,
+        fail_start: bool,
+    ) -> (Value, PathBuf, Vec<BatchSnapshot>) {
+        let (model_port, _model_thread) = fake_model(
+            "It shipped on Monday.",
+            "The release shipped on Monday.",
+        );
+        let endpoint = format!("http://127.0.0.1:{model_port}/v1/chat/completions");
+        let (record, _log, snapshots) = run_case_at(
+            body_html,
+            model_key,
+            fail_start,
+            endpoint,
+            5_000,
+            60_000,
+            None,
+        )
+        .await;
+        (record, PathBuf::new(), snapshots)
     }
 
     #[tokio::test]
@@ -2158,6 +2582,126 @@ mod tests {
             .expect("draining snapshot");
         assert_eq!(draining.container_state, "exited");
         assert_eq!(draining.container_code, Some(0));
+    }
+
+    #[tokio::test]
+    async fn reload_model_settings_apply_to_next_task_in_batch() {
+        let listener2 = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port2 = listener2.local_addr().unwrap().port();
+        let server2 = std::thread::spawn(move || {
+            for mut stream in listener2.incoming().take(1).flatten() {
+                let mut buf = [0u8; 32768];
+                let _ = stream.read(&mut buf);
+                let text = String::from_utf8_lossy(&buf);
+                let ok = text.contains("Bearer key-two");
+                let body = if ok {
+                    let content = json!({
+                        "answer": "It shipped on Tuesday.",
+                        "quotes": [{"source": 1, "text": "The release shipped on Tuesday."}]
+                    })
+                    .to_string();
+                    json!({"choices": [{"message": {"content": content}}]}).to_string()
+                } else {
+                    "{\"error\":\"unauthorized\"}".to_string()
+                };
+                let status = if ok { "200 OK" } else { "401 Unauthorized" };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+            }
+        });
+        let (port1, _server1) = fake_model(
+            "It shipped on Monday.",
+            "The release shipped on Monday.",
+        );
+        let base = std::env::temp_dir().join(format!(
+            "webmoat-runner-reload-{}-{}-{}",
+            std::process::id(),
+            now_ms(),
+            random_hex(4).unwrap_or_default()
+        ));
+        let spool = base.join("spool");
+        std::fs::create_dir_all(spool.join("in")).unwrap();
+        std::fs::create_dir_all(spool.join("out")).unwrap();
+        let queue = Arc::new(Queue::new());
+        queue
+            .enqueue(spec("task-rt01"), now_ms(), 16, 64)
+            .expect("enqueue task 1");
+        queue
+            .enqueue(spec("task-rt02"), now_ms(), 16, 64)
+            .expect("enqueue task 2");
+        let mut results = HashMap::new();
+        results.insert(
+            "task-rt01".to_string(),
+            result_page_for("task-rt01", "<html><body><p>The release shipped on Monday.</p></body></html>"),
+        );
+        results.insert(
+            "task-rt02".to_string(),
+            result_page_for("task-rt02", "<html><body><p>The release shipped on Tuesday.</p></body></html>"),
+        );
+        let container = Arc::new(FakeContainer {
+            spool: spool.clone(),
+            results,
+            fail_start: false,
+        });
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let settings: Arc<dyn Fn() -> RunnerSettings + Send + Sync> = {
+            let spool = spool.clone();
+            let calls = calls.clone();
+            Arc::new(move || {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                let (port, key) = if n < 2 { (port1, "key-one") } else { (port2, "key-two") };
+                RunnerSettings {
+                    spool_path: spool.clone(),
+                    per_file_bytes: 16_777_216,
+                    batch_max_tasks: 8,
+                    batch_max_ms: 600_000,
+                    clients: BTreeMap::from([(
+                        "proj-a".to_string(),
+                        ClientSettings {
+                            hosts: vec!["example.com".to_string()],
+                            pending_max: 16,
+                        },
+                    )]),
+                    model: ModelSettings {
+                        endpoint: format!("http://127.0.0.1:{port}/v1/chat/completions"),
+                        name: "test-model".to_string(),
+                        timeout_ms: 5_000,
+                        max_output_tokens: 700,
+                    },
+                    model_key: Some(key.to_string()),
+                    max_input_chars: 24_000,
+                    screen_profile: Profile::Standard,
+                    blocklist: Arc::new(Blocklist::new()),
+                }
+            })
+        };
+        let (tx, rx) = watch::channel(false);
+        let deps = RunnerDeps {
+            queue: queue.clone(),
+            settings,
+            egress_policy: webmoat_egress::shared_policy(),
+            logger,
+            container,
+            on_batch: Arc::new(|_| {}),
+            on_error: Arc::new(|_| {}),
+            shutdown: rx,
+        };
+        let handle = tokio::spawn(run_loop(deps));
+        let first = wait_record(&queue, "task-rt01").await;
+        let second = wait_record(&queue, "task-rt02").await;
+        tx.send(true).ok();
+        let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+        let _ = server2.join();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(first["outcome"], "answered", "first: {first}");
+        assert_eq!(first["answer"], "It shipped on Monday.", "first: {first}");
+        assert_eq!(second["outcome"], "answered", "second: {second}");
+        assert_eq!(second["answer"], "It shipped on Tuesday.", "second: {second}");
     }
 
     #[tokio::test]
@@ -2196,6 +2740,303 @@ mod tests {
         .await;
         assert_eq!(record["outcome"], "failed", "record: {record}");
         assert_eq!(record["reason"], "container_start");
+    }
+
+    #[tokio::test]
+    async fn model_http_status_checked_before_body_without_retry() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let server = {
+            let hits = hits.clone();
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            hits.fetch_add(1, Ordering::SeqCst);
+                            stream
+                                .set_read_timeout(Some(Duration::from_millis(200)))
+                                .ok();
+                            stream
+                                .set_write_timeout(Some(Duration::from_millis(200)))
+                                .ok();
+                            let mut buf = [0u8; 32768];
+                            let _ = stream.read(&mut buf);
+                            let body = format!("provider-body-marker{}", "x".repeat(300 * 1024));
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            let _ = stream.write_all(body.as_bytes());
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })
+        };
+        let endpoint = format!("http://127.0.0.1:{port}/v1/chat/completions");
+        let (record, log_text, _) = run_case_at(
+            "<html><body><p>The release shipped on Monday.</p></body></html>",
+            Some("test-key"),
+            false,
+            endpoint,
+            5_000,
+            60_000,
+            None,
+        )
+        .await;
+        stop.store(true, Ordering::SeqCst);
+        let _ = server.join();
+        assert_eq!(record["outcome"], "failed", "record: {record}");
+        assert_eq!(record["reason"], "model_http");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "401 must not retry");
+        assert!(log_text.contains("status=401"), "log: {log_text}");
+        assert!(log_text.contains("code=http_401"), "log: {log_text}");
+        assert!(log_text.contains("reason=model_http"), "log: {log_text}");
+        assert!(!log_text.contains("test-key"), "key leaked: {log_text}");
+        assert!(
+            !log_text.contains("provider-body-marker"),
+            "response body leaked: {log_text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn model_429_retries_once_then_answers() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        listener.set_nonblocking(true).unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let server = {
+            let hits = hits.clone();
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let attempt = hits.fetch_add(1, Ordering::SeqCst) + 1;
+                            stream
+                                .set_read_timeout(Some(Duration::from_millis(200)))
+                                .ok();
+                            let mut buf = [0u8; 32768];
+                            let _ = stream.read(&mut buf);
+                            if attempt == 1 {
+                                let body = r#"{"error":"rate_limited"}"#;
+                                let _ = write!(
+                                    stream,
+                                    "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                    body.len(),
+                                    body
+                                );
+                            } else {
+                                let content = json!({
+                                    "answer": "It shipped on Monday.",
+                                    "quotes": [{"source": 1, "text": "The release shipped on Monday."}]
+                                })
+                                .to_string();
+                                let body = json!({"choices": [{"message": {"content": content}}]}).to_string();
+                                let _ = write!(
+                                    stream,
+                                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                    body.len(),
+                                    body
+                                );
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })
+        };
+        let endpoint = format!("http://127.0.0.1:{port}/v1/chat/completions");
+        let (record, log_text, _) = run_case_at(
+            "<html><body><p>The release shipped on Monday.</p></body></html>",
+            Some("test-key"),
+            false,
+            endpoint,
+            5_000,
+            60_000,
+            None,
+        )
+        .await;
+        stop.store(true, Ordering::SeqCst);
+        let _ = server.join();
+        assert_eq!(record["outcome"], "answered", "record: {record}");
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "429 gets one retry");
+        assert!(log_text.contains("status=429"), "log: {log_text}");
+        assert!(log_text.contains("code=http_429"), "log: {log_text}");
+    }
+
+    #[tokio::test]
+    async fn model_call_is_bounded_by_task_deadline() {
+        let entered = Arc::new(AtomicBool::new(false));
+        let stop_model = Arc::new(AtomicBool::new(false));
+        let (port, server) = slow_model(entered.clone(), stop_model.clone());
+        let endpoint = format!("http://127.0.0.1:{port}/v1/chat/completions");
+        let started = Instant::now();
+        let (record, _, _) = run_case_at(
+            "<html><body><p>The release shipped on Monday.</p></body></html>",
+            Some("test-key"),
+            false,
+            endpoint,
+            30_000,
+            600,
+            None,
+        )
+        .await;
+        stop_model.store(true, Ordering::SeqCst);
+        let _ = server.join();
+        assert!(entered.load(Ordering::SeqCst), "model call never started");
+        assert_eq!(record["outcome"], "expired", "record: {record}");
+        assert_eq!(record["reason"], "task_deadline");
+        assert!(
+            started.elapsed().as_millis() < 3_000,
+            "model call overran task deadline: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn late_result_after_task_deadline_is_rejected() {
+        let endpoint = "http://127.0.0.1:1/v1/chat/completions".to_string();
+        let (record, _, _) = run_case_at(
+            "<html><body><p>The release shipped on Monday.</p></body></html>",
+            None,
+            false,
+            endpoint,
+            5_000,
+            250,
+            Some(270),
+        )
+        .await;
+        assert_eq!(record["outcome"], "expired", "record: {record}");
+        assert_eq!(record["reason"], "task_deadline");
+    }
+
+    #[test]
+    fn deadline_expiry_maps_task_batch_and_lifetime() {
+        let task = BatchTask {
+            spec: spec("task-rt01"),
+            deadline_at_ms: 1_000,
+            queued_at_ms: 0,
+            received_at_ms: 0,
+        };
+        let task_first = Deadlines::new(&task, 0, 5_000);
+        assert_eq!(task_first.effective_ms(), 1_000);
+        assert_eq!(task_first.expiry(), ("expired", "task_deadline"));
+        let batch_first = Deadlines::new(&task, 0, 500);
+        assert_eq!(batch_first.effective_ms(), 500);
+        assert_eq!(batch_first.expiry(), ("expired", "batch_cap"));
+        let mut long_task = task;
+        long_task.deadline_at_ms = 2_000_000;
+        let lifetime_first = Deadlines::new(&long_task, 0, 1_000_000);
+        assert_eq!(lifetime_first.effective_ms(), MAX_LIFETIME_MS);
+        assert_eq!(
+            lifetime_first.expiry(),
+            ("container_expired", "lifetime")
+        );
+    }
+
+    #[tokio::test]
+    async fn died_batch_retries_once_on_fresh_container_and_answers() {
+        let base = std::env::temp_dir().join(format!(
+            "webmoat-runner-retry-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let spool = base.join("spool");
+        std::fs::create_dir_all(spool.join("in")).unwrap();
+        std::fs::create_dir_all(spool.join("out")).unwrap();
+        let queue = Arc::new(Queue::new());
+        queue.enqueue(spec("task-rt01"), now_ms(), 16, 64).unwrap();
+        let starts = Arc::new(AtomicUsize::new(0));
+        let runtime = Arc::new(RetryRuntime {
+            spool: spool.clone(),
+            starts: starts.clone(),
+            result: result_page(
+                "<html><body><p>The release shipped on Monday.</p></body></html>",
+            ),
+        });
+        let (model_port, _model_thread) = fake_model(
+            "It shipped on Monday.",
+            "The release shipped on Monday.",
+        );
+        let endpoint = format!("http://127.0.0.1:{model_port}/v1/chat/completions");
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let (tx, handle) = spawn_runner(
+            queue.clone(),
+            test_settings(spool, endpoint, 5_000, Some("test-key")),
+            logger,
+            runtime,
+        );
+        let record = wait_record(&queue, "task-rt01").await;
+        tx.send(true).ok();
+        let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(record["outcome"], "answered", "record: {record}");
+        assert_eq!(starts.load(Ordering::SeqCst), 2, "one retry on fresh container");
+    }
+
+    #[tokio::test]
+    async fn cancel_while_running_discards_result() {
+        let base = std::env::temp_dir().join(format!(
+            "webmoat-runner-cancel-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let spool = base.join("spool");
+        std::fs::create_dir_all(spool.join("in")).unwrap();
+        std::fs::create_dir_all(spool.join("out")).unwrap();
+        let queue = Arc::new(Queue::new());
+        queue.enqueue(spec("task-rt01"), now_ms(), 16, 64).unwrap();
+        let entered = Arc::new(AtomicBool::new(false));
+        let stop_model = Arc::new(AtomicBool::new(false));
+        let (model_port, server) = slow_model(entered.clone(), stop_model.clone());
+        let runtime = Arc::new(FakeContainer {
+            spool: spool.clone(),
+            results: HashMap::from([(
+                "task-rt01".to_string(),
+                result_page(
+                    "<html><body><p>The release shipped on Monday.</p></body></html>",
+                ),
+            )]),
+            fail_start: false,
+        });
+        let endpoint = format!("http://127.0.0.1:{model_port}/v1/chat/completions");
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let (tx, handle) = spawn_runner(
+            queue.clone(),
+            test_settings(spool, endpoint, 5_000, Some("test-key")),
+            logger,
+            runtime,
+        );
+        let wait_deadline = now_ms() + 5_000;
+        while !entered.load(Ordering::SeqCst) && now_ms() < wait_deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(entered.load(Ordering::SeqCst), "model call never started");
+        assert_eq!(
+            queue.cancel("task-rt01"),
+            webmoat_queue::CancelView::RunningPending
+        );
+        stop_model.store(true, Ordering::SeqCst);
+        let record = wait_record(&queue, "task-rt01").await;
+        tx.send(true).ok();
+        let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
+        let _ = server.join();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(record["outcome"], "cancelled", "record: {record}");
+        assert_eq!(record["reason"], "cancelled_running");
     }
 
     fn page_entry(patch: Value) -> Value {
@@ -3051,6 +3892,224 @@ mod tests {
         runtime.finish().await.unwrap();
         assert!(remove_marker.exists());
         assert!(!stop_marker.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn standalone_probe_checks_exit_and_custom_output() {
+        let base = bridged_base("standalone_probe");
+        let write_def = |name: &str, script: &str, expect_exit: i32, expect_output: &str| {
+            let path = base.join(format!("{name}.json"));
+            let def = json!({
+                "v": 1,
+                "id": "webmoat-container",
+                "kind": "delegated",
+                "commands": {
+                    "start": {"program": "/bin/sh", "args": ["-c", "true"], "timeoutMs": 2000},
+                    "remove": {"program": "/bin/sh", "args": ["-c", "true"], "timeoutMs": 2000},
+                    "stop": {"program": "/bin/sh", "args": ["-c", "true"], "timeoutMs": 2000},
+                    "repair": {"program": "/bin/sh", "args": ["-c", "true"], "timeoutMs": 2000},
+                },
+                "probe": {
+                    "program": "/bin/sh",
+                    "args": ["-c", script],
+                    "timeoutMs": 2000,
+                    "expectExit": expect_exit,
+                    "expectOutput": expect_output
+                },
+                "state": {"program": "/bin/sh", "args": ["-c", "echo exited 0"], "timeoutMs": 2000},
+                "policy": {"readyTimeoutMs": 15000, "maxLifetimeMs": 900000},
+            });
+            std::fs::write(&path, serde_json::to_string_pretty(&def).unwrap()).unwrap();
+            path
+        };
+        let custom = write_def("custom", "echo up", 0, "up");
+        let runtime = StandaloneRuntime::new(&custom).unwrap();
+        assert_eq!(runtime.probe().await.unwrap(), "up");
+        assert_eq!(runtime.probe_ready_value(), "up");
+        let nonzero = write_def("nonzero", "echo healthy; exit 3", 0, "healthy");
+        let runtime = StandaloneRuntime::new(&nonzero).unwrap();
+        assert!(runtime.probe().await.is_err(), "nonzero probe must not pass");
+        let mismatch = write_def("mismatch", "echo other", 0, "healthy");
+        let runtime = StandaloneRuntime::new(&mismatch).unwrap();
+        assert!(runtime.probe().await.is_err(), "output mismatch must not pass");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_command_times_out_and_drains_after_descendant_holder() {
+        let timed_out = CommandSpec {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), "sleep 5".to_string()],
+            timeout_ms: 150,
+        };
+        let started = Instant::now();
+        let err = run_command(&timed_out).await.unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(
+            started.elapsed().as_millis() < 2_000,
+            "command timeout took {:?}",
+            started.elapsed()
+        );
+        let holder = CommandSpec {
+            program: "/bin/sh".to_string(),
+            args: vec!["-c".to_string(), "sleep 5 & echo hi".to_string()],
+            timeout_ms: 2_000,
+        };
+        let outer = tokio::time::timeout(Duration::from_secs(3), run_command(&holder)).await;
+        let result = outer.expect("post-wait drain blocked on a descendant pipe holder");
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bridged_malformed_demand_does_not_repair() {
+        let base = bridged_base("malformed_demand");
+        let marker = base.join("repair.log");
+        let script = format!("echo run >> {}", marker.display());
+        let definition = bridged_definition(&base, 15_000, &script);
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let mut fake = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        fake.script_demand(webmoat_bridge::fake::Reply::Drop);
+        let runtime = BridgedRuntime::new(fake.discovery_path(), &definition, logger).unwrap();
+        let err = runtime.start().await.unwrap_err();
+        match err {
+            StartError::Failed(message) => {
+                assert!(message.contains("malformed"), "{message}");
+            }
+            other => panic!("expected failed, got {other:?}"),
+        }
+        assert!(!marker.exists(), "malformed reply must not run repair");
+        assert_eq!(fake.demand_count(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bridged_oversized_reply_is_malformed_not_unreachable() {
+        let base = bridged_base("oversized_reply");
+        let marker = base.join("repair.log");
+        let script = format!("echo run >> {}", marker.display());
+        let definition = bridged_definition(&base, 15_000, &script);
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let mut fake = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        fake.script_demand(webmoat_bridge::fake::Reply::Raw("x".repeat(70 * 1024)));
+        let runtime = BridgedRuntime::new(fake.discovery_path(), &definition, logger).unwrap();
+        let err = runtime.start().await.unwrap_err();
+        match err {
+            StartError::Failed(message) => {
+                assert!(message.contains("malformed"), "{message}");
+                assert!(message.contains("size cap"), "{message}");
+            }
+            other => panic!("expected failed, got {other:?}"),
+        }
+        assert!(!marker.exists(), "oversized reply must not run repair");
+        assert_eq!(fake.demand_count(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bridged_missing_ok_is_failure_not_holding() {
+        let base = bridged_base("missing_ok");
+        let marker = base.join("repair.log");
+        let script = format!("echo run >> {}", marker.display());
+        let definition = bridged_definition(&base, 15_000, &script);
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let mut fake = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        fake.script_demand(webmoat_bridge::fake::Reply::Json(json!({
+            "v":1,"service":"webmoat-container","phase":"starting"
+        })));
+        let runtime = BridgedRuntime::new(fake.discovery_path(), &definition, logger).unwrap();
+        let err = runtime.start().await.unwrap_err();
+        assert!(matches!(err, StartError::Failed(_)), "{err:?}");
+        assert!(!flag_value(&runtime.holding), "missing ok must not hold");
+        assert!(!flag_value(&runtime.release_pending));
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn bridged_malformed_status_entry_fails_finish() {
+        let base = bridged_base("malformed_status");
+        let definition = bridged_definition(&base, 15_000, "true");
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let mut fake = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        let runtime = BridgedRuntime::new(fake.discovery_path(), &definition, logger).unwrap();
+        runtime.start().await.unwrap();
+        fake.script_status(webmoat_bridge::fake::Reply::Json(json!({
+            "v":1,"pid":4242,"generation":"1234-5678",
+            "services":[{"phase":"ready"}]
+        })));
+        let err = runtime.finish().await.unwrap_err();
+        assert!(err.contains("malformed"), "{err}");
+        assert!(!flag_value(&runtime.holding));
+        assert!(!flag_value(&runtime.release_pending));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bridged_release_error_retains_pending_and_retries_before_demand() {
+        let base = bridged_base("release_error");
+        let marker = base.join("repair.log");
+        let script = format!("echo run >> {}", marker.display());
+        let definition = bridged_definition(&base, 15_000, &script);
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let mut fake = webmoat_bridge::fake::FakeBridge::start(&base).await;
+        let runtime = BridgedRuntime::new(fake.discovery_path(), &definition, logger).unwrap();
+        runtime.start().await.unwrap();
+        fake.script_release(webmoat_bridge::fake::Reply::Json(json!({
+            "v":1,"ok":false,"error":"refused","reason":"held"
+        })));
+        let err = runtime.finish().await.unwrap_err();
+        assert!(err.contains("bridge release failed"), "{err}");
+        assert!(flag_value(&runtime.holding));
+        assert!(flag_value(&runtime.release_pending));
+        assert!(runtime.release_error.lock().unwrap().is_some());
+        assert!(!marker.exists(), "non-unreachable release must not repair");
+        runtime.start().await.unwrap();
+        let requests = fake.requests();
+        let acts = actions(&requests);
+        assert_eq!(
+            acts,
+            vec!["demand", "release", "release", "demand"],
+            "requests: {:?}",
+            requests
+        );
+        assert!(!flag_value(&runtime.release_pending));
+        assert!(runtime.release_error.lock().unwrap().is_none());
+        assert!(flag_value(&runtime.holding));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn bridged_cancelled_release_keeps_holding_and_pending() {
+        let base = bridged_base("release_cancel");
+        let definition = bridged_definition(&base, 15_000, "true");
+        let logger = Arc::new(Logger::new(&base.join("webmoat.log"), 1_048_576).unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let discovery = base.join("endpoint");
+        std::fs::write(&discovery, format!("test-bridge-1 {port} 1234-5678\n")).unwrap();
+        let runtime = BridgedRuntime::new(discovery, &definition, logger).unwrap();
+        set_flag(&runtime.holding, true);
+        let server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                use tokio::io::AsyncReadExt;
+                let mut buf = [0u8; 256];
+                let _ = stream.read(&mut buf).await;
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        });
+        let timed = tokio::time::timeout(Duration::from_millis(100), runtime.abort()).await;
+        assert!(timed.is_err(), "release should still be awaiting a reply");
+        assert!(flag_value(&runtime.holding));
+        assert!(flag_value(&runtime.release_pending));
+        assert!(runtime.release_error.lock().unwrap().is_some());
+        server.abort();
         let _ = std::fs::remove_dir_all(&base);
     }
 }

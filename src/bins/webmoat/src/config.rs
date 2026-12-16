@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use webstack_core::{FieldError, SecretRef};
 
 pub const CONFIG_CAP: usize = 8 * 1_048_576;
+/// Upper bound on task deadline values so `received_at_ms + deadline_ms`
+/// stays within i64 with room for the current epoch.
+const MAX_DEADLINE_MS: u64 = 86_400_000;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -283,6 +286,14 @@ pub fn validate(cfg: &WebmoatConfig) -> Result<(), FieldError> {
     range("batch.maxMs", cfg.batch.max_ms, 60_000, 600_000)?;
     range("task.maxUrls", cfg.task.max_urls, 1, 10)?;
     range("task.maxQueryChars", cfg.task.max_query_chars, 1, 10_000)?;
+    range("task.minDeadlineMs", cfg.task.min_deadline_ms, 1, MAX_DEADLINE_MS)?;
+    range(
+        "task.defaultDeadlineMs",
+        cfg.task.default_deadline_ms,
+        1,
+        MAX_DEADLINE_MS,
+    )?;
+    range("task.maxDeadlineMs", cfg.task.max_deadline_ms, 1, MAX_DEADLINE_MS)?;
     if !(cfg.task.min_deadline_ms <= cfg.task.default_deadline_ms
         && cfg.task.default_deadline_ms <= cfg.task.max_deadline_ms)
     {
@@ -360,7 +371,7 @@ pub fn cross_check(cfg: &WebmoatConfig, root: &Path) -> Result<(), FieldError> {
         &cfg.egress.advertise,
         cfg.container.memory_mib,
     )?;
-    if cfg.batch.max_ms + 60_000 > 900_000 {
+    if cfg.batch.max_ms.saturating_add(60_000) > 900_000 {
         return Err(FieldError::new(
             "batch.maxMs",
             "batch.maxMs plus 60000 must stay within the container maxLifetimeMs 900000",
@@ -477,5 +488,33 @@ mod tests {
         assert!(per_file_holds_largest_body(8_392_704, 8_388_608));
         assert!(!per_file_holds_largest_body(8_388_608, 8_388_608));
         assert!(!per_file_holds_largest_body(1_048_576, 8_388_608));
+    }
+
+    #[test]
+    fn deadline_values_are_range_bounded() {
+        let cfg: WebmoatConfig =
+            serde_json::from_str(&crate::template_config()).unwrap();
+        assert!(validate(&cfg).is_ok(), "template must validate");
+
+        let mut huge_max = cfg.clone();
+        huge_max.task.max_deadline_ms = u64::MAX;
+        let err = validate(&huge_max).unwrap_err();
+        assert_eq!(err.field, "task.maxDeadlineMs");
+
+        let mut huge_default = cfg.clone();
+        huge_default.task.default_deadline_ms = i64::MAX as u64 + 1;
+        let err = validate(&huge_default).unwrap_err();
+        assert_eq!(err.field, "task.defaultDeadlineMs");
+
+        let mut zero_min = cfg.clone();
+        zero_min.task.min_deadline_ms = 0;
+        zero_min.task.default_deadline_ms = 0;
+        let err = validate(&zero_min).unwrap_err();
+        assert_eq!(err.field, "task.minDeadlineMs");
+
+        let mut overflow_max = cfg;
+        overflow_max.task.max_deadline_ms = MAX_DEADLINE_MS + 1;
+        let err = validate(&overflow_max).unwrap_err();
+        assert_eq!(err.field, "task.maxDeadlineMs");
     }
 }

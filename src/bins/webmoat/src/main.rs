@@ -12,8 +12,11 @@ mod server;
 use config::{cross_check, load_config, resolve_key, validate, WebmoatConfig};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use webstack_control::{fetch_snapshot, read_endpoint, InstallerSpec};
+use std::time::Duration;
+use webmoat_runner::ContainerRuntime;
+use webstack_control::{read_endpoint, InstallerSpec};
 use webstack_core::fsx::resolve_paths;
+use webstack_types::EndpointBody;
 use webstack_core::{
     count_residue, current_exe, display, exe_matches_instance, last_log_line, pid_alive,
 };
@@ -233,8 +236,13 @@ fn root_outside_localappdata(root: &Path) -> bool {
     let Ok(local) = std::env::var("LOCALAPPDATA") else {
         return false;
     };
-    let root_s = root.display().to_string().to_lowercase();
-    !root_s.starts_with(&local.to_lowercase())
+    !path_within(root, Path::new(&local))
+}
+
+fn path_within(child: &Path, base: &Path) -> bool {
+    let child_s = child.display().to_string().to_lowercase();
+    let base_s = base.display().to_string().to_lowercase();
+    Path::new(&child_s).starts_with(Path::new(&base_s))
 }
 
 fn bridge_row(path: &str, entry: Option<&webmoat_bridge::ServiceEntry>, timed_out: bool) -> String {
@@ -255,23 +263,109 @@ fn bridge_row(path: &str, entry: Option<&webmoat_bridge::ServiceEntry>, timed_ou
     }
 }
 
-async fn poll_bridge_row(path: &str) -> String {
+async fn poll_bridge_row(path: &str, budget: Duration) -> String {
     let client = match webmoat_bridge::BridgeClient::new(PathBuf::from(path)) {
         Ok(client) => client,
         Err(_) => return bridge_row(path, None, true),
     };
-    let polled = tokio::time::timeout(
-        std::time::Duration::from_millis(500),
-        client.status_entry("webmoat"),
-    )
-    .await;
+    let polled = tokio::time::timeout(budget, client.status_entry("webmoat")).await;
     match polled {
         Ok(Ok(entry)) => bridge_row(path, entry.as_ref(), false),
         _ => bridge_row(path, None, true),
     }
 }
 
+fn probe_budget(deadline: tokio::time::Instant) -> Duration {
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let cap = Duration::from_millis(500);
+    if remaining < cap {
+        remaining
+    } else {
+        cap
+    }
+}
+
+enum StatusProbe {
+    Ready(serde_json::Value),
+    Timeout,
+    Unreachable,
+}
+
+async fn fetch_status_snapshot(endpoint: &EndpointBody, budget: Duration) -> StatusProbe {
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(budget.max(Duration::from_millis(1)))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return StatusProbe::Unreachable,
+    };
+    let url = format!("http://127.0.0.1:{}/v1/status", endpoint.port);
+    let resp = match client.get(&url).bearer_auth(&endpoint.token).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return if e.is_timeout() {
+                StatusProbe::Timeout
+            } else {
+                StatusProbe::Unreachable
+            };
+        }
+    };
+    if !resp.status().is_success() {
+        return StatusProbe::Unreachable;
+    }
+    match resp.json::<serde_json::Value>().await {
+        Ok(value) => match value.get("data").cloned() {
+            Some(data) => StatusProbe::Ready(data),
+            None => StatusProbe::Unreachable,
+        },
+        Err(e) => {
+            if e.is_timeout() {
+                StatusProbe::Timeout
+            } else {
+                StatusProbe::Unreachable
+            }
+        }
+    }
+}
+
+fn format_container_row(health: &str, state: &str, code: Option<i64>) -> String {
+    let health = match health.trim() {
+        "healthy" | "starting" | "unhealthy" => health.trim(),
+        _ => "unknown",
+    };
+    let state = match state.trim() {
+        "running" | "exited" | "dead" => state.trim(),
+        _ => "unknown",
+    };
+    let code = code
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "null".to_string());
+    format!("container present health={health} state={state} code={code}")
+}
+
+async fn container_probe_row(definition: &Path, budget: Duration) -> Option<String> {
+    let runtime = webmoat_runner::StandaloneRuntime::new(definition).ok()?;
+    let probed = tokio::time::timeout(budget, async {
+        let health = runtime.probe().await;
+        let state = runtime.state().await;
+        (health, state)
+    })
+    .await;
+    match probed {
+        Err(_) => Some("container timeout".to_string()),
+        Ok((Ok(health), Ok(state))) => {
+            if state.status == "absent" {
+                return Some("container absent".to_string());
+            }
+            Some(format_container_row(&health, &state.status, state.exit_code))
+        }
+        Ok(_) => Some("container absent".to_string()),
+    }
+}
+
 async fn print_status(root: &Path, config_path: &Path) -> i32 {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(1800);
     let mut resolved = true;
     let mut rows: Vec<String> = Vec::new();
     rows.push(format!("binary {} 0.1.0", display(&current_exe())));
@@ -288,9 +382,7 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
         Err(e) => {
             rows.push(format!("config {} invalid {}", display(config_path), e.field));
             resolved = false;
-            // Keep a parsed config for row values when only the
-            // definition cross-check failed.
-            load_validated(config_path).ok()
+            None
         }
     };
     if cfg_result.is_err() && !config_path.exists() {
@@ -333,21 +425,34 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
     let mut snapshot: Option<serde_json::Value> = None;
     match read_endpoint(root) {
         Some(endpoint) => {
-            snapshot = fetch_snapshot(&endpoint, 500).await;
-            if snapshot.is_some() {
-                rows.push(format!(
-                    "endpoint {} port={} listening",
-                    display(&endpoint_path),
-                    endpoint.port
-                ));
-            } else {
-                rows.push(format!(
-                    "endpoint {} port={} unreachable",
-                    display(&endpoint_path),
-                    endpoint.port
-                ));
-                if lock_live_now {
-                    resolved = false;
+            match fetch_status_snapshot(&endpoint, probe_budget(deadline)).await {
+                StatusProbe::Ready(value) => {
+                    snapshot = Some(value);
+                    rows.push(format!(
+                        "endpoint {} port={} listening",
+                        display(&endpoint_path),
+                        endpoint.port
+                    ));
+                }
+                StatusProbe::Timeout => {
+                    rows.push(format!(
+                        "endpoint {} port={} timeout",
+                        display(&endpoint_path),
+                        endpoint.port
+                    ));
+                    if lock_live_now {
+                        resolved = false;
+                    }
+                }
+                StatusProbe::Unreachable => {
+                    rows.push(format!(
+                        "endpoint {} port={} unreachable",
+                        display(&endpoint_path),
+                        endpoint.port
+                    ));
+                    if lock_live_now {
+                        resolved = false;
+                    }
                 }
             }
         }
@@ -409,31 +514,38 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
         .unwrap_or("none");
     rows.push(format!("queue pending={pending} clients={clients} batch={batch_label}"));
 
-    // Container row from the snapshot when a batch is live.
-    let container_row = snapshot.as_ref().and_then(|s| {
+    // Container row from the declared container probe; the snapshot
+    // fields are only a fallback when the definition cannot be read.
+    let snapshot_container_row = snapshot.as_ref().and_then(|s| {
         let present = s.pointer("/container/present")?.as_bool()?;
         if present {
             let health = s.pointer("/container/health")?.as_str().unwrap_or("unknown");
             let state = s.pointer("/container/state")?.as_str().unwrap_or("unknown");
             let code = s
                 .pointer("/container/code")
-                .and_then(serde_json::Value::as_i64)
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| "null".to_string());
-            Some(format!("container present health={health} state={state} code={code}"))
+                .and_then(serde_json::Value::as_i64);
+            Some(format_container_row(health, state, code))
         } else {
             Some("container absent".to_string())
         }
     });
+    let container_row = match &cfg {
+        Some(c) => match container_probe_row(&c.definition_abs(root), probe_budget(deadline)).await {
+            Some(row) => Some(row),
+            None => snapshot_container_row,
+        },
+        None => snapshot_container_row,
+    };
     rows.push(container_row.unwrap_or_else(|| "container absent".to_string()));
 
     // Bridge row.
     let bridge = snapshot
         .as_ref()
         .and_then(|s| s.get("bridgeEndpoint"))
-        .and_then(serde_json::Value::as_str);
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
     match bridge {
-        Some(p) => rows.push(poll_bridge_row(p).await),
+        Some(p) => rows.push(poll_bridge_row(&p, probe_budget(deadline)).await),
         None => rows.push("bridge none".to_string()),
     }
 
@@ -643,9 +755,12 @@ fn existing_definition_inputs(root: &Path, config_path: &Path) -> (PathBuf, Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{bridge_row, existing_definition_inputs, installer_spec, template_config};
+    use super::{
+        bridge_row, container_probe_row, existing_definition_inputs, format_container_row,
+        installer_spec, path_within, template_config,
+    };
     use serde_json::{json, Value};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn entry(phase: &str, reason: Option<&str>, retries: Option<u64>) -> webmoat_bridge::ServiceEntry {
         webmoat_bridge::ServiceEntry {
@@ -768,6 +883,58 @@ mod tests {
         std::fs::write(&custom, changed.to_string()).unwrap();
         let err = (spec.validate)(&root, &custom, &defs).unwrap_err();
         assert_eq!(err.field, "container.definition");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn path_within_uses_path_component_boundary_and_case() {
+        assert!(path_within(
+            Path::new("/home/user/AppData/Local/webmoat"),
+            Path::new("/home/user/AppData/Local")
+        ));
+        assert!(path_within(
+            Path::new("/home/user/appdata/local/webmoat"),
+            Path::new("/home/user/AppData/Local")
+        ));
+        assert!(!path_within(
+            Path::new("/home/user/AppData/Local2"),
+            Path::new("/home/user/AppData/Local")
+        ));
+        assert!(!path_within(
+            Path::new("/home/user/AppData/Local-other/webmoat"),
+            Path::new("/home/user/AppData/Local")
+        ));
+    }
+
+    #[test]
+    fn container_row_formats_health_state_and_code() {
+        assert_eq!(
+            format_container_row("healthy", "running", None),
+            "container present health=healthy state=running code=null"
+        );
+        assert_eq!(
+            format_container_row("weird", "created", Some(3)),
+            "container present health=unknown state=unknown code=3"
+        );
+    }
+
+    #[tokio::test]
+    async fn container_probe_timeout_prints_timeout() {
+        let root = temp_root("probe");
+        let def = json!({
+            "commands": {
+                "start": {"program": "true", "args": [], "timeoutMs": 2000},
+                "remove": {"program": "true", "args": [], "timeoutMs": 2000},
+                "stop": {"program": "true", "args": [], "timeoutMs": 2000}
+            },
+            "probe": {"program": "sleep", "args": ["5"], "timeoutMs": 5000, "expectExit": 0, "expectOutput": "healthy"},
+            "state": {"program": "true", "args": [], "timeoutMs": 2000},
+            "policy": {"readyTimeoutMs": 15000}
+        });
+        let path = root.join("container.json");
+        std::fs::write(&path, def.to_string()).unwrap();
+        let row = container_probe_row(&path, std::time::Duration::from_millis(50)).await;
+        assert_eq!(row.as_deref(), Some("container timeout"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

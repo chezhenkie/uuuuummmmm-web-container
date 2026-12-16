@@ -145,7 +145,14 @@ impl BridgeClient {
             .ok_or_else(|| {
                 LineError::Malformed("status reply has no services array".to_string())
             })?;
-        Ok(services.iter().filter_map(entry_from).collect())
+        let mut entries = Vec::with_capacity(services.len());
+        for value in services {
+            let entry = entry_from(value).map_err(|message| {
+                LineError::Malformed(format!("status reply service entry: {message}"))
+            })?;
+            entries.push(entry);
+        }
+        Ok(entries)
     }
 
     pub async fn status_entry(&self, service: &str) -> Result<Option<ServiceEntry>, LineError> {
@@ -233,12 +240,9 @@ impl BridgeClient {
         if let Err(e) = timeout_or_io(write, timeout).await {
             return Err(AttemptError::Failed(unreachable_io("write", &e)));
         }
-        let reply = read_line(&mut stream, timeout).await;
-        let reply = match reply {
+        let reply = match read_line(&mut stream, timeout).await {
             Ok(r) => r,
-            Err(e) => {
-                return Err(AttemptError::Failed(unreachable_io("read", &e)));
-            }
+            Err(e) => return Err(AttemptError::Failed(e)),
         };
         let text = reply.trim_end_matches(['\r', '\n']);
         let (generation, json_text) = match text.split_once(' ') {
@@ -260,7 +264,11 @@ impl BridgeClient {
                 ))))
             }
         };
-        reply_value(value).map_err(AttemptError::Failed)
+        let require_ok = matches!(
+            action.split_whitespace().next(),
+            Some("demand") | Some("release")
+        );
+        reply_value(value, require_ok).map_err(AttemptError::Failed)
     }
 }
 
@@ -279,7 +287,7 @@ fn unreachable_io(what: &str, message: &str) -> LineError {
     LineError::Unreachable(format!("{what} failed: {message}"))
 }
 
-async fn read_line(stream: &mut TcpStream, timeout: Duration) -> Result<String, String> {
+async fn read_line(stream: &mut TcpStream, timeout: Duration) -> Result<String, LineError> {
     let read = async {
         let mut buf: Vec<u8> = Vec::with_capacity(1024);
         let mut chunk = [0u8; 4096];
@@ -302,19 +310,31 @@ async fn read_line(stream: &mut TcpStream, timeout: Duration) -> Result<String, 
         Ok(buf)
     };
     let bytes = match tokio::time::timeout(timeout, read).await {
-        Ok(Ok(b)) => b,
-        Ok(Err(e)) => return Err(e.to_string()),
-        Err(_) => return Err("read timed out".to_string()),
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::InvalidData => {
+            return Err(LineError::Malformed(e.to_string()))
+        }
+        Ok(Err(e)) => {
+            return Err(LineError::Unreachable(format!("read failed: {e}")))
+        }
+        Err(_) => {
+            return Err(LineError::Unreachable(
+                "read failed: read timed out".to_string(),
+            ))
+        }
     };
     if bytes.is_empty() {
-        return Err("bridge closed the connection with no reply".to_string());
+        return Err(LineError::Malformed(
+            "bridge closed the connection with no reply".to_string(),
+        ));
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Map a parsed reply onto a value or a typed failure. A reply
-/// with no `ok` field is a status-shaped success.
-fn reply_value(value: Value) -> Result<Value, LineError> {
+/// Map a parsed reply onto a value or a typed failure. Demand and
+/// release replies must carry an explicit boolean `ok`; status replies
+/// have no `ok` field and pass through as status-shaped successes.
+fn reply_value(value: Value, require_ok: bool) -> Result<Value, LineError> {
     if let Some(v) = value.get("v") {
         if v.as_i64() != Some(1) {
             return Err(LineError::Version(format!(
@@ -322,9 +342,9 @@ fn reply_value(value: Value) -> Result<Value, LineError> {
             )));
         }
     }
-    match value.get("ok").and_then(Value::as_bool) {
-        Some(true) | None => Ok(value),
-        Some(false) => {
+    match value.get("ok") {
+        Some(Value::Bool(true)) => Ok(value),
+        Some(Value::Bool(false)) => {
             let error = value
                 .get("error")
                 .and_then(Value::as_str)
@@ -353,51 +373,99 @@ fn reply_value(value: Value) -> Result<Value, LineError> {
                 ))),
             }
         }
+        Some(_) => Err(LineError::Malformed(
+            "reply ok field is not a boolean".to_string(),
+        )),
+        None if require_ok => Err(LineError::Malformed(
+            "reply has no ok field".to_string(),
+        )),
+        None => Ok(value),
     }
 }
 
-fn entry_from(value: &Value) -> Option<ServiceEntry> {
-    let id = value.get("id")?.as_str()?.to_string();
-    let phase = value
+fn entry_from(value: &Value) -> Result<ServiceEntry, String> {
+    let obj = value
+        .as_object()
+        .ok_or_else(|| "entry is not an object".to_string())?;
+    let id = obj
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "entry id missing".to_string())?
+        .to_string();
+    let phase = obj
         .get("phase")
         .and_then(Value::as_str)
-        .unwrap_or_default()
+        .ok_or_else(|| format!("entry {id} phase missing"))?
         .to_string();
-    let reason = value
-        .get("reason")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let observed = value.get("observed");
-    let observed_bool = |field: &str| {
-        observed
-            .and_then(|o| o.get(field))
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
+    let optional_str = |field: &str| -> Result<Option<String>, String> {
+        match obj.get(field) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => Err(format!("entry {id} field {field} is not a string")),
+        }
     };
-    let forced = value.get("forced").and_then(Value::as_bool).unwrap_or(false)
-        || observed_bool("forced")
+    let reason = optional_str("reason")?;
+    let instance = optional_str("instance")?;
+    let expires_at = match obj.get("expiresAt") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64().ok_or_else(|| {
+            format!("entry {id} field expiresAt is not an integer")
+        })?),
+    };
+    let retries = match obj.get("retries") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| {
+            format!("entry {id} field retries is not an integer")
+        })?),
+    };
+    let forced_field = match obj.get("forced") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => return Err(format!("entry {id} field forced is not a boolean")),
+    };
+    let observed = match obj.get("observed") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(observed)) => Some(observed),
+        Some(_) => return Err(format!("entry {id} field observed is not an object")),
+    };
+    let observed_str = |field: &str| -> Result<Option<String>, String> {
+        match observed.and_then(|o| o.get(field)) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => Err(format!("entry {id} observed.{field} is not a string")),
+        }
+    };
+    let probe = observed_str("probe")?;
+    let observed_state = observed_str("state")?;
+    let exit_code = match observed.and_then(|o| o.get("exitCode")) {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_i64().ok_or_else(|| {
+            format!("entry {id} observed.exitCode is not an integer")
+        })?),
+    };
+    let observed_forced = match observed.and_then(|o| o.get("forced")) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => {
+            return Err(format!("entry {id} observed.forced is not a boolean"))
+        }
+    };
+    let forced = forced_field
+        || observed_forced
         || reason.as_deref() == Some("forced")
         || (phase == "exited" && reason.as_deref() == Some("expired"));
-    Some(ServiceEntry {
+    Ok(ServiceEntry {
         id,
         phase,
-        expires_at: value.get("expiresAt").and_then(Value::as_i64),
-        retries: value.get("retries").and_then(Value::as_u64),
-        instance: value
-            .get("instance")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        expires_at,
+        retries,
+        instance,
         reason,
         forced,
-        probe: observed
-            .and_then(|o| o.get("probe"))
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        observed_state: observed
-            .and_then(|o| o.get("state"))
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        exit_code: observed.and_then(|o| o.get("exitCode")).and_then(Value::as_i64),
+        probe,
+        observed_state,
+        exit_code,
     })
 }
 
@@ -537,6 +605,70 @@ mod tests {
         let fake = FakeBridge::start(&dir).await;
         let c = client(&fake);
         assert!(c.status_entry("webmoat-container").await.unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn eof_reply_is_malformed_not_unreachable() {
+        let dir = test_dir("eof");
+        let mut fake = FakeBridge::start(&dir).await;
+        fake.script_demand(Reply::Drop);
+        let c = client(&fake);
+        let err = c.demand("webmoat-container").await.unwrap_err();
+        assert!(matches!(err, LineError::Malformed(_)), "{err:?}");
+        assert!(!err.is_unreachable());
+        assert_eq!(fake.demand_count(), 1, "malformed reply must not retry");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn oversized_reply_line_is_malformed() {
+        let dir = test_dir("oversize");
+        let mut fake = FakeBridge::start(&dir).await;
+        fake.script_demand(Reply::Raw("x".repeat(MAX_LINE_BYTES + 16)));
+        let c = client(&fake);
+        let err = c.demand("webmoat-container").await.unwrap_err();
+        assert!(matches!(err, LineError::Malformed(_)), "{err:?}");
+        assert!(!err.is_unreachable());
+        assert_eq!(fake.demand_count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_ok_is_malformed_for_demand_and_release() {
+        let dir = test_dir("missingok");
+        let mut fake = FakeBridge::start(&dir).await;
+        fake.script_demand(Reply::Json(json!({
+            "v":1,"service":"webmoat-container","phase":"starting"
+        })));
+        fake.script_release(Reply::Json(json!({
+            "v":1,"service":"webmoat-container","phase":"stopping"
+        })));
+        let c = client(&fake);
+        let demand = c.demand("webmoat-container").await.unwrap_err();
+        assert!(matches!(demand, LineError::Malformed(_)), "{demand:?}");
+        let release = c.release("webmoat-container").await.unwrap_err();
+        assert!(matches!(release, LineError::Malformed(_)), "{release:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn malformed_status_entry_is_rejected() {
+        let dir = test_dir("badstatus");
+        let mut fake = FakeBridge::start(&dir).await;
+        fake.script_status(Reply::Json(json!({
+            "v":1,"pid":4242,"generation":"1234-5678",
+            "services":[{"phase":"ready"}]
+        })));
+        fake.script_status(Reply::Json(json!({
+            "v":1,"pid":4242,"generation":"1234-5678",
+            "services":[{"id":"webmoat-container"}]
+        })));
+        let c = client(&fake);
+        let first = c.status().await.unwrap_err();
+        assert!(matches!(first, LineError::Malformed(_)), "{first:?}");
+        let second = c.status_entry("webmoat-container").await.unwrap_err();
+        assert!(matches!(second, LineError::Malformed(_)), "{second:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -300,20 +300,58 @@ pub fn valid_task_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Loose ISO UTC shape: `YYYY-MM-DDTHH:MM:SS(.fff)?Z`.
+/// Strict ISO UTC shape: `YYYY-MM-DDTHH:MM:SS(.fff)?Z` with valid
+/// calendar and clock ranges and no trailing characters.
 pub fn valid_iso_utc(text: &str) -> bool {
     let bytes = text.as_bytes();
-    if bytes.len() < 20 || !text.ends_with('Z') || bytes.get(10) != Some(&b'T') {
+    let fractional = match bytes.len() {
+        20 => false,
+        24 if bytes[19] == b'.' => true,
+        _ => return false,
+    };
+    if bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+        || bytes[bytes.len() - 1] != b'Z'
+    {
         return false;
     }
     let digit = |i: usize| bytes.get(i).is_some_and(|b| b.is_ascii_digit());
-    [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
-        .iter()
-        .all(|&i| digit(i))
-        && bytes.get(4) == Some(&b'-')
-        && bytes.get(7) == Some(&b'-')
-        && bytes.get(13) == Some(&b':')
-        && bytes.get(16) == Some(&b':')
+    let positions = [
+        0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18,
+    ];
+    if !positions.iter().all(|&i| digit(i)) {
+        return false;
+    }
+    if fractional && !(digit(20) && digit(21) && digit(22)) {
+        return false;
+    }
+    let num = |start: usize| -> u32 {
+        (bytes[start] - b'0') as u32 * 10 + (bytes[start + 1] - b'0') as u32
+    };
+    let year = (bytes[0] - b'0') as u32 * 1000
+        + (bytes[1] - b'0') as u32 * 100
+        + (bytes[2] - b'0') as u32 * 10
+        + (bytes[3] - b'0') as u32;
+    let month = num(5);
+    let day = num(8);
+    let hour = num(11);
+    let minute = num(14);
+    let second = num(17);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days_in_month).contains(&day)
+        && hour <= 23
+        && minute <= 59
+        && second <= 59
 }
 
 #[cfg(test)]
@@ -413,5 +451,41 @@ mod tests {
             normalize_url("https://münchen.de/page").unwrap(),
             "https://xn--mnchen-3ya.de/page"
         );
+    }
+
+    #[test]
+    fn iso_utc_validation_is_strict() {
+        assert!(valid_iso_utc("2026-01-01T10:00:00Z"));
+        assert!(valid_iso_utc("2026-01-01T10:00:00.000Z"));
+        assert!(valid_iso_utc("2024-02-29T23:59:59.999Z"));
+        for bad in [
+            "2026-01-01T10:00:00junkZ",
+            "2026-01-01T10:00:00.0000Z",
+            "2026-01-01T10:00:00.00Z",
+            "2026-01-01T10:00:00.00xZ",
+            "2026-01-01T10:00:00Zx",
+            "2026-01-01T10:00:00+00:00",
+            "2026-13-01T10:00:00.000Z",
+            "2026-00-01T10:00:00.000Z",
+            "2026-01-00T10:00:00.000Z",
+            "2026-01-32T10:00:00.000Z",
+            "2026-02-29T10:00:00.000Z",
+            "2026-04-31T10:00:00.000Z",
+            "2026-01-01T24:00:00.000Z",
+            "2026-01-01T10:60:00.000Z",
+            "2026-01-01T10:00:60.000Z",
+            "2026-01-01 10:00:00Z",
+            "2026-1-01T10:00:00Z",
+            "2026-01-01T10:00:00",
+            "",
+        ] {
+            assert!(!valid_iso_utc(bad), "accepted {bad:?}");
+        }
+        let mut bad_env = envelope();
+        bad_env["createdAt"] = json!("2026-01-01T10:00:00junkZ");
+        assert!(matches!(
+            validate_envelope(&bad_env, &cfg()),
+            Err(AdmissionError::Invalid { ref field, .. }) if field == "createdAt"
+        ));
     }
 }
