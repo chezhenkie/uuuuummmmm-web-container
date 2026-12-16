@@ -133,6 +133,7 @@ pub fn container_definition(spool_abs: &Path, advertise: &str, memory_mib: u64) 
                     "--cap-drop", "ALL",
                     "--cap-add", "SETUID",
                     "--cap-add", "SETGID",
+                    "--cap-add", "KILL",
                     "--security-opt", "no-new-privileges",
                     "--mount", in_mount,
                     "--mount", out_mount,
@@ -412,6 +413,7 @@ mod tests {
         assert!(start_args.windows(2).any(|w| w[0] == "--cap-drop" && w[1] == "ALL"));
         assert!(start_args.windows(2).any(|w| w[0] == "--cap-add" && w[1] == "SETUID"));
         assert!(start_args.windows(2).any(|w| w[0] == "--cap-add" && w[1] == "SETGID"));
+        assert!(start_args.windows(2).any(|w| w[0] == "--cap-add" && w[1] == "KILL"));
         // A different spool path must fail with the field name.
         let err = validate_container_definition(&path, &root.join("elsewhere"), advertise, 4096)
             .unwrap_err();

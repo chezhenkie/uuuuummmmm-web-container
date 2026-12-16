@@ -46,7 +46,7 @@ host_path() {
   esac
 }
 "$DOCKER" run -d --name "$NAME" \
-  --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID \
+  --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add KILL \
   --security-opt no-new-privileges \
   --dns=127.0.0.1 \
   --mount "type=bind,src=$(host_path "$WORK/in"),dst=/spool/in,readonly" \

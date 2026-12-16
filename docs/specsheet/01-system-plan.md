@@ -153,7 +153,7 @@ No screen detects every injected instruction. The design assumes some hostile te
 
 ## Runtime isolation
 
-- Unprivileged container: `--cap-drop ALL` with only `SETUID` and `SETGID` returned so the root s6-overlay supervisor can drop services to the dedicated non-root user `webmoat`, `no-new-privileges`, a read-only root filesystem, and tmpfs for the writable directories. The entrypoint, init-proxy and both Playwright services run as that user and both browser sandboxes stay enabled (spec 04, spec 05); the container is the process boundary.
+- Unprivileged container: `--cap-drop ALL` with only `SETUID`, `SETGID` and `KILL` returned so the root s6-overlay supervisor can drop services to the dedicated non-root user `webmoat` and stop them, `no-new-privileges`, a read-only root filesystem, and tmpfs for the writable directories. The entrypoint, init-proxy and both Playwright services run as that user and both browser sandboxes stay enabled (spec 04, spec 05); the container is the process boundary.
 - One spool directory from the host, split into `in/` for task requests, read-only, and `out/` for results, writable. No other mount, no home directory, no repository, no container socket, no host credentials.
 - Memory, CPU and process limits, so a runaway browser cannot starve the host.
 - The browser profile lives in tmpfs and disappears with the container.
