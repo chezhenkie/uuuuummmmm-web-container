@@ -25,10 +25,9 @@ if [ "$code" -ne 0 ]; then
   mkdir -p /run/s6-linux-init-container-results
   printf '%s\n' "$code" > /run/s6-linux-init-container-results/exitcode
   if [ -x /run/s6/basedir/bin/halt ]; then
-    exec /run/s6/basedir/bin/halt
-  fi
-  if [ -x /command/s6-svscanctl ]; then
-    exec /command/s6-svscanctl -t /run/service
+    /run/s6/basedir/bin/halt || true
+  elif [ -x /command/s6-svscanctl ]; then
+    /command/s6-svscanctl -t /run/service || true
   fi
 fi
 exit "$code"

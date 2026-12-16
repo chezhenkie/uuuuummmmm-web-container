@@ -266,9 +266,6 @@ jobs:
             done
             echo "case $name state=$state" >&2
             docker logs "$name" 2>&1 | tail -n 30 >&2 || true
-            if docker cp "$name:/run/s6-linux-init-container-results/exitcode" "$RUNNER_TEMP/p16-exitcode.txt" >/dev/null 2>&1; then
-              echo "exitcode file: $(cat "$RUNNER_TEMP/p16-exitcode.txt")" >&2
-            fi
             docker rm -f "$name" >/dev/null 2>&1 || true
             printf '%s' "$state"
           }
