@@ -62,7 +62,7 @@ Control endpoint body:
 ```
 
 - Bound on `127.0.0.1:0`; the token is 32 lowercase hex from OS randomness, fresh per process, never logged and never in argv. Written `0600`, replaced atomically on every start, removed on clean exit. A stale file is accepted only when the pid is alive and the request is answered.
-- The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads the token for the control routes and re-reads the file once on a 401, retrying the request once, because a restart writes a new token. Stop, reload and cancel use that retry; the plain `status` snapshot fetch is a single attempt gated on the endpoint file being present, with no re-read on a 401. The MCP listener is separate and fixed; it is not this file.
+- The bridge never reads the token; it may read the file pid and presence only, to tell a missing endpoint from a dead pid. The CLI reads the token for the control routes and re-reads the file once on a 401, retrying the request once, because a restart writes a new token. Stop, reload, cancel and the plain `status` snapshot fetch use that retry. The MCP listener is separate and fixed; it is not this file.
 - The JSON status snapshot is the machine read for the CLI; plain `status` composes most rows (tasks, clients, tokens, last task) from the root folder files and uses snapshot success only for the endpoint and MCP liveness rows. The bridge runs `status` off the supervisor loop for display and never gates readiness on it, and it calls no control route: stop goes through the declared `gatehouse stop` command.
 - The lock's `create_new` rejects a second instance before the endpoint exists. The second run logs the pid and exits 4.
 
@@ -127,7 +127,7 @@ The bridge's 10 s `stopGraceMs` and the declared `gatehouse stop` command with a
 
 ## 4. Configuration
 
-Strict JSON, unknown fields fail, `v` is 1. Paths are relative to the root folder unless absolute. Gatehouse never rewrites `config.json`; config writes belong to the installer and the operator.
+Strict JSON, unknown fields fail, `v` is 1. `tokens.file`, `tokens.shimFile` and `records.file` are relative to the root folder only and reject absolute paths and `..`; `forward.webmoatEndpoint` and `logging.file` may be relative to the root folder or absolute. Gatehouse never rewrites `config.json`; config writes belong to the installer and the operator.
 
 ```json
 {
@@ -194,7 +194,7 @@ Cross-checks at load:
 - The records file may be absent (including a missing parent directory) and is created on first write; its directory is not checked at load. An invalid existing records file is a startup failure; later write failures are logged and the in-memory map is kept.
 - The shim file is optional; a missing file is reported by `status` and `check` but does not stop gatehouse.
 - The MCP port is not the bridge's, not webmoat's control port and not gatehouse's control port. A bind failure exits 3.
-- A change to `mcp`, `forward`, `records.file` or `logging` requires a restart; `reload` returns `restart_required` for those. `task` and `results` apply on reload. The token store applies on reload, but changing `tokens.file` swaps only the in-memory store: `lastUsedAt` flushes continue to the startup store path until restart.
+- A change to `mcp`, `forward`, `records.file` or `logging` requires a restart; `reload` returns `restart_required` for those. `task` and `results` apply on reload. The token store applies on reload; changing `tokens.file` swaps the in-memory store and the `lastUsedAt` flush path to the new store file.
 
 ## 5. Token store and token CLI
 
@@ -339,7 +339,7 @@ Tools:
 2. Look up the task by id. An unknown id, or a task owned by another client, is `not_found` with no detail.
 3. A cached record is returned and removed from the cache; metadata `read: true`. A second read is `not_found` with reason `consumed`.
 4. A running task is on the background poll; a direct `GET /v1/tasks/{id}` may return the record and cache it. Still running returns `{"taskId","state":"running"}`; 404 marks the metadata `lost` and returns `lost`; a transport error returns `unavailable`.
-5. A `lost` task returns `lost` with the recorded reason `restart`, `retention`, `evicted`, `forward` or `auth`.
+5. A `lost` task returns `lost` with the recorded reason `restart`, `retention`, `evicted`, `expired`, `forward` or `auth`.
 6. A `done` task with no cached record and `read: true` returns `not_found` with reason `consumed`; with `read: false` it is a state error and returns `lost` with reason `evicted`.
 
 ### Admission mapping
@@ -401,12 +401,12 @@ There is no cancel tool. The operator cancels through the control endpoint:
 }
 ```
 
-- States: `queued`, `running`, `done`, `lost`. `done` carries the webmoat outcome, or `busy`/`host_denied` when a refusal created no record; `lost` carries `restart`, `retention`, `evicted`, `forward` or `auth`.
+- States: `queued`, `running`, `done`, `lost`. `done` carries the webmoat outcome, or `busy`/`host_denied` when a refusal created no record; `lost` carries `restart`, `retention`, `evicted`, `expired`, `forward` or `auth`.
 - Fields: task id, client, state, outcome, reason, created, updated, cancel requested, read. No query, URL, answer, quotation, warning, source or page text.
 - Cap `records.maxRecords` (1000 default); the oldest by `createdAt` is dropped on overflow. Writes are atomic through a temp sibling and a rename. A write failure logs and keeps the in-memory map; the next write retries.
 - The file is read at start. Every `queued` or `running` record becomes `lost` with reason `restart`, and every `done` record with `read: false` becomes `lost` with reason `restart`. A `done`, `read: true` record stays. A restart never brings back an unread result, even if webmoat still holds it.
-- The result cache is `taskId` to the record, memory only, at most `results.maxRecords` (512 default), retained `results.retentionMs` (300000 default) after it is fetched. The oldest is evicted first. Evicting an unread record marks the metadata `lost` with reason `retention`; the agent sees `lost`.
-- A task that `ask` returns as `running` stays on a background poll at `task.pollMs` until the record is fetched, the task is marked `lost`, or its deadline plus 5000 ms passes. A fetched record is cached with metadata `done`, `read: false`; `result` then reads the cache. The poll uses the same `GET /v1/tasks/{id}` route and does not extend the task.
+- The result cache is `taskId` to the record, memory only, at most `results.maxRecords` (512 default), retained `results.retentionMs` (300000 default) after it is fetched. The oldest is evicted first. Capacity eviction of an unread record marks the metadata `lost` with reason `evicted`; a record past its retention is marked `lost` with reason `retention`; the agent sees `lost`.
+- A task that `ask` returns as `running` stays on a background poll at `task.pollMs` until the record is fetched, the task is marked `lost`, or its deadline plus 5000 ms passes; exhausting that bound marks the active task `lost` with reason `expired`. A fetched record is cached with metadata `done`, `read: false`; `result` then reads the cache. The poll uses the same `GET /v1/tasks/{id}` route and does not extend the task.
 - A record is consumed by the first successful `ask` or `result` that returns it; the cache entry is removed and metadata `read: true` is written. A second read is `not_found` `consumed`.
 - A completed record is never written to `tasks.json`, a log or the spool. The only copy outside webmoat is the memory cache.
 
@@ -444,7 +444,7 @@ result: ok
 - `tasks` counts `queued` and `running` as pending, `done` and `lost` separately. When the records file cannot be loaded, `tasks` prints `pending=0 done=0 lost=0` and the row is not marked unresolved, so `result` can still read `ok`.
 - `clients` counts token store entries. `tokens` reports the store (`ok|unreadable|absent`) and the shim file (`present|missing|stale|unreadable`). The `config` row reads `ok`, `missing`, or `invalid` with the field name. The `lock` row reads `alive` with its phase when live, `absent` when stopped, or `stale pid=N` when the pid is dead or holds another exe, or `stale` without a pid when an existing lock file is unreadable. Config-missing fallback rows print `mcp unknown` and `forward unknown`. The `result` row reads `ok` only when every row resolved, and `incomplete` otherwise. Exit stays 0 in all three cases.
 - `root clean` or `residue=N` counts only names containing `.tmp-` or ending `.part`, within depth 3 under the root folder; it does not judge task state.
-- The internal limit is 1800 ms; each external probe gets 500 ms, and a timeout prints `timeout`. The bridge definition's 2000 ms status timeout covers it.
+- The internal limit is 1800 ms; each external probe gets 500 ms, and a failed or timed-out probe prints `unreachable` on its endpoint or forward row. The bridge definition's 2000 ms status timeout covers it.
 - Ready is the MCP listener bound and the lock phase `ready`; the forward endpoint is not required. The bridge reads the lock for readiness and runs `status` off the supervisor loop for display.
 
 ## 11. Stdio shim
@@ -480,10 +480,11 @@ Never logged: query, URLs with paths or queries, answer, quotations, page text, 
 | webmoat host denied at admission | tool error `host_denied` with `deniedHosts`; metadata `done` `host_denied` |
 | webmoat unknown client | tool error `internal`; metadata `lost` `auth`; log the client id |
 | `ask` wait expires | success with task id and `state: "running"`; gatehouse keeps polling and caches the record; `result` reads the cache |
-| webmoat record missing on read | `lost`; metadata `lost` `retention` or `restart` |
+| background poll deadline passes | metadata `lost` `expired`; `result` returns `lost` `expired` |
+| webmoat record missing on read | `lost`; metadata `lost` `retention` (`restart` is startup only) |
 | gatehouse restart | queued and running tasks and unread done records become `lost` `restart` |
 | stop with in-flight calls | `ask` returns `unavailable` `stopping`; `result` finishes; no task is cancelled |
-| result cache full | oldest evicted; an unread record becomes `lost` `retention` |
+| result cache full | oldest evicted; an unread record becomes `lost` `evicted` |
 
 ## 13. Bridge contract
 

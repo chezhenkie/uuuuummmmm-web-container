@@ -80,7 +80,7 @@ webmoat and `gatehouse` are specified in their own documents. This one describes
 
 ## Firecrawl
 
-Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. Its two Playwright services run on Node.js; no API, worker, PostgreSQL, RabbitMQ or Redis runs inside. A fixed entrypoint script reads task files in order, submits each task's URLs in order directly to the two Playwright services, writes one result file per task with one entry per URL, and waits for the end marker, then exits. It makes no decisions and holds no state.
+Firecrawl is the container's crawler. It includes Playwright and runs ungoogled Chromium and Firefox. Its two Playwright services run on Node.js; no API, worker, PostgreSQL, RabbitMQ or Redis runs inside. A fixed entrypoint script reads task files sorted by mtime with filename tie-break, submits each task's URLs in order directly to the two Playwright services, writes one result file per task with one entry per URL, and waits for the end marker, then exits. It makes no decisions and holds no state.
 
 The image is specified in `docs/specsheet/04-firecrawl-container.md`.
 
@@ -95,7 +95,7 @@ Outbound access is ordinary HTTP and HTTPS, carried by webmoat's egress listener
 The listener allows a list of hosts and refuses the rest, logging both outcomes. The list is per client, keyed by the authenticated client id: the container's holds the scraping targets and nothing else, while another client has its own list. `gatehouse` passes the client id unchanged and never sends or applies a host list. Package registries belong to the build, which runs under its own network policy and is not part of the runtime list; the running container needs no apt, npm or release host.
 A refused host is visible in the log with the requested name, which makes a misconfiguration and an attempted exfiltration look the same until it is read.
 
-Name resolution: the container has no local resolver and no usable nameserver. Its `/etc/resolv.conf` lists none (the definition dns setting keeps host nameservers out), Chromium runs with DNS over HTTPS disabled and no host-resolver rule (the pinned build fails IP-literal resolution under that rule), and both engines run only with the Playwright service proxy context. Names therefore travel in the request to the listener, which resolves them on the host. A program that insists on resolving locally fails, and nothing falls back to a second path.
+Name resolution: the container has no local resolver and no usable nameserver. The runtime `/etc/resolv.conf` lists `127.0.0.1` from the definition `--dns 127.0.0.1` (where nothing listens, so host nameservers stay out) and the image carries no resolver config; Chromium runs with DNS over HTTPS disabled and no host-resolver rule (the pinned build fails IP-literal resolution under that rule), and both engines run only with the Playwright service proxy context. Names therefore travel in the request to the listener, which resolves them on the host. A program that insists on resolving locally fails, and nothing falls back to a second path.
 
 For this container the listener applies destination policy and nothing more. It does not read page bodies; the screen that reads them runs in webmoat on the returned bytes, where it can attach warnings to the screened JSON object.
 
@@ -107,7 +107,7 @@ Inbound traffic: nothing is published from the container. It reaches out through
 
 This group of programs owns no browser-facing endpoint. webmoat does not own a host-facing listener: its task and control endpoints are loopback, and its egress listener belongs to the container network. The Firecrawl container publishes nothing. `gatehouse`'s MCP listener is local by default; a remote bind is an agent-facing option, not reachable from a browser.
 
-Host network switching follows the ntfy standard for whichever project owns a browser-facing listener; this group of programs owns none and performs no switch. This project writes no route, portproxy row, firewall rule, task or service, and never elevates.
+Host network switching follows the ntfy standard for whichever project owns a browser-facing listener; this group of programs owns none and performs no switch. For host network state this project writes no route, portproxy row, firewall rule or DNS record and never elevates; the only tasks or units it registers are the ensure-only startup entries in Deployment modes.
 The host firewall follows ntfy spec 14: this project writes no rule, requests none and depends on none. On Docker Desktop the egress listener binds loopback and needs no rule. For a non-loopback bind the only accepted rule is administrator-owned and never applied by the project: program, TCP, the listener port, the exact observed source address, the adapter pin on a physical adapter, and no edge traversal. Leave any Windows prompt for a non-loopback listener unanswered and delete any prompt-created set elevated; the top README carries the operator lines.
 
 The full standards are `ntfy-proj/docs/specsheet/13-network-vpn-switching.md` and `14-security-firewall.md`.
@@ -137,7 +137,7 @@ Nothing leaves the container except a fetch result addressed to webmoat. webmoat
 webmoat keeps the model keys and makes the model calls. The container never sees a credential, and the agents never see raw fetched bytes.
 
 A result crosses on the spool. webmoat writes `in/<task-id>.json`; the task file names the engine, with Chromium as the default. The container reads the file read-only and writes `out/<task-id>.json`, through a `.part` name followed by a rename, so a reader never sees a partial file. The result envelope carries the task id, the engine and one entry per requested URL, each with status, final URL, redirects, content type, byte count and body.
-webmoat validates every field against the task and the host list, screens the body and then deletes request and result. The spool is a dedicated host directory, sized for one batch and used for nothing else; webmoat and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so webmoat and the container share a host; a split across hosts is outside this interface.
+webmoat validates every field against the task and the host list and screens the body; request and result files are deleted at batch end and on every webmoat start. The spool is a dedicated host directory, sized for one batch and used for nothing else; webmoat and the entrypoint both enforce the per-file limit, so an oversized write fails the task instead of filling the host. The channel is host-local, so webmoat and the container share a host; a split across hosts is outside this interface.
 
 The agent-facing result is separate. `gatehouse` holds it in memory until read, within the result retention cap, and task records persist metadata only: client id, task id, state, timestamps and outcome. No question or answer content is logged or written to persistent state; a gatehouse restart drops unread results and marks them lost.
 
@@ -157,7 +157,7 @@ No screen detects every injected instruction. The design assumes some hostile te
 - One spool directory from the host, split into `in/` for task requests, read-only, and `out/` for results, writable. No other mount, no home directory, no repository, no container socket, no host credentials.
 - Memory, CPU and process limits, so a runaway browser cannot starve the host.
 - The browser profile lives in tmpfs and disappears with the container.
-- The container keeps no task data across its life: the browser profile and temporary files are tmpfs. Task files live in the host spool and are deleted once webmoat has read them, at the end of the batch and on every webmoat start. The bridge's maximum lifetime is a backstop in bridged mode, and webmoat applies the same maximum in standalone; a container runs per batch and is created or replaced before the batch and removed after it; see Container lifetime.
+- The container keeps no task data across its life: the browser profile and temporary files are tmpfs. Task files live in the host spool and are deleted at the end of the batch and on every webmoat start. The bridge's maximum lifetime is a backstop in bridged mode, and webmoat applies the same maximum in standalone; a container runs per batch and is created or replaced before the batch and removed after it; see Container lifetime.
 
 The container is not a virtual machine. The kernel is shared, so a kernel exploit leaves it. Treat it as containment of ordinary compromise, which is what a browser in the internet path produces, not as a boundary against a targeted attacker.
 
@@ -198,7 +198,7 @@ A Firecrawl container that ends a batch by itself is noticed before the maximum 
 In bridged mode the bridge stops accepting start requests, starts a 10 s deadline and waits for the exit; the entrypoint finishes its queue and exits 0. The bridge polls the runtime state every 5 s, reads the code when the exit is observed, and runs the declared remove command. This is `remove`, not `stop`.
 An exit before release is an early end: the bridge records it as `exited` with the code, removes the Firecrawl container and webmoat fails the unfinished tasks; it may request one start on a fresh Firecrawl container. The bridge never records a Firecrawl container end as `failed`. The maximum lifetime is only a backstop for a container that neither exits nor is released; it does not detect a normal end.
 
-Every task carries its own deadline; the batch takes only tasks whose deadline fits before the batch deadline, and webmoat and the entrypoint enforce it, so a slow page is cut off by the task rather than by the lifetime. A lifetime that ends mid-task is a defined failure: webmoat records the bridge phase, marks the task `container_expired`, ignores any `.part` file and may retry once on a fresh container; the retry demands a new Firecrawl container, which the start creates.
+Every task carries its own deadline; the batch takes only tasks whose deadline fits before the batch deadline, and webmoat and the entrypoint enforce it, so a slow page is cut off by the task rather than by the lifetime. A lifetime that ends mid-task is a defined failure: webmoat records the bridge phase, marks the task `container_expired`, ignores any `.part` file and does not retry; a container end other than a lifetime expiry may retry once on a fresh container when the task deadline has not passed, which the start creates.
 A forced removal is recorded with `forced: true`; 137 and 143 are forced, not failed.
 
 In bridged mode webmoat releases the Firecrawl container and the bridge executes the release and removal; in standalone webmoat runs the same stop policy itself. The one bridged exception is the repair for an unreachable bridge: webmoat may run the declared `repair` command itself as a last resort, and it releases before the next demand so the bridge reconciles its record before anything starts.
@@ -224,9 +224,9 @@ The installer writes its bridge definitions under each app root folder's `bridge
 - Browser crash under memory pressure: the task fails with a report; the container is removed and replaced rather than repaired in place.
 - Screen unavailable: the task stops rather than passing unscreened content onward, because the screen is the only barrier before an agent.
 - Container returns a malformed or oversized result: webmoat rejects it, logs the reason and keeps the task marked failed rather than partially successful.
-- Container ends mid-task by maximum lifetime: webmoat reports `container_expired` with the bridge phase, discards partial files and may retry once on a fresh container.
+- Container ends mid-task by maximum lifetime: webmoat reports `container_expired` with the bridge phase and reason `lifetime`, discards partial files and does not retry.
 - Container exits before release with a non-zero code: the program in charge records an `exited` record with the code and time, removes the container, and webmoat maps the batch outcome; the unfinished tasks fail. A forced end carries `forced: true`; a container end is never recorded as `failed`.
-- Leftover spool files: requests and results left by a stopped task are deleted by webmoat's startup deletion of spool files and when the task ends.
+- Leftover spool files: requests and results left by a stopped task are deleted by webmoat's startup deletion of spool files and at batch end.
 - Standalone webmoat down: the service manager or the ensure command starts it; a live container is drained or forced by webmoat's own policy.
 
 ## Verification checklist

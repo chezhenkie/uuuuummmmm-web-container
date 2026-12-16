@@ -11,6 +11,8 @@ BINARY_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".z
 # Sample scanner kept as a local reference basis; scratch holds temporary work.
 # Both are excluded from docs checks.
 SKIP_DIRS = {".git", "__pycache__", "prompt-injection-defense", "scratch", ".scratch"}
+# Root Cargo build output is gitignored and generated, never a docs source.
+ROOT_BUILD_DIRS = {"target"}
 # Banned names, split so this file does not match itself.
 BANNED = ["web " + "role", "web-" + "role", "web" + "Role"]
 LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
@@ -22,6 +24,8 @@ def text_files():
             continue
         rel = path.relative_to(ROOT)
         if SKIP_DIRS & set(rel.parts):
+            continue
+        if len(rel.parts) > 1 and rel.parts[0] in ROOT_BUILD_DIRS:
             continue
         if path.suffix.lower() in BINARY_SUFFIXES:
             continue
