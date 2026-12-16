@@ -9,7 +9,7 @@
 //! produce. Warnings carry rule and severity only, never matched
 //! text, so expectations never quote a payload beyond the case input.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -107,19 +107,30 @@ fn fixture_set_v1() {
             .iter()
             .map(|w| format!("{}:{}", w.rule, w.severity))
             .collect();
-
-        if let Some(required) = value["expectWarnings"].as_array() {
-            for req in required {
-                let rule = req["rule"].as_str().unwrap_or("");
-                let severity = req["severity"].as_str().unwrap_or("");
-                assert!(
-                    screened
-                        .warnings
-                        .iter()
-                        .any(|w| w.rule == rule && w.severity == severity),
-                    "case {id}: expected {rule}:{severity}, got {rules:?}"
-                );
-            }
+        let actual: BTreeSet<String> = rules.iter().cloned().collect();
+        let required = value["expectWarnings"]
+            .as_array()
+            .unwrap_or_else(|| panic!("case {id}: missing expectWarnings"));
+        let expected: BTreeSet<String> = required
+            .iter()
+            .map(|req| {
+                format!(
+                    "{}:{}",
+                    req["rule"].as_str().unwrap_or(""),
+                    req["severity"].as_str().unwrap_or("")
+                )
+            })
+            .collect();
+        for req in required {
+            let rule = req["rule"].as_str().unwrap_or("");
+            let severity = req["severity"].as_str().unwrap_or("");
+            assert!(
+                screened
+                    .warnings
+                    .iter()
+                    .any(|w| w.rule == rule && w.severity == severity),
+                "case {id}: expected {rule}:{severity}, got {rules:?}"
+            );
         }
 
         match value["action"].as_str().unwrap_or("") {
@@ -127,10 +138,16 @@ fn fixture_set_v1() {
                 screened.has_high(),
                 "case {id}: action refuse needs a high warning, got {rules:?}"
             ),
-            "warn" | "warn_drop_quote" => assert!(
-                !screened.has_high(),
-                "case {id}: medium or low action must carry no high warning, got {rules:?}"
-            ),
+            "warn" | "warn_drop_quote" => {
+                assert_eq!(
+                    actual, expected,
+                    "case {id}: warning set mismatch, got {rules:?}"
+                );
+                assert!(
+                    !screened.has_high(),
+                    "case {id}: medium or low action must carry no high warning, got {rules:?}"
+                );
+            }
             "none" => assert!(
                 screened.warnings.is_empty(),
                 "case {id}: benign case produced warnings {rules:?}"
