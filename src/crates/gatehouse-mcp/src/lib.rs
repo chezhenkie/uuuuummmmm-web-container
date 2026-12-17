@@ -1085,6 +1085,7 @@ pub struct McpState {
     store_path: RwLock<PathBuf>,
     max_body_bytes: usize,
     bind: String,
+    require_hash_clients: Vec<String>,
 }
 
 impl McpState {
@@ -1105,7 +1106,15 @@ impl McpState {
             store_path: RwLock::new(store_path),
             max_body_bytes,
             bind,
+            require_hash_clients: Vec::new(),
         }
+    }
+
+    /// Client ids whose `/mcp` POSTs must carry a valid `bodyHash` head
+    /// field; other clients keep the absent-accepted v1 form.
+    pub fn with_require_hash_clients(mut self, clients: Vec<String>) -> Self {
+        self.require_hash_clients = clients;
+        self
     }
 
     pub async fn update_limits(&self, limits: Limits) {
@@ -1152,6 +1161,59 @@ fn too_many() -> Response {
     resp.headers_mut()
         .insert(header::RETRY_AFTER, header::HeaderValue::from_static("1"));
     resp
+}
+
+/// Fail-closed answer to a `/mcp` bodyHash mismatch, absent required field
+/// or malformed value: a JSON-RPC error body carrying only the body length
+/// and short forms, with its own `bodyHash` head field over those bytes.
+fn hash_error_response(mismatch: webstack_hash::Mismatch) -> Response {
+    let text = json!({
+        "jsonrpc": "2.0",
+        "id": null,
+        "error": {
+            "code": -32600,
+            "message": "hash-mismatch",
+            "data": {
+                "length": mismatch.body_len,
+                "expected": mismatch.expected,
+                "actual": mismatch.actual,
+            }
+        }
+    })
+    .to_string();
+    let bytes = text.into_bytes();
+    let digest = webstack_hash::digest(&bytes);
+    let mut resp = Response::new(Body::from(bytes));
+    *resp.status_mut() = StatusCode::BAD_REQUEST;
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    if let Ok(value) = header::HeaderValue::from_str(&digest) {
+        resp.headers_mut().insert(webstack_hash::HEADER, value);
+    }
+    resp
+}
+
+/// Attach `bodyHash` over the exact reply bytes to every `/mcp` response
+/// that carries a body; empty status-only replies stay untouched.
+async fn seal_mcp_response(response: Response) -> Response {
+    let (mut parts, body) = response.into_parts();
+    let bytes = match axum::body::to_bytes(body, usize::MAX).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let mut resp = Response::new(Body::empty());
+            *resp.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+            return resp;
+        }
+    };
+    if !bytes.is_empty() {
+        let digest = webstack_hash::digest(&bytes);
+        if let Ok(value) = header::HeaderValue::from_str(&digest) {
+            parts.headers.insert(webstack_hash::HEADER, value);
+        }
+    }
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 async fn gate(
@@ -1227,6 +1289,7 @@ async fn gate(
     if should_flush {
         flush_last_used(&state).await;
     }
+    let require_hash = state.require_hash_clients.iter().any(|id| id == &client);
     req.extensions_mut().insert(ClientId(client));
     // Spec 03 lets the client omit Accept; rmcp answers 406 without
     // one, so a missing header defaults to JSON here in the gate.
@@ -1236,7 +1299,36 @@ async fn gate(
             header::HeaderValue::from_static("application/json, text/event-stream"),
         );
     }
-    next.run(req).await
+    // Verify a carried bodyHash over the exact received bytes before the
+    // rmcp handler parses them. Clients configured strict must carry one;
+    // other clients keep the absent-accepted v1 form, but a present wrong
+    // or malformed field always fails closed.
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, state.max_body_bytes).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            let mut resp = Response::new(Body::empty());
+            *resp.status_mut() = StatusCode::PAYLOAD_TOO_LARGE;
+            return resp;
+        }
+    };
+    match parts.headers.get(webstack_hash::HEADER) {
+        Some(value) => {
+            let given = value.to_str().unwrap_or("");
+            if let Err(mismatch) = webstack_hash::verify(&bytes, given) {
+                return hash_error_response(mismatch);
+            }
+        }
+        None if require_hash => {
+            if let Err(mismatch) = webstack_hash::verify(&bytes, "") {
+                return hash_error_response(mismatch);
+            }
+        }
+        None => {}
+    }
+    let req = Request::from_parts(parts, Body::from(bytes));
+    let response = next.run(req).await;
+    seal_mcp_response(response).await
 }
 
 async fn flush_last_used(state: &Arc<McpState>) {
@@ -1374,8 +1466,8 @@ impl rmcp::ServerHandler for GatehouseHandler {
     }
 }
 
-/// Build the MCP router: bearer check, body cap, and rate limits run
-/// in the gate middleware before the rmcp stateless JSON handler.
+/// Build the MCP router: bearer check, body cap, bodyHash carrier, and
+/// rate limits run in the gate middleware before the rmcp handler.
 pub fn router(state: Arc<McpState>) -> Router {
     use rmcp::transport::streamable_http_server::{
         session::never::NeverSessionManager, StreamableHttpServerConfig, StreamableHttpService,
@@ -1794,10 +1886,23 @@ mod tests {
         token: Option<&str>,
         body: Option<&str>,
     ) -> (u16, String, String) {
+        raw_http_with_hash(port, method, token, body, None).await
+    }
+
+    async fn raw_http_with_hash(
+        port: u16,
+        method: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+        body_hash: Option<&str>,
+    ) -> (u16, String, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let mut request = format!("{method} /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
         if let Some(t) = token {
             request.push_str(&format!("Authorization: Bearer {t}\r\n"));
+        }
+        if let Some(h) = body_hash {
+            request.push_str(&format!("bodyHash: {h}\r\n"));
         }
         if let Some(b) = body {
             request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", b.len()));
@@ -1844,6 +1949,143 @@ mod tests {
         (status, head, body_text)
     }
 
+    fn response_header(head: &str, name: &str) -> Option<String> {
+        head.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_string())
+        })
+    }
+
+    #[tokio::test]
+    async fn mcp_body_hash_carrier_strict_for_configured_client() {
+        let (flow, _fake, dir) = make_flow(Mode::DoneNow, "mcphash").await;
+        let mut store = gatehouse_tokens::TokenStore::default();
+        let (raw_local, _) = store.mint_new("local", "test", "2026-01-01T00:00:00.000Z").unwrap();
+        let (raw_relay, _) = store.mint_new("relay", "test", "2026-01-01T00:00:00.000Z").unwrap();
+        let state = Arc::new(
+            McpState::new(
+                Arc::new(RwLock::new(store)),
+                flow,
+                Limits { max_in_flight_per_client: 4, requests_per_minute_per_client: 10, max_connections: 64 },
+                dir.join("tokens.json"),
+                32768,
+                "127.0.0.1".to_string(),
+            )
+            .with_require_hash_clients(vec!["relay".to_string()]),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router(state)).await;
+        });
+
+        let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let ping_hash = webstack_hash::digest(ping.as_bytes());
+        let ping_short = &ping_hash[..15];
+
+        // Relay client: missing field refused before the rmcp handler.
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(ping), None).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("\"code\":-32600"), "{body}");
+        assert!(body.contains("\"message\":\"hash-mismatch\""), "{body}");
+        assert!(body.contains("\"expected\":\"invalid\""), "{body}");
+        assert!(body.contains(&format!("\"actual\":\"{ping_short}\"")), "{body}");
+        assert_eq!(
+            response_header(&head, "bodyHash").as_deref(),
+            Some(webstack_hash::digest(body.as_bytes()).as_str())
+        );
+
+        // Relay client: correct field passes and the reply verifies.
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(ping), Some(&ping_hash)).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"result\":{}"), "{body}");
+        assert_eq!(
+            response_header(&head, "bodyHash").as_deref(),
+            Some(webstack_hash::digest(body.as_bytes()).as_str())
+        );
+
+        // Relay client: tampered body with the original field refused.
+        let tampered = r#"{"jsonrpc":"2.0","id":1,"method":"pings"}"#;
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(tampered), Some(&ping_hash)).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains(&format!("\"length\":{}", tampered.len())), "{body}");
+        assert!(body.contains(&format!("\"expected\":\"{ping_short}\"")), "{body}");
+        assert!(body.contains(&format!("\"actual\":\"{}\"", &webstack_hash::digest(tampered.as_bytes())[..15])), "{body}");
+        assert_eq!(
+            response_header(&head, "bodyHash").as_deref(),
+            Some(webstack_hash::digest(body.as_bytes()).as_str())
+        );
+
+        // Relay client: malformed and wrong values fail closed.
+        let (status, _, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(ping), Some("not-a-hash")).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("\"expected\":\"invalid\""), "{body}");
+        let wrong = format!("blake3:{}", "0".repeat(64));
+        let (status, _, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(ping), Some(&wrong)).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("\"expected\":\"blake3:00000000\""), "{body}");
+
+        // Relay client: tool success and tool error replies both carry a
+        // verifying head field; empty 202 notification stays empty.
+        let ask = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask","arguments":{"query":"q","urls":["https://example.com/"]}}}"#;
+        let ask_hash = webstack_hash::digest(ask.as_bytes());
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(ask), Some(&ask_hash)).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"isError\":false"), "{body}");
+        assert_eq!(
+            response_header(&head, "bodyHash").as_deref(),
+            Some(webstack_hash::digest(body.as_bytes()).as_str())
+        );
+        let bad = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask","arguments":{"query":"q","urls":[]}}}"#;
+        let bad_hash = webstack_hash::digest(bad.as_bytes());
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(bad), Some(&bad_hash)).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"isError\":true"), "{body}");
+        assert_eq!(
+            response_header(&head, "bodyHash").as_deref(),
+            Some(webstack_hash::digest(body.as_bytes()).as_str())
+        );
+        let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let note_hash = webstack_hash::digest(note.as_bytes());
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_relay), Some(note), Some(&note_hash)).await;
+        assert_eq!(status, 202, "{body}");
+        assert!(body.is_empty());
+        assert!(response_header(&head, "bodyHash").is_none(), "{head}");
+
+        // Non-relay client: absent field stays accepted (direct shim path),
+        // but a present wrong field still fails closed.
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_local), Some(ping), None).await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"result\":{}"), "{body}");
+        assert_eq!(
+            response_header(&head, "bodyHash").as_deref(),
+            Some(webstack_hash::digest(body.as_bytes()).as_str())
+        );
+        let (status, _, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_local), Some(ping), Some(&wrong)).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("\"message\":\"hash-mismatch\""), "{body}");
+        let (status, head, body) =
+            raw_http_with_hash(port, "POST", Some(&raw_local), Some(note), None).await;
+        assert_eq!(status, 202, "{body}");
+        assert!(body.is_empty());
+        assert!(response_header(&head, "bodyHash").is_none(), "{head}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn http_surface_auth_schemas_and_limits() {
         let (flow, _fake, dir) = make_flow(Mode::DoneNow, "http").await;
@@ -1864,9 +2106,11 @@ mod tests {
             let _ = axum::serve(listener, router(state)).await;
         });
 
-        let (status, head, _) = raw_http(port, "POST", None, Some(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)).await;
+        let (status, head, body) = raw_http(port, "POST", None, Some(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)).await;
         assert_eq!(status, 401);
         assert!(head.to_ascii_lowercase().contains("www-authenticate: bearer"), "{head}");
+        assert!(body.is_empty());
+        assert!(response_header(&head, "bodyHash").is_none(), "{head}");
 
         let (status, _, _) = raw_http(port, "GET", Some(&raw_a), None).await;
         assert_eq!(status, 405);
@@ -1916,8 +2160,10 @@ mod tests {
             let (status, _, _) = raw_http(port, "POST", Some(&raw_b), Some(ping)).await;
             assert_eq!(status, 200, "ping {i} must pass");
         }
-        let (status, _, _) = raw_http(port, "POST", Some(&raw_b), Some(ping)).await;
+        let (status, head, body) = raw_http(port, "POST", Some(&raw_b), Some(ping)).await;
         assert_eq!(status, 429);
+        assert!(body.is_empty());
+        assert!(response_header(&head, "bodyHash").is_none(), "{head}");
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);

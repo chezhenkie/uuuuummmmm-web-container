@@ -131,14 +131,17 @@ pub async fn run_main(root: PathBuf, config_path: PathBuf) -> i32 {
         gatehouse_forward::ForwardClient::new(cfg.webmoat_endpoint_abs(&root)),
         Some(logger.clone()),
     ));
-    let mcp_state = Arc::new(gatehouse_mcp::McpState::new(
-        store.clone(),
-        flow.clone(),
-        mcp_limits(&cfg),
-        cfg.tokens_abs(&root),
-        cfg.mcp.max_body_bytes as usize,
-        cfg.mcp.bind.clone(),
-    ));
+    let mcp_state = Arc::new(
+        gatehouse_mcp::McpState::new(
+            store.clone(),
+            flow.clone(),
+            mcp_limits(&cfg),
+            cfg.tokens_abs(&root),
+            cfg.mcp.max_body_bytes as usize,
+            cfg.mcp.bind.clone(),
+        )
+        .with_require_hash_clients(cfg.mcp.require_hash_clients.clone()),
+    );
     let mcp_app = gatehouse_mcp::router(mcp_state.clone());
     let mut mcp_rx = shutdown_tx.subscribe();
     let mcp_task = tokio::spawn(async move {

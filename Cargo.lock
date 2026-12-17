@@ -570,6 +570,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "webstack-core",
+ "webstack-hash",
 ]
 
 [[package]]

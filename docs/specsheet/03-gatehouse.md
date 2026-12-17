@@ -1,7 +1,7 @@
 # 03-gatehouse.md - gatehouse specification
 
 Status: design specification. Phase 1 startup commands and lock and endpoint handling and the gatehouse half of Phase 2 are built (root folder, lock file, control endpoint, strict config, status, stop, ensure and installer, token store and token CLI, MCP ask and result over rmcp in stateless JSON mode, the forward client, task records and the read-once result cache, admission mapping, quotas, cancel, and the stdio shim), and the Phase 5 standalone-roundtrip runner proved the MCP chain end to end on the real image under Docker (the Docker gate passes). This document is the normative home for gatehouse.
-`01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task JSON body, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 11 carries the shared `bodyHash` pin; `08-traffic-hashing.md` is the normative part for the loopback carrier that section 7 ships on the forward client. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
+`01-system-plan.md` is the authority for the zones and the chain, `AGENT-NOTES-WEBCONTAINER.md` for the service-level decisions, `02-webmoat.md` for the task JSON body, record and task routes, and `foton-api-bridge-proj/docs/specsheet/02-service-definitions.md`, `04-readiness-and-lifecycle.md` and `06-web-stack.md` for the bridge definition and lifecycle. Bridge spec 11 carries the shared `bodyHash` pin; `08-traffic-hashing.md` is the normative part for the loopback carrier that section 7 ships on the forward client and the `/mcp` head carrier that section 6 ships for the relay route. Bridge spec 10 is the relay control line only: the bridge calls no gatehouse control route and reads no gatehouse control token.
 `gatehouse` is the decided name. The bridge spec 02 definition carries the same name.
 
 ## 1. Place in the stack
@@ -138,7 +138,8 @@ Strict JSON, unknown fields fail, `v` is 1. `tokens.file`, `tokens.shimFile` and
     "maxBodyBytes": 32768,
     "maxInFlightPerClient": 4,
     "requestsPerMinutePerClient": 60,
-    "maxConnections": 64
+    "maxConnections": 64,
+    "requireHashClients": []
   },
   "forward": {
     "webmoatEndpoint": "<webmoat root>/endpoint.json"
@@ -171,6 +172,7 @@ Strict JSON, unknown fields fail, `v` is 1. `tokens.file`, `tokens.shimFile` and
 | `mcp.maxInFlightPerClient` | 1 to 16, default 4 |
 | `mcp.requestsPerMinutePerClient` | 10 to 600, default 60 |
 | `mcp.maxConnections` | connection cap; default 64, above it gatehouse returns HTTP 429 with `Retry-After: 1` (the connection permit is tried before bearer authentication) |
+| `mcp.requireHashClients` | array of client ids, each matching the client id rule; default `[]`; listed clients must send a valid `bodyHash` head field on every `/mcp` POST; unlisted clients keep the absent-accepted form while a present field is always verified |
 | `forward.webmoatEndpoint` | path to webmoat's `endpoint.json`; required in both modes |
 | `task.askWaitMs` | 5000 to 300000, default 60000 |
 | `task.pollMs` | 100 to 5000, default 500 |
@@ -256,9 +258,11 @@ The MCP listener is a fixed port from `config.mcp`, separate from the control en
 - Every POST requires `Authorization: Bearer <raw token>`. A missing, malformed, unknown or revoked token gets 401 with `WWW-Authenticate: Bearer` and no detail. The token is hashed and compared in constant time; the match yields the client id.
 - The listener is stateless: no `Mcp-Session-Id` is issued, and a supplied one is ignored for identity and quota. Session ids are correlation only and may appear in logs, never in task metadata as an authority.
 - The listener binds `mcp.bind`. Remote clients need `0.0.0.0` and a private link or a TLS terminator; gatehouse terminates no TLS and sets no CORS headers. It is an agent-facing listener, not a browser-facing one.
-- Gatehouse-mcp uses the rmcp SDK streamable HTTP server transport in stateless JSON response mode. Bearer token check, body cap, connection cap, and rate limits run before the SDK handler. The protocol negotiation rows in the table below are amended only where rmcp negotiation differs, proven by interop tests against agent clients in phase 2. Tool names and schemas do not change.
+- Gatehouse-mcp uses the rmcp SDK streamable HTTP server transport in stateless JSON response mode. Bearer token check, body cap, connection cap, bodyHash carrier, and rate limits run before the SDK handler. The protocol negotiation rows in the table below are amended only where rmcp negotiation differs, proven by interop tests against agent clients in phase 2. Tool names and schemas do not change.
   Phase 2 interop evidence (raw JSON-RPC probes in the gatehouse-mcp and gatehouse process tests): the server supports protocol versions up to 2025-06-18 and answers an unsupported requested version with 2025-06-18; no session id is issued; GET and DELETE answer 405; an unknown method answers -32601 and an unknown tool answers -32602; a tool/schema failure answers a tool error with `invalid`. RMCP answers 406 when no Accept header arrives, so the gate defaults a missing Accept to `application/json, text/event-stream` before the SDK handler and gatehouse answers JSON.
   A live chain of both real binaries over raw JSON-RPC returned a record in the webmoat Phase 2 evidence run; the Phase 5 standalone-roundtrip runner drove both real binaries on the real container image under Docker (the Docker gate passes) with a minted bearer token and through a spawned `gatehouse mcp` stdio shim (initialize, tools/list, ask returning the running task id, result polling to the record, read-once), the spawned-client path agent clients use.
+- Body hash head field (spec 08 section 3.2): every `/mcp` POST may carry `bodyHash` over the exact request bytes. A present field is verified over the exact received bytes before the rmcp handler and before JSON-RPC parsing; a wrong or malformed value fails closed with HTTP 400 and a JSON-RPC error body (`code` `-32600`, `message` `hash-mismatch`, `data` `{"length","expected","actual"}`, where each well-formed side is `blake3:` plus eight lowercase hex characters and a malformed value or absent required field is `invalid` for the expected side), never body bytes. Clients listed in `mcp.requireHashClients` must carry the field, so a missing field fails closed for them; direct stdio shim and other unlisted MCP clients keep absent accepted in v1, and a present wrong or malformed field fails closed for every client.
+- Every `/mcp` reply that carries a body (tool success, tool error, JSON-RPC error, the hash-mismatch refusal) carries `bodyHash` over the exact response bytes. The empty 202 notification acknowledgement and the status-only front refusals (401, 429, 405, 503) stay bodyless with no head field.
 - Rate limit: `mcp.requestsPerMinutePerClient` and `mcp.maxInFlightPerClient` per client; over the limit returns 429 with `Retry-After: 1`. The connection cap is `mcp.maxConnections`; above it gatehouse returns HTTP 429 with `Retry-After: 1` (the connection permit is tried before bearer authentication).
 - Timeouts: no server-side request-read or other-call timeout is configured in the MCP router; `ask` is bounded by its poll wait loop (`task.askWaitMs`) and the forward-call timeouts, and other tool calls run to their handler and forward timeouts. The client's own execution timeout is not the queue budget; the task id path removes that dependency.
 
@@ -511,6 +515,7 @@ The bridge-to-sibling operating-data exchange (systems, GPU, provider, token and
 - `token list` and `token status` print prefixes only; the shim state is `present` after `--out`, `stale` after a store rewrite, and `missing` after the file is removed.
 - `token rotate` invalidates the old token at the next request; `token revoke` deletes the entry and the shim file; `--dry-run` writes nothing.
 - A valid token maps to its client; a missing, wrong, revoked or malformed token gets 401; a second client cannot read the first client's task.
+- Every `/mcp` JSON reply carries a `bodyHash` head field verifying over its exact bytes; for a client listed in `mcp.requireHashClients` a correct field is accepted, a tampered body, wrong or malformed field, and a missing field answer 400 `hash-mismatch` JSON-RPC error with body length and short prefixes only; an unlisted client without the field stays accepted; a present wrong or malformed field fails closed for every client; 202 and status-only 401/429 carry no field.
 - `initialize` returns the server info and tools capability; `tools/list` returns `ask` and `result`; `ping` answers; an unknown method is `-32601`; a malformed `tools/call` envelope is `-32602` and an argument that fails the tool schema is a tool result with `invalid`.
 - The MCP body cap, connection cap and per-client rate limit hold; the control endpoint and the MCP port are separate; the bridge never reads the control token.
 - `ask` validates and clamps, mints one task id, persists metadata, forwards the task JSON body, polls to the wait, and returns the record or the id and state.

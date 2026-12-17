@@ -15,3 +15,4 @@ gatehouse-tokens = { path = "../gatehouse-tokens" }
 gatehouse-tasks = { path = "../gatehouse-tasks" }
 gatehouse-forward = { path = "../gatehouse-forward" }
 webstack-core = { path = "../webstack-core" }
+webstack-hash = { path = "../webstack-hash" }

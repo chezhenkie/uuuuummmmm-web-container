@@ -1049,6 +1049,7 @@ fn template_config(webmoat_endpoint: &str) -> String {
             "maxInFlightPerClient": 4,
             "requestsPerMinutePerClient": 60,
             "maxConnections": 64,
+            "requireHashClients": [],
         },
         "forward": {"webmoatEndpoint": webmoat_endpoint},
         "task": {

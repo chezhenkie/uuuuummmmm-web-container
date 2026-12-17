@@ -37,6 +37,8 @@ pub struct McpCfg {
     pub requests_per_minute_per_client: u64,
     #[serde(default = "d_conn")]
     pub max_connections: u64,
+    #[serde(default)]
+    pub require_hash_clients: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -239,6 +241,14 @@ pub fn validate(cfg: &GatehouseConfig) -> Result<(), FieldError> {
         600,
     )?;
     range("mcp.maxConnections", cfg.mcp.max_connections, 1, 10_000)?;
+    for id in &cfg.mcp.require_hash_clients {
+        if !valid_client_id(id) {
+            return Err(FieldError::new(
+                "mcp.requireHashClients",
+                format!("{id} is not a valid client id"),
+            ));
+        }
+    }
     if cfg.forward.webmoat_endpoint.trim().is_empty() {
         return Err(FieldError::new(
             "forward.webmoatEndpoint",
@@ -289,5 +299,20 @@ mod tests {
         assert!(rejects_parent_escape("tokens.file", "tokens.json").is_ok());
         assert_eq!(host_port("127.0.0.1", 8898), "127.0.0.1:8898");
         assert_eq!(host_port("::1", 8898), "[::1]:8898");
+    }
+
+    #[test]
+    fn require_hash_clients_defaults_empty_and_requires_valid_ids() {
+        let base = r#"{"v":1,"mcp":{"bind":"127.0.0.1","port":8898},"forward":{"webmoatEndpoint":"webmoat/endpoint.json"},"task":{},"logging":{"file":"gatehouse.log"}}"#;
+        let cfg: GatehouseConfig = serde_json::from_str(base).unwrap();
+        assert!(cfg.mcp.require_hash_clients.is_empty());
+        assert!(validate(&cfg).is_ok());
+        let bad = r#"{"v":1,"mcp":{"bind":"127.0.0.1","port":8898,"requireHashClients":["Bad Id"]},"forward":{"webmoatEndpoint":"webmoat/endpoint.json"},"task":{},"logging":{"file":"gatehouse.log"}}"#;
+        let cfg: GatehouseConfig = serde_json::from_str(bad).unwrap();
+        let err = validate(&cfg).unwrap_err();
+        assert_eq!(err.field, "mcp.requireHashClients");
+        let good = r#"{"v":1,"mcp":{"bind":"127.0.0.1","port":8898,"requireHashClients":["relay"]},"forward":{"webmoatEndpoint":"webmoat/endpoint.json"},"task":{},"logging":{"file":"gatehouse.log"}}"#;
+        let cfg: GatehouseConfig = serde_json::from_str(good).unwrap();
+        assert!(validate(&cfg).is_ok());
     }
 }
