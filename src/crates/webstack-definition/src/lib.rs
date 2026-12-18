@@ -477,6 +477,11 @@ pub fn definition_path(root: &Path, file: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    // A concurrent fork can inherit an open write handle and make exec of the
+    // script fail with ETXTBSY, so the two script-spawning tests run one at a time.
+    #[cfg(unix)]
+    static NETWORK_INSPECT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn built_container_definition_passes_webmoat_checks() {
         let root = Path::new("/tmp/webstack-test-root");
@@ -610,6 +615,9 @@ mod tests {
     #[test]
     fn network_inspect_times_out_hung_command() {
         use std::os::unix::fs::PermissionsExt;
+        let _guard = NETWORK_INSPECT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "webstack-def-timeout-{}",
             std::process::id()
@@ -634,6 +642,9 @@ mod tests {
     #[test]
     fn network_inspect_maps_exit_and_stderr() {
         use std::os::unix::fs::PermissionsExt;
+        let _guard = NETWORK_INSPECT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!(
             "webstack-def-outcome-{}",
             std::process::id()
