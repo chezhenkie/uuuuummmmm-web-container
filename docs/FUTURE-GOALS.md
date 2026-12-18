@@ -46,8 +46,23 @@ The list covers Latin, Cyrillic, Arabic, Hebrew, Kana/Han, Hangul, Thai and Deva
 
 Owner direction: wants three crates, probably totally isolated (one per defence tier: cheap, standard, max), rather than today's single `webmoat-screen` crate. Earlier note: three standalone libraries would duplicate about 150 KB of production source (~4k lines); a shared core plus three tier crates would have near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided before any code moves; no code change yet.
 
+## 3. Model selection, switching and decision ownership
+
+Owner direction: the model backend is not one fixed model, models change often, and how models are listed, switched and chosen is an important subject. Build simple for now as planned (one operator-configured model in webmoat, external provider now, local inference through the bridge next year), but record the question now: the owner expects the bridge probably decides in the bridged setup. No spec or code change yet.
+
+Current state: webmoat owns the single model config (`model.endpoint`, `model.name`, `model.key`, timeouts and limits); reload applies endpoint, name and key to the next task. Gatehouse never calls a model. External provider calls go direct from webmoat to `model.endpoint`; local inference calls from webmoat are planned to go hashed through the bridge on that hop.
+
+Open decisions for a later design note:
+
+- Model catalogue and key ownership: an operator-owned list of allowed models and providers; keys stay with webmoat (never in the container, gatehouse or agent), per the token rule.
+- Decision owner: operator in standalone mode; bridge in bridged mode (it owns session lifecycle, local inference demand and shared machine resources), choosing only among operator-allowed entries.
+- Switching scope and time: apply at task boundaries and keep an in-flight task on one model so its record is coherent; record which model produced the answer.
+- Carrier: how a bridge choice reaches webmoat (a published selection file or a bridge line field) and how webmoat validates it against the allowed list.
+- Fallback policy: which failures retry the same model and which may switch model; no silent model change mid-task.
+- Local versus external routing: local inference through the bridge hop with bodyHash; external providers direct from webmoat.
+
 ## Sequencing
 
 1. Extended-max close-out complete (docs pass and full 300-frame pilot under extended max).
 2. Full audit complete under `audit/audit-process-manual.md` (steps 0-5; record closed, all accepted items fixed and verified).
-3. Plan and build these goals on owner go-ahead.
+3. Plan and build these goals on owner go-ahead; the model selection design note is its own later subject.
