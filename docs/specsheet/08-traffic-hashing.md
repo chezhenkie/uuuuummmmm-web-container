@@ -12,6 +12,9 @@ This part covers only the shared value pin and what gatehouse and webmoat ship o
   end-to-end ask returned a screened record (`failed`, `no_model_key` with no model key on the enablement
   host) through this carrier.
 - The spool read and write loops, the egress copy loop, the container side, the model call, the control endpoints and the bridge line carry no hash field. The container is untrusted: a hash arriving from inside the container is untrusted data and is never trusted. Any spool manifest is produced and verified inside webmoat outside the container. The egress listener has no verifying peer on the public internet, so hashing tunnel bytes there is telemetry only and never a forwarding gate. The batch password value is a per-batch selector and proxy password, not a hash key.
+  Owner direction, not yet built or specified bridge-side: local inference model calls from webmoat
+  go through the bridge and carry a `bodyHash` carrier on that hop; external provider model calls
+  stay direct from webmoat to `model.endpoint` with no hash field.
 - Hashing runs inside each binary as a linked library (`webstack-hash`), never as a separate hasher process, daemon, sidecar or external command. The library holds no key and persists no digest.
 - No shared code: the algorithm comes from the upstream `blake3` crate; `webstack-hash` is workspace-local to this repository.
 
@@ -120,7 +123,7 @@ The `webstack-hash` unit tests hold the algorithm vectors, streaming equals one-
 - A tampered body with the original field fails verification; a field carrying any value other than `blake3:` plus 64 lowercase hex fails as malformed without echoing received bytes.
 - Hashing covers the exact bytes as transferred: hashing after decoding, never escaped JSON text and never a re-serialized body.
 - The streaming `Hasher` equals the one-shot digest over the same bytes.
-- No hash field exists on spool files, egress tunnel bytes, container responses, model calls, control endpoints or the bridge line; no key, config file, persisted digest or separate hasher process exists in this project.
+- No hash field exists on spool files, egress tunnel bytes, container responses, external provider model calls, control endpoints or the bridge line; the owner-directed local inference bridge carrier is not built yet. No key, config file, persisted digest or separate hasher process exists in this project.
 - Logs and error details carry no body bytes and no full received or expected hash, only the body length and short prefixes in the mismatch message.
 - A `/mcp` request from a client in `mcp.requireHashClients` with a correct field is accepted; a tampered body, wrong value, malformed value or missing field answers 400 `hash-mismatch` JSON-RPC error with body length and short forms only and a verifying `bodyHash` head over the error body; an unlisted client without the field stays accepted; a present wrong or malformed field fails closed for every client.
 - Every `/mcp` JSON reply that carries a body (initialize, tools/list, tool success, tool error, JSON-RPC error) carries `bodyHash` verifying over its exact bytes; the 202 notification acknowledgement and status-only 401/429 replies stay bodyless with no field.
