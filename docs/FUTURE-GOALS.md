@@ -48,21 +48,10 @@ Owner direction: wants three crates, probably totally isolated (one per defence 
 
 ## 3. Model selection, switching and decision ownership
 
-Owner direction: the model backend is not one fixed model, models change often, and how models are listed, switched and chosen is an important subject. Build simple for now as planned (one operator-configured model in webmoat, external provider now, local inference through the bridge next year). The owner's intended shape: the bridge is the model coordinator in the bridged setup. When a new model appears or a model changes, the bridge informs webmoat (and the agent host) what models to use and tells webmoat/agent to change the fallback order. New keys are a user ask: the user supplies and stores the key where the calling side holds its keys, and the bridge does not hold keys. Webmoat and the agent host do the model calls and hold their own keys; gatehouse and the container never hold model keys or choose a model. No spec or code change yet.
-
-Current state: webmoat owns the single model config (`model.endpoint`, `model.name`, `model.key`, timeouts and limits); reload applies endpoint, name and key to the next task. Gatehouse never calls a model. External provider calls go direct from webmoat to `model.endpoint`; local inference calls from webmoat are planned to go hashed through the bridge on that hop.
-
-Open decisions for a later design note:
-
-- Carrier and message shape from the bridge to webmoat and the agent host for a new model list or fallback order (bridge line field, bridge definition or a published selection file), and how each receiver validates it against the operator-allowed models before applying it.
-- Config ownership: spec 02 states that config writes belong to the installer and the operator and webmoat never rewrites `config.json`. An automatic bridge or model-host update therefore uses a separate non-secret runtime model selection and fallback state (or a deliberate spec change), never automatic edits to `config.json`; keys stay operator-written.
-- Fallback order semantics: order of allowed models, which failures retry the same model and which move to the next, and that an in-flight task stays on one model so its record is coherent; record which model produced the answer without recording keys.
-- Key request path: when a newly announced model has no stored key, the user is asked to add it to webmoat or the agent host key storage; a model stays unavailable until then. The bridge never receives the key value.
-- Local versus external routing: local inference through the bridge hop with bodyHash; external providers direct from webmoat and the agent host.
-- Standalone mode keeps the operator webmoat config as the source of model choice and fallback order; bridge coordination applies in bridged mode.
+Owner direction: the model backend is not one fixed model and models change often, so model selection and switching is an important subject. Build simple as planned: webmoat keeps its single operator-configured model (`model.endpoint`, `model.name`, `model.key`, timeouts and limits); external provider calls go direct from webmoat to `model.endpoint`, and local inference calls from webmoat go hashed through the bridge on that hop next year. Do not add automatic model selection, fallback state or self-editing config to webmoat: spec 02 keeps config writes with the installer and the operator and webmoat never rewrites `config.json`. If model coordination or fallback switching is built, the owner can build it into the bridge. New keys stay a user ask; webmoat and the agent host hold their own keys and do their own calls, and gatehouse and the container never hold model keys or choose a model. No webmoat spec or code change planned.
 
 ## Sequencing
 
 1. Extended-max close-out complete (docs pass and full 300-frame pilot under extended max).
 2. Full audit complete under `audit/audit-process-manual.md` (steps 0-5; record closed, all accepted items fixed and verified).
-3. Plan and build these goals on owner go-ahead; the model selection design note is its own later subject.
+3. Plan and build these goals on owner go-ahead; model coordination is not planned for webmoat (bridge may own it if built).
