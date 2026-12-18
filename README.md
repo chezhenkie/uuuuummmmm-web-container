@@ -22,6 +22,7 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 - [architecture audit](audit/architecture-audit.md)
 - [future goals](docs/FUTURE-GOALS.md)
 - [prompt injection defense](prompt-injection-defense/README.md)
+- [web ask and return result flow](docs/web-ask-result-flow.html)
 
 ## MCP surface
 
