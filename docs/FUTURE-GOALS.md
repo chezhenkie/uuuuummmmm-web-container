@@ -48,18 +48,17 @@ Owner direction: wants three crates, probably totally isolated (one per defence 
 
 ## 3. Model selection, switching and decision ownership
 
-Owner direction: the model backend is not one fixed model, models change often, and how models are listed, switched and chosen is an important subject. Build simple for now as planned (one operator-configured model in webmoat, external provider now, local inference through the bridge next year), but record the question now: the owner expects the bridge probably decides in the bridged setup. No spec or code change yet.
+Owner direction: the model backend is not one fixed model, models change often, and how models are listed, switched and chosen is an important subject. Build simple for now as planned (one operator-configured model in webmoat, external provider now, local inference through the bridge next year). The owner's intended shape: the bridge is the model coordinator in the bridged setup. When a new model appears or a model changes, the bridge informs webmoat (and the agent host) what models to use and tells webmoat/agent to change the fallback order. New keys are a user ask: the user supplies and stores the key where the calling side holds its keys, and the bridge does not hold keys. Webmoat and the agent host do the model calls and hold their own keys; gatehouse and the container never hold model keys or choose a model. No spec or code change yet.
 
 Current state: webmoat owns the single model config (`model.endpoint`, `model.name`, `model.key`, timeouts and limits); reload applies endpoint, name and key to the next task. Gatehouse never calls a model. External provider calls go direct from webmoat to `model.endpoint`; local inference calls from webmoat are planned to go hashed through the bridge on that hop.
 
 Open decisions for a later design note:
 
-- Model catalogue and key ownership: an operator-owned list of allowed models and providers; keys stay with webmoat (never in the container, gatehouse or agent), per the token rule.
-- Decision owner: operator in standalone mode; bridge in bridged mode (it owns session lifecycle, local inference demand and shared machine resources), choosing only among operator-allowed entries.
-- Switching scope and time: apply at task boundaries and keep an in-flight task on one model so its record is coherent; record which model produced the answer.
-- Carrier: how a bridge choice reaches webmoat (a published selection file or a bridge line field) and how webmoat validates it against the allowed list.
-- Fallback policy: which failures retry the same model and which may switch model; no silent model change mid-task.
-- Local versus external routing: local inference through the bridge hop with bodyHash; external providers direct from webmoat.
+- Carrier and message shape from the bridge to webmoat and the agent host for a new model list or fallback order (bridge line field, bridge definition or a published selection file), and how each receiver validates it against the operator-allowed models before applying it.
+- Fallback order semantics: order of allowed models, which failures retry the same model and which move to the next, and that an in-flight task stays on one model so its record is coherent; record which model produced the answer without recording keys.
+- Key request path: when a newly announced model has no stored key, the user is asked to add it to webmoat or the agent host key storage; a model stays unavailable until then. The bridge never receives the key value.
+- Local versus external routing: local inference through the bridge hop with bodyHash; external providers direct from webmoat and the agent host.
+- Standalone mode keeps the operator webmoat config as the source of model choice and fallback order; bridge coordination applies in bridged mode.
 
 ## Sequencing
 
