@@ -55,6 +55,7 @@ Current state: webmoat owns the single model config (`model.endpoint`, `model.na
 Open decisions for a later design note:
 
 - Carrier and message shape from the bridge to webmoat and the agent host for a new model list or fallback order (bridge line field, bridge definition or a published selection file), and how each receiver validates it against the operator-allowed models before applying it.
+- Config ownership: spec 02 states that config writes belong to the installer and the operator and webmoat never rewrites `config.json`. An automatic bridge or model-host update therefore uses a separate non-secret runtime model selection and fallback state (or a deliberate spec change), never automatic edits to `config.json`; keys stay operator-written.
 - Fallback order semantics: order of allowed models, which failures retry the same model and which move to the next, and that an in-flight task stays on one model so its record is coherent; record which model produced the answer without recording keys.
 - Key request path: when a newly announced model has no stored key, the user is asked to add it to webmoat or the agent host key storage; a model stays unavailable until then. The bridge never receives the key value.
 - Local versus external routing: local inference through the bridge hop with bodyHash; external providers direct from webmoat and the agent host.
