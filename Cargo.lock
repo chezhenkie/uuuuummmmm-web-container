@@ -2369,6 +2369,7 @@ dependencies = [
  "url",
  "webmoat-intake",
  "webstack-core",
+ "webstack-hash",
 ]
 
 [[package]]
