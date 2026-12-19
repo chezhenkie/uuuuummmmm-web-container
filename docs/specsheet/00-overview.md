@@ -36,6 +36,7 @@ The parts are numbered in reading order and cover one subject each. Section refe
 | [06-prompt-injection-defense.md](06-prompt-injection-defense.md) | prompt injection defense: screening stages, matching mechanism, rule classes S1 to S11, severities and actions, pattern basis, unicode tiers, defence tiers and fixture baseline |
 | [07-mcp-surface.md](07-mcp-surface.md) | MCP surface and agent guidance: what a client discovers, tool naming, the instructions field, guidance versus enforcement, and availability in each mode |
 | [08-traffic-hashing.md](08-traffic-hashing.md) | traffic-integrity hashing: BLAKE3 `bodyHash` value, loopback and gatehouse `/mcp` head carriers, error shape, `webstack-hash` API, pinned vectors and open bridge decisions |
+| [09-files-and-writes.md](09-files-and-writes.md) | every file webmoat, gatehouse and the container image scripts create, rewrite, append, remove and stage as a temp file, the files they only read, and the per-event write counts |
 
 ## Design rules
 
@@ -51,4 +52,4 @@ The parts are numbered in reading order and cover one subject each. Section refe
 
 ## Authority and reading order
 
-Read this part first, then `01` to `08` in order. `01` is the authority for the zones and for who runs the egress listener. `02` is the normative home for webmoat behaviour, `03` for gatehouse, `06` for the prompt-injection screen, `07` for the MCP surface and agent guidance, and `08` for traffic-integrity hashing. `04` pins the container image and `05` the browser launch inside it. Service-level decisions that cut across the parts live in `AGENT-NOTES-WEBCONTAINER.md`; the bridge contract itself lives in the bridge project's specsheet, parts 02, 04, 06 and 11.
+Read this part first, then `01` to `09` in order. `01` is the authority for the zones and for who runs the egress listener. `02` is the normative home for webmoat behaviour, `03` for gatehouse, `06` for the prompt-injection screen, `07` for the MCP surface and agent guidance, `08` for traffic-integrity hashing, and `09` for every file the programs write, stage as temp and only read. `04` pins the container image and `05` the browser launch inside it. Service-level decisions that cut across the parts live in `AGENT-NOTES-WEBCONTAINER.md`; the bridge contract itself lives in the bridge project's specsheet, parts 02, 04, 06 and 11.
