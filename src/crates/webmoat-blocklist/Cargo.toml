@@ -1,8 +1,8 @@
 [package]
 name = "webmoat-blocklist"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
 description = "Domain blocklist matcher for the webmoat egress listener"
-license = "MIT"
+license.workspace = true
 
 [dependencies]

@@ -152,6 +152,13 @@ fn process_form_install_run_status_stop() {
     assert!(status.status.success(), "status must exit 0");
     let text = String::from_utf8_lossy(&status.stdout);
     assert!(text.starts_with("binary "), "status first row: {text}");
+    assert!(
+        text.lines()
+            .next()
+            .unwrap_or("")
+            .ends_with(&format!(" {}", env!("CARGO_PKG_VERSION"))),
+        "status binary row carries package version: {text}"
+    );
     assert!(text.contains("\nresult: "), "status result row: {text}");
 
     let stop = run_output(
@@ -175,6 +182,17 @@ fn process_form_install_run_status_stop() {
     assert!(!root.join("webmoat.lock").exists());
     assert!(!root.join("endpoint.json").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn version_cli_matches_package_version() {
+    let output = run_output(Path::new(bin()), &["version"]);
+    assert!(output.status.success(), "version failed: {output:?}");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        text.trim(),
+        format!("webmoat {}", env!("CARGO_PKG_VERSION"))
+    );
 }
 
 fn raw_request(port: u16, method: &str, path: &str, body: &str) -> String {

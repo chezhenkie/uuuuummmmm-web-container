@@ -110,7 +110,7 @@ gatehouse version
 - `install` and `remove` are installer subcommands on this binary. Install refuses before any change when its own executable beside the installer is missing or unreadable. It stops a live instance before replacing the executable, requiring stop exit 0 or 3 with no live instance left; exit 1 or another nonzero fails the install with exit 2 before replacement. It copies the executable into the root folder only when the bytes differ, keeps the outgoing image as `gatehouse.previous.exe` on Windows or `gatehouse.previous` on Linux, or as `.previous.N` for N from 2 to 9 when a running image holds the name, and restores the backup on a failed copy.
   It creates the root folder and `tokens/`, writes `config.json` only when absent with `forward.webmoatEndpoint` set to the absolute resolved webmoat `endpoint.json` path, rewrites `bridge/gatehouse.json` on every install, and validates the written config with the same validation as `check`, refusing with the field name on a failure. It does not create `tokens.json` or `tasks.json`; the first token mint creates the store and the first task write creates the records file. Plain install registers the ensure startup entries and starts the instance through `ensure`. Install `--no-autostart` removes the startup entries, writes the managed marker, stops a live instance and starts none.
   `--dry-run` prints the plan and changes nothing, and runs no stop and no start. `remove` stops the instance, deletes the startup entries that name this root folder, deletes the executable and its previous copies, and keeps every other file in the root folder. A failed deletion of the executable or a previous copy is reported as `kept` and does not fail the remove, which still exits 0. Install and remove exit 0 on success, 2 when refused or a file operation fails, and 4 when a platform command fails; Linux registration unit-directory and unit-file failures also return 4, while Linux startup-entry removal is best-effort and ignores disable and file failures.
-- `version` prints `gatehouse 0.1.0` and exits 0. An unknown subcommand, an unknown flag, or a bad argument on any subcommand exits 2 and prints one usage line to stderr. Token subcommands keep the exit table in section 5. The token parser generically accepts `--config`, `--client`, `--label`, `--out`, `--dry-run` and `--json` after any token subcommand; list and status reject `--client`, `--label`, `--out` and `--dry-run` (status also rejects `--json`), while mint, rotate and revoke accept `--json` unused, rotate and revoke accept `--label` unused, and revoke accepts `--out` unused; only mint uses `--label`, only list uses `--json`, and only mint and rotate use `--out`.
+- `version` prints `gatehouse 0.7.0` and exits 0. An unknown subcommand, an unknown flag, or a bad argument on any subcommand exits 2 and prints one usage line to stderr. Token subcommands keep the exit table in section 5. The token parser generically accepts `--config`, `--client`, `--label`, `--out`, `--dry-run` and `--json` after any token subcommand; list and status reject `--client`, `--label`, `--out` and `--dry-run` (status also rejects `--json`), while mint, rotate and revoke accept `--json` unused, rotate and revoke accept `--label` unused, and revoke accepts `--out` unused; only mint uses `--label`, only list uses `--json`, and only mint and rotate use `--out`.
 - `mcp` is the stdio shim in section 11, not a supervised process.
 - `token` subcommands are in section 5.
 
@@ -270,7 +270,7 @@ JSON-RPC:
 
 | method | answer |
 |---|---|
-| `initialize` | `protocolVersion` echoed when supported, else gatehouse's latest, `capabilities: {"tools":{}}`, `serverInfo: {"name":"gatehouse","version":"0.1.0"}`, no `instructions` field |
+| `initialize` | `protocolVersion` echoed when supported, else gatehouse's latest, `capabilities: {"tools":{}}`, `serverInfo: {"name":"gatehouse","version":"0.7.0"}`, no `instructions` field |
 | `notifications/initialized` | 202, no body |
 | `ping` | `{}` |
 | `tools/list` | two tools with the schemas below |
@@ -427,7 +427,7 @@ There is no cancel tool. The operator cancels through the control endpoint:
 `gatehouse status` prints fixed rows and always exits 0:
 
 ```text
-binary C:\Users\user\AppData\Local\gatehouse\gatehouse.exe 0.1.0
+binary C:\Users\user\AppData\Local\gatehouse\gatehouse.exe 0.7.0
 root C:\Users\user\AppData\Local\gatehouse
 config C:\Users\user\AppData\Local\gatehouse\config.json ok
 lock C:\Users\user\AppData\Local\gatehouse\gatehouse.lock pid=1234 alive phase=ready

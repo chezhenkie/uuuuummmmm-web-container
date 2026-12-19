@@ -25,6 +25,20 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 - [prompt injection defense](prompt-injection-defense/README.md)
 - [web ask and return result flow](docs/web-ask-result-flow.html)
 
+## Releases
+
+The first release is `v0.7.0`. The release workflow runs on `v*` tags and publishes one [GitHub release](https://github.com/chezhenkie/uuuuummmmm-web-container/releases) after checking the docs and version text, testing and building `webmoat` and `gatehouse` on Linux and Windows, and rebuilding the container image to confirm its digest matches the pin in the generated definitions.
+
+| file | contents |
+| --- | --- |
+| `web-container-<version>-x86_64-windows.zip` | `webmoat.exe`, `gatehouse.exe`, `LICENSE` |
+| `web-container-<version>-x86_64-linux-gnu.tar.gz` | `webmoat`, `gatehouse` (Linux x86_64, glibc), `LICENSE` |
+| `webmoat-container-<version>-x86_64-docker.tar` | container image archive for `docker load -i`; the loaded image ID matches the digest pinned in the generated container definitions |
+| `RELEASE.md` | release notes with the Added, Changed and Fixed sections |
+| `SHA256SUMS` | checksums of the files above except itself |
+
+Unpack the archive for the host, run `webmoat install` and `gatehouse install` from the unpacked folder (add `--no-autostart` for bridge-managed roots), then mint a client token with `gatehouse token mint --client <name>`. Load the container image with `docker load -i webmoat-container-<version>-x86_64-docker.tar`.
+
 ## MCP surface
 
 The agent-facing surface is `gatehouse` over MCP. A remote client uses Streamable HTTP POST at the configured `mcp.bind` and `mcp.port`, path `/mcp`, with a bearer token. A local client can spawn `gatehouse mcp`, the stdio shim, which re-reads the config and `tokens/local.token` on every request and retries once after reloading on a 401.

@@ -93,7 +93,7 @@ async fn async_main() -> i32 {
         if parsed.config.is_some() || !parsed.positionals.is_empty() || parsed.no_autostart || parsed.dry_run {
             return usage_err();
         }
-        println!("webmoat 0.1.0");
+        println!("webmoat {}", env!("CARGO_PKG_VERSION"));
         return 0;
     }
     let (root, config_path) = resolve_paths(HOME_VAR, BIN, parsed.config.as_deref());
@@ -368,7 +368,11 @@ async fn print_status(root: &Path, config_path: &Path) -> i32 {
     let deadline = tokio::time::Instant::now() + Duration::from_millis(1800);
     let mut resolved = true;
     let mut rows: Vec<String> = Vec::new();
-    rows.push(format!("binary {} 0.1.0", display(&current_exe())));
+    rows.push(format!(
+        "binary {} {}",
+        display(&current_exe()),
+        env!("CARGO_PKG_VERSION")
+    ));
     rows.push(format!("root {}", display(root)));
 
     let cfg_result = load_validated(config_path).and_then(|c| {

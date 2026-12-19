@@ -1,0 +1,142 @@
+name: release
+
+on:
+  push:
+    tags:
+      - v*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check docs and release tree
+        run: |
+          set -eu
+          python3 tools/check-docs.py
+          python3 tools/release.py check "$GITHUB_REF_NAME"
+
+  binaries:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: linux-x64
+            target: x86_64-unknown-linux-gnu
+            exe: ""
+          - os: windows-latest
+            label: windows-x64
+            target: x86_64-pc-windows-msvc
+            exe: ".exe"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo test --workspace --locked --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} --bin webmoat --bin gatehouse
+      - name: Stage built binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "dist/${{ matrix.label }}"
+          cp "target/${{ matrix.target }}/release/webmoat${{ matrix.exe }}" "dist/${{ matrix.label }}/"
+          cp "target/${{ matrix.target }}/release/gatehouse${{ matrix.exe }}" "dist/${{ matrix.label }}/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.label }}
+          path: dist/${{ matrix.label }}/*
+          if-no-files-found: error
+
+  container:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Runner disk and docker
+        run: |
+          set -eu
+          df -h /
+          docker version --format '{{.Server.Version}}'
+          docker buildx version
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost /usr/local/share/chromium || true
+          sudo apt-get clean
+          df -h /
+      - name: Build image and verify pinned digest
+        run: |
+          set -eu
+          if ! DOCKER=docker bash container/build.sh > "$RUNNER_TEMP/build.log" 2>&1; then
+            cat "$RUNNER_TEMP/build.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build.log"
+          id=$(sed -n 's/^IMAGE_ID=//p' "$RUNNER_TEMP/build.log")
+          test -n "$id"
+          python3 tools/release.py check-container "$id"
+          . container/build.lock
+          docker save -o "webmoat-container-${GITHUB_REF_NAME#v}-x86_64-docker.tar" "$IMAGE_TAG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: container-image
+          path: webmoat-container-*-x86_64-docker.tar
+          if-no-files-found: error
+
+  publish:
+    needs: [binaries, container]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries-linux-x64
+          path: dist/linux-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: binaries-windows-x64
+          path: dist/windows-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: container-image
+          path: dist
+      - name: Stage, verify, checksum and write notes
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          python3 tools/release.py stage "$version" dist
+          python3 tools/release.py verify "$version" dist
+          python3 tools/release.py notes "$version" > dist/RELEASE.md
+          (
+            cd dist
+            sha256sum \
+              "web-container-$version-x86_64-windows.zip" \
+              "web-container-$version-x86_64-linux-gnu.tar.gz" \
+              "webmoat-container-$version-x86_64-docker.tar" \
+              RELEASE.md > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            cat SHA256SUMS
+          )
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file dist/RELEASE.md \
+            "dist/web-container-$version-x86_64-windows.zip" \
+            "dist/web-container-$version-x86_64-linux-gnu.tar.gz" \
+            "dist/webmoat-container-$version-x86_64-docker.tar" \
+            dist/RELEASE.md dist/SHA256SUMS
