@@ -20,7 +20,6 @@ Screened web access for agents. An agent sends `gatehouse` a question and up to 
 - [traffic-integrity hashing specification](docs/specsheet/08-traffic-hashing.md)
 - [files and writes specification](docs/specsheet/09-files-and-writes.md)
 - [prompt injection defense methods](prompt-injection-defense/methods.md)
-- [architecture audit](audit/architecture-audit.md)
 - [future goals](docs/FUTURE-GOALS.md)
 - [prompt injection defense](prompt-injection-defense/README.md)
 - [web ask and return result flow](docs/web-ask-result-flow.html)

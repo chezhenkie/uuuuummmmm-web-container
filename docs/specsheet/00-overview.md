@@ -11,7 +11,7 @@
   Phase 0 is closed: the deferred items, with the responsible project named, are recorded in `docs/HISTORICAL-PHASE-0-DISCUSSION.md` step 8. The bridge project later settled the container allow-or-forbid decision as a fixed allow list and kept the client code there; it also settled the hash field as `bodyHash` with BLAKE3, shipped on the loopback hop and gatehouse `/mcp` as a head field in spec 08, with keying parked and stream format and file attachments deferred there;
   screen severities at v1 until a broader corpus changes them with a new baseline; quota values kept at the spec defaults through the Phase 5 check run, with final fixing by spec change on later measurements; service trimming measured and landed in spec 04 and image proofs from the Phase 3 build (Docker rebuild done); loopback task routes are loopback-trusted per spec 02 section 4).
   The build sequence is `docs/HISTORICAL-BUILD-PLAN.md`; the Phase 4 fixture set v1 and first baseline are built, and the Phase 5 end-to-end smoke is built; its earlier check run is superseded by the Docker-only change and the Docker gate passes.
-- Related documents: `README.md` (entry point), `CHANGELOG.md` (change list), `AGENT-NOTES-WEBCONTAINER.md` (decision record), `audit/architecture-audit.md` (audit findings history), `docs/index.html` (published map), `LICENSE` (MIT).
+- Related documents: `README.md` (entry point), `CHANGELOG.md` (change list), `AGENT-NOTES-WEBCONTAINER.md` (decision record), `docs/index.html` (published map), `LICENSE` (MIT).
 
 ## Short description
 
