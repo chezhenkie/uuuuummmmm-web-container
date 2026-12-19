@@ -48,3 +48,4 @@ OpenCode v2 probes the 2026-07-28 revision with `server/discover` and falls back
 - No model key, no browser, no container access, no host list, no spool path and no record file. The agent gets the record and nothing behind it.
 - No task content in `tasks.json`, a log or a tool error. Record text arrives only as the tool result (spec 03 section 6).
 - No authority over the container or the stack. `ask` is a question, not a lifecycle command.
+- No web-initiated task or ingress. Tasks enter only from an agent calling `ask`; there is no web-side trigger, sender or incoming ask channel from a browser-facing stack, and none is to be built (owner direction 2026-12-19). The relay web route is an agent MCP client reaching this same endpoint, not a new ingress.

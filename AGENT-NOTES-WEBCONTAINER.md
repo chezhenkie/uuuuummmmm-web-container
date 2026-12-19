@@ -47,6 +47,8 @@ The whole-group idle stop is gatehouse `idleAfterMs` 900000 counting from the la
 
 Agent to `gatehouse` over MCP, then directly to webmoat over loopback, then to the Firecrawl container, in both modes. `gatehouse` never calls the bridge.
 
+Owner direction (2026-12-19): there is no web-initiated incoming task or ingress. A web-side trigger, sender or incoming ask channel that delivers web-originated text into agent sessions is rejected outright (no use exists and it is a new untrusted ingress), and nothing of relay spec 16 phase 7 is built or carried here. Tasks enter only by the agent-initiated MCP `ask` path; the relay web route (relay spec 16 phase 6) is an agent MCP client reaching gatehouse `/mcp`, not a web-side ingress.
+
 ## Task sequence
 
 - `gatehouse` owns the forward client: it reads webmoat's endpoint file (`pid`, `port` only, never a control token) and calls the loopback task routes in both modes. There is no forwarding endpoint in any other project.

@@ -4,6 +4,8 @@
 
 ### Changes
 
+* Recorded owner direction: no web-initiated incoming tasks or ingress into this stack (relay phase 7 rejected outright; tasks enter only by the agent-initiated gatehouse MCP `ask` path, and the live relay web route remains an agent MCP client reaching gatehouse `/mcp`). Specs 01 and 07 and AGENT-NOTES record the boundary; no code change.
+
 * Added spec part `09-files-and-writes.md` as the single inventory of every file webmoat, gatehouse and the container image scripts create, rewrite, append, remove or stage as a temp file: root files, installer and startup entries, container tmpfs and spool paths, atomic and `.part` temp naming, lock and store guard files, files only read, per-event write counts (including idle and stop flushes) and what is never written. Overview ToC and authority, README document list and CHANGELOG updated. No code change.
 
 * Recorded two owner directions in docs: braille transliteration is approved for standard and max (not cheap) and deferred until its extra screening cost is measured (probe on task #75: about 6-7 ms on a 517 KiB dense braille page, about 0.2 s at 16 MiB, prescreen only otherwise), updated spec 06, tier design record, development notes, methods markdown and HTML, defence README, AGENT-NOTES and handoff; and added `docs/FUTURE-GOALS.md` section 3 recording the model direction: the owner keeps webmoat simple with its single operator-configured model and no automatic model selection, fallback state or config self-editing (spec 02 keeps config writes with the installer and operator); model coordination or fallback switching can be built into the bridge if wanted; new keys remain a user ask; webmoat and the agent host hold their own keys and do their calls. No code change.
