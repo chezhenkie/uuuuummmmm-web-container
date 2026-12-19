@@ -4,6 +4,8 @@
 
 ### Changes
 
+* Recorded owner direction for the next-session first release: start at version `v0.7.0`; the changelog is not a specsheet and carries only `Added`, `Changed` and `Fixed` sections (whichever apply, if any) with no spec links or duplicated spec detail; release text uses the same sections plus any extra needed info; AGENT-NOTES links to specs and other docs instead of restating them. No code or release tag change.
+
 * Recorded owner direction: no web-initiated incoming tasks or ingress into this stack (relay phase 7 rejected outright; tasks enter only by the agent-initiated gatehouse MCP `ask` path, and the live relay web route remains an agent MCP client reaching gatehouse `/mcp`). Specs 01 and 07 and AGENT-NOTES record the boundary; no code change.
 
 * Added spec part `09-files-and-writes.md` as the single inventory of every file webmoat, gatehouse and the container image scripts create, rewrite, append, remove or stage as a temp file: root files, installer and startup entries, container tmpfs and spool paths, atomic and `.part` temp naming, lock and store guard files, files only read, per-event write counts (including idle and stop flushes) and what is never written. Overview ToC and authority, README document list and CHANGELOG updated. No code change.
