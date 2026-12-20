@@ -11,7 +11,7 @@
 * Disposable Docker container image with the patched Playwright services, ungoogled Chromium, Firefox, spool entrypoint, proxy setup, healthcheck and s6-overlay supervision.
 * Operator blocklist with premade providers, custom HTTPS feeds and the `webmoat blocklist` commands.
 * `bodyHash` head field on the gatehouse to webmoat loopback hop and on gatehouse `/mcp` requests and replies.
-* Release workflow for `v*` tags publishing the Windows and Linux archives, the container image archive and `SHA256SUMS`.
+* Release workflow for `v*` tags publishing Windows and Linux archives, the container image archive and `SHA256SUMS`.
 * Specifications, published map, flow diagram, screen fixtures, baselines, pilot records and audit record.
 
 ### Changed
@@ -24,5 +24,5 @@
 ### Fixed
 
 * Applied the audit fixes across the binaries, egress, screen and container: lock before spool sweep, bounded stop cleanup, durable task records with evicted and expired reasons, partial source handling; egress address vetting, blocklist redirect refusal, fresh-enable semantics and loopback clients bypassing environment proxies; token store reload, shim retry and body-hash validation.
-* Container and screen fixes: non-root user, browser sandboxes enabled, startup failure exit codes propagated, pinned Firefox tree and cheerio version; hidden budget priority, content-type routing, bounded rescans, strict base64 decoding, span and offset corrections and response size caps.
+* Container and screen fixes: non-root user, Firefox content sandbox enabled, startup failure exit codes propagated, pinned Firefox tree and cheerio version, hidden budget priority, content-type routing, bounded rescans, strict base64 decoding, span and offset corrections and response size caps. Correction: Chromium runs with Playwright's default `--no-sandbox` injection because the service never passes `chromiumSandbox: true`; the earlier browser sandbox claim was false.
 * Both binaries print the workspace package version from one source in `version`, status rows and MCP server info.

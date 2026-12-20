@@ -288,8 +288,10 @@
 <main>
 
   <h1>web-container: screened web access for agents</h1>
+  <p>Firecrawl is the centre of this project.</p>
   <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat sends the task to a disposable Docker container running Firecrawl, screens the text and returns a short, quotation-led record.</p>
 
+  <p>Correction (2026-12-20): the diagrams on this page show the rejected v0.7.0 fetch-only build. Its container builds only Firecrawl's Playwright service, exposing no screenshots, page actions, sessions, PDF or Office parsing, search, map or crawl. The full local Firecrawl platform plus direct browser control through Firecrawl's bundled Playwright is the pending target specified in <a href="specsheet/00-overview.md">spec 00</a> and verified in <a href="firecrawl-info/README.md">docs/firecrawl-info</a>. Chromium currently runs with Playwright-injected <code>--no-sandbox</code>; Firefox keeps its sandbox.</p>
   <p>An agent calls the MCP gatehouse with a question and up to five URLs. Gatehouse authenticates the client, mints a task and forwards it directly to webmoat over loopback. Webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver and no model key.</p>
   <p>Firecrawl returns the rendered pages to webmoat. Webmoat strips scripts, separates hidden text, screens the visible text with deterministic rules, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. Gatehouse holds the client token store and task metadata; webmoat holds the model key and the container's only configured route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
   <p>Two deployment modes run the same binaries. In standalone mode, webmoat starts and owns the Firecrawl container. In bridged mode, an external bridge is parent of the stack and starts the services under its policy. The container is disposable in both modes and never carries a task across a batch.</p>
@@ -477,7 +479,7 @@
     when the network is missing. While a batch is running, a repeated demand returns the current phase and does not start the container again. Status at
     2026-12-16: the webmoat bridge line client was built against a scripted fake first, and the run against the real bridge passed with the installer definitions
     as written. The Docker image rebuild and smoke checks also passed, the final image digest is pinned in spec 04, the container runs its services as the
-    non-root user with both browser sandboxes enabled, and the full audit is closed with its fixes verified.</p>
+    non-root user. Correction: Chromium runs with Playwright-injected --no-sandbox because the service never passes chromiumSandbox: true; Firefox keeps its sandbox. The full audit is closed as a historical record. The fetch-only scope it verified is rejected by the 2026-12-20 failure verdict.</p>
     <svg viewBox="0 0 1200 540" role="img" aria-label="Parent-child map in bridged mode: the operating system starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -624,7 +626,7 @@
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>Firecrawl container</code></td>
           <td style="padding:8px 10px 8px 0">per batch</td>
-          <td style="padding:8px 0">Firecrawl crawls with Playwright, ungoogled Chromium or Firefox for one client and one batch; runs in Docker.</td>
+          <td style="padding:8px 0">Built v0.7.0: only Firecrawl's Playwright service fetches rendered HTML in Docker for one client and one batch. Target: full local Firecrawl platform plus direct browser control through its bundled Playwright.</td>
         </tr>
       </tbody>
     </table>

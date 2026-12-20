@@ -4,6 +4,8 @@ The sequence for extending the max defence tier beyond the shipped three-tier sy
 
 Status: research synthesis done, Phases A, B, C, D and E built, measured and committed (commit references in each phase note), and the close-out built: docs pass, methods regeneration, decision log and the full 300-frame pilot re-run under extended max (see the final phase section and the decision log). Tracked on the board as task #44 and the close-out as task #50, under the umbrella task #17.
 
+Note (2026-12-20): this plan is complete for the built screen tiers and stays as historical record. It does not define the rebuilt product scope. The Firecrawl-centred rebuild ordered after the architecture failure verdict comes first; see `ARCHITECTURE-FAILURE-REPORT.md`, `docs/specsheet/00-overview.md` and `docs/firecrawl-info/`.
+
 ## Principles the plan obeys
 
 Inherited from the closed tier plan, restated because every phase below is judged against them:

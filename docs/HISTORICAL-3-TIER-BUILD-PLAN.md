@@ -4,6 +4,8 @@ The sequence for taking the decided three-tier screen defence (cheap, standard, 
 
 Status: phases 0 to 7 are done (phase 0: this plan, the tier design document and the methods update; phases 1 and 2: plumbing and config; phase 3: the standard additions below; phase 4: cheap measured; phase 5: max patterns below; phase 6: max surfaces below, braille deferred at its gate; phase 7: Layer B pilot below). Phases 8 to 9 are pending, in order. The plan is a living record: each phase gains its built-and-measured note and commit reference when it closes, in the style of `docs/HISTORICAL-BUILD-PLAN.md`.
 
+Note (2026-12-20): phases 8 and 9 wait behind the Firecrawl-centred rebuild ordered after the architecture failure verdict. The screen tiers and baselines recorded here remain built state; they do not define the rebuilt product scope. See `ARCHITECTURE-FAILURE-REPORT.md` and `docs/specsheet/00-overview.md`.
+
 ## Principles the plan obeys
 
 - Profiles are crated in the `webmoat-screen` crate as one sealed profile table. The Docker container holds no screen code and does not change in any phase. Gatehouse, the task schema and the spool do not change either: the profile is webmoat operator config, never client input.

@@ -9,6 +9,8 @@ Blocklist premade menu reworked (3f8c29b): URLhaus removed, StevenBlack unified 
 
 Historical record note: this discussion is closed and kept in `docs/` for the decision history only. It carries no normative force; the current rules live in `docs/specsheet/`. The text below is unchanged.
 
+Correction (2026-12-20): the fetch-only decisions below are rejected by the owner verdict in `ARCHITECTURE-FAILURE-REPORT.md`. The claim that both browser sandboxes were enabled is false; Chromium runs with Playwright-injected `--no-sandbox` because the service never passes `chromiumSandbox: true`. Firefox keeps its sandbox. Firecrawl is the centre of the project and its full local platform plus direct browser control through Firecrawl's bundled Playwright are the current target in `docs/specsheet/00-overview.md` and `docs/firecrawl-info/`.
+
 ## How we use this document
 
 1. We take the steps in order and we finish one step before we move to the next step.

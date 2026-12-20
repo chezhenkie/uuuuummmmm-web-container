@@ -4,6 +4,8 @@ The sequence for taking this group of programs from specifications to running bi
 
 Status: build record, kept in `docs/`. Phases 1 to 6 are built. The remaining item recorded here is the Phase 4 remainder (external screen seeds and severity tuning), tracked on the board as task 17.
 
+Correction (2026-12-20): this plan is historical. The v0.7.0 fetch-only scope it built is rejected by the owner verdict in `ARCHITECTURE-FAILURE-REPORT.md`. The claim that both browser sandboxes were enabled is false; Chromium runs with Playwright-injected `--no-sandbox` because the service never passes `chromiumSandbox: true`. Firefox keeps its sandbox. The current target, principles and capability requirements live in `docs/specsheet/00-overview.md` and `docs/firecrawl-info/`. This record keeps the original build history unchanged below.
+
 ## Principles the plan obeys
 
 - Two binaries outside the container: `webmoat` and `gatehouse`, Rust, each with `run` and subcommands that run once and exit. The stdio shim is the `gatehouse mcp` subcommand, not a third binary.

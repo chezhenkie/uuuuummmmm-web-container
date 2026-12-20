@@ -1,55 +1,63 @@
-# 00-overview.md - webmoat, gatehouse and the container
+# 00-overview.md - webmoat, gatehouse and the Firecrawl container
 
 ## Header
 
-- Title: webmoat, gatehouse and the container - screened web access for agents, through a disposable container.
-- Purpose: the reference for the system: webmoat that screens fetched pages and makes the model calls, gatehouse that admits agents and hands out records, and the container that touches the public internet. Phase 1 is built: both binaries run their startup commands and lock and endpoint handling (root folder, lock file, control endpoint, strict config, status, stop, ensure and installer). Phase 2 is built in both halves (gatehouse: token CLI, MCP ask and result over rmcp, forward client, task records and cache; webmoat: receiving task submissions, queue, spool, egress with the operator blocklist, standalone container lifecycle, screen, screened JSON object, model call and record).
-  The specifications and the map describe the whole system.
-- Stakeholders: the operator of the host, the agents that send questions, and the sibling project this group of programs answers to: the bridge that supervises it in bridged mode.
-- Status: Phase 1 startup commands and lock and endpoint handling built, Phase 2 standalone stack built in both halves, Phase 3 container image built (trimmed list and measurements in spec 04), Phase 4 fixture set v1 and first baseline built, Phase 5 end-to-end smoke built; its earlier check run is superseded (Docker rebuild and gate done); Phase 6 bridged mode built (bridge line client built fake-first against a scripted fake bridge; the definition loader and container demand lifecycle are built in the bridge project, and the real-bridge run passed with the installer definitions as written against the real relay).
-  The task JSON body and `record-v1`, outcome codes, token rules, lock and status shapes, stop paths, and container lifecycle are settled in the parts below. The screening rules live in `06` as their own part; `02` section 9 keeps the screen call and outcome mapping.
-  Phase 0 is closed: the deferred items, with the responsible project named, are recorded in `docs/HISTORICAL-PHASE-0-DISCUSSION.md` step 8. The bridge project later settled the container allow-or-forbid decision as a fixed allow list and kept the client code there; it also settled the hash field as `bodyHash` with BLAKE3, shipped on the loopback hop and gatehouse `/mcp` as a head field in spec 08, with keying parked and stream format and file attachments deferred there;
-  screen severities at v1 until a broader corpus changes them with a new baseline; quota values kept at the spec defaults through the Phase 5 check run, with final fixing by spec change on later measurements; service trimming measured and landed in spec 04 and image proofs from the Phase 3 build (Docker rebuild done); loopback task routes are loopback-trusted per spec 02 section 4).
-  The build sequence is `docs/HISTORICAL-BUILD-PLAN.md`; the Phase 4 fixture set v1 and first baseline are built, and the Phase 5 end-to-end smoke is built; its earlier check run is superseded by the Docker-only change and the Docker gate passes.
-- Related documents: `README.md` (entry point), `CHANGELOG.md` (change list), `AGENT-NOTES-WEBCONTAINER.md` (decision record), `docs/index.html` (published map), `LICENSE` (MIT).
+- Purpose: the entry point to the specifications for a local-only web scraping and browser automation platform built around Firecrawl, with webmoat and gatehouse as the trusted host layer and one disposable Docker container holding Firecrawl and its bundled Playwright.
+- Status: documentation overhaul 2026-12-20 after the owner verdict of total architecture failure. The shipped v0.7.0 stack is a rejected URL fetcher: the container ships only Firecrawl's Playwright service and calls one fixed `POST /scrape` per URL. The target architecture and capability requirements below replace that fetch-only scope.
+- Stakeholders: the operator of the host, the agents that send requests, and the bridge project that supervises this stack in bridged mode.
+- Related: `README.md`, `ARCHITECTURE-FAILURE-REPORT.md`, `docs/firecrawl-info/` (verified upstream research and Playwright specifics), `AGENT-NOTES-WEBCONTAINER.md`, `CHANGELOG.md`, `LICENSE` (MIT).
 
-## Short description
+## Principles and rules
 
-An agent sends gatehouse a question and up to five URLs over MCP. Gatehouse authenticates the client, forwards the task to webmoat directly over loopback in both modes, and returns a short quotation-led record. Webmoat puts the batch in a host spool, starts one disposable Docker container running Firecrawl with Playwright, ungoogled Chromium and Firefox, and screens every byte the container returns before a model call turns it into the record. The container holds no agent, model key, credential, screen code or task record, and its only configured route out is webmoat's egress listener. Agents never reach the internet, a browser, or a model key directly.
+1. The user is the boss. Ask questions and get explicit approval before building, changing scope, trimming features or making architectural decisions. Report every capability removed, missing or broken immediately; never decide these silently.
+2. Firecrawl is the centre of the project. The product runs Firecrawl as Firecrawl: the full local scraping platform with its scrape engines and formats, PDF and Office parsing, map, crawl, batch scrape, local search and extraction. Never suggest dropping Firecrawl or centring the product on raw Playwright without Firecrawl.
+3. Playwright is bundled with Firecrawl, not a separate product. It lives in Firecrawl's repository as `apps/playwright-service-ts` with Playwright 1.58.1 and the browser layer. Its full local browser control (screenshots, page actions, interaction, sessions, network capture) must be exposed through Firecrawl's bundled Playwright because Firecrawl's own local API gates those capabilities behind its hosted Fire-engine service.
+4. Local only. Everything runs on the host and in the local container. Local APIs and services are allowed; no external services, remote endpoints, cloud requirements, Firecrawl cloud API or hosted services. State exactly which layer gates a capability and never present a wrapper's feature gate or a trimmed stack as a local engine limitation.
+5. Do not trim away functionality and keep its name. Never treat spec compliance as product adequacy; verify every capability claim in code and runtime and fix false claims in docs.
+6. Think like an architect. Start from what the user must be able to do, then build the system. Safety, screening, egress and records support real capability; they never replace it.
+7. The container is untrusted and disposable. It holds no agent, model key, credential, screen code or task record. It reaches the network only through webmoat's egress listener; TLS is never intercepted. Screening runs in webmoat, outside the zone it filters.
+8. One task entry: gatehouse MCP. Tasks enter only through the agent-initiated gatehouse MCP path. There is no web-initiated task ingress; the relay web route is an agent MCP client reaching gatehouse `/mcp`, not an ingress.
+9. Workspace and public repository: no edits outside this workspace except kanban messages and no sibling repository edits without an explicit command naming it. Tracked files stay machine-neutral: no secrets, development machine paths, usernames or OS assumptions. `AGENTS.md` is user-owned and immutable.
+10. Project behavior never writes host network state: no routes, portproxy rows, firewall rules, scheduled tasks beyond its own startup entries, services or DNS records, and never elevates.
 
-Two deployment modes are permanent. Standalone: no bridge, webmoat owns the container, and the operating system service manager or the five-minute `ensure` command starts webmoat and gatehouse. Bridged: the bridge is the only boot process and parent of the whole environment. It starts the relay program first, and every other service (container, webmoat, gatehouse) is an on-demand service: stopped by default, started on demand under its definition policy, and shut down by the bridge when its time expires.
-The first web ask starts webmoat, gatehouse and the container and is the initial web ask: the agent tool posts a `bridge:web` request through the relay sending paths, the bridge polls the queue of asks inside the relay program and decides, then starts webmoat, gatehouse and the container, telling the agent to hold on while it starts (for these programs on a sleeping peer: Wake-on-LAN first, then the peer bridge starts them, and the agent is told it will take a while) before the final answer saying both programs are ready on the relay sending path; the task itself then runs agent to gatehouse to webmoat directly.
-The queue entry for an ask itself starts webmoat, gatehouse and the container and no relay wake is recorded for it. The bridge starts webmoat first, waits for lock phase `ready`, then starts gatehouse and waits for lock phase `ready`.
-The whole-group idle stop is gatehouse `idleAfterMs` 900000 from the last bridge-visible activity; webmoat has no expiry of its own. The bridge owns the container lifecycle while webmoat demands it per batch and releases it at the end. Webmoat is the bridge's only correspondent in this group of programs: it informs the bridge on traffic and state and asks permission for batches, while gatehouse has no bridge contact at all. The mode is install state, never a runtime switch, and one program in charge holds the container at a time.
+## What the product does
 
-## Table of contents
+The target capability categories are defined in [01-system-plan.md](01-system-plan.md) and the upstream facts are in [../firecrawl-info/02-firecrawl-local-features.md](../firecrawl-info/02-firecrawl-local-features.md) and [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md).
 
-The parts are numbered in reading order and cover one subject each. Section references inside the parts keep their numbering, so a citation such as "02 section 5" keeps resolving.
+| Category | Target capability | Built at v0.7.0 |
+|---|---|---|
+| Scrape | Firecrawl scrape engines (`playwright`, `fetch`, `pdf`, `document`), output formats markdown, html, rawHtml, links, images, attributes, local-LLM formats, full scrape options | Fixed Playwright `/scrape` HTML/text fetch only |
+| Parse | `/v2/parse` multipart and upload-reference flow for PDF, Office documents and HTML | Absent |
+| Discovery | Map, crawl, batch scrape, sitemap and robots handling, webhooks and queue workers | Absent |
+| Search and extract | SearXNG or DuckDuckGo search with result scraping; LLM extraction through local OpenAI-compatible or Ollama endpoints | Absent |
+| Browser control | Direct screenshots, PDF, actions, evaluate, waits, network control, dialogs, downloads, frames, sessions and artifacts through Firecrawl's bundled Playwright | Absent |
+| Screening and record | Deterministic prompt-injection screen, egress allowlist, body hashing, quotation-led record | Built for fetched text only |
+| Deployment | Standalone and bridged modes, gatehouse MCP `ask`/`result`, token store, locks, status, installers | Built |
 
-| part | covers |
+## Architecture at a glance
+
+The chain is agent to gatehouse over MCP, gatehouse to webmoat over loopback, webmoat through a host spool to the Firecrawl container, and the container back through webmoat's egress listener. The container never talks to the agent directly.
+
+Three zones: the agent host outside the trust boundary; the trusted host programs webmoat and gatehouse, with webmoat owning the model keys, screening, spool, egress listener and model calls, and gatehouse owning MCP admission, client tokens and task metadata; and the untrusted Firecrawl container holding Firecrawl's local stack and its bundled Playwright and browsers.
+
+The current container holds only Firecrawl's `apps/playwright-service-ts`, ungoogled Chromium and Firefox, and a fixed entrypoint that turns one `POST /scrape` per URL into a JSON spool result. The target container holds the full local Firecrawl stack and a bounded browser-control route through Firecrawl's bundled Playwright, sized and supervised after owner approval of the architecture plan. Research and exact upstream components are in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md).
+
+## Specification index
+
+| Part | Covers |
 |---|---|
-| [01-system-plan.md](01-system-plan.md) | the folded system plan: zones, who runs the egress listener, content pipeline, task flow, container lifetime, deployment modes, host network, failure modes and verification |
-| [02-webmoat.md](02-webmoat.md) | webmoat: root and lock, strict config with secret references, control endpoint and CLI, receiving task submissions, queue and batches, spool, container lifecycles, egress listener, screen call and outcome mapping, model call, record, status and readiness |
-| [03-gatehouse.md](03-gatehouse.md) | gatehouse: root folder, lock and control endpoint, hashed client tokens and the token CLI, the MCP endpoint with `ask` and `result`, forwarding, task records and the result cache, quotas, status, and the stdio shim |
-| [04-firecrawl-container.md](04-firecrawl-container.md) | the container image: pinned base, Firecrawl, Node.js, Playwright, browsers, the two Playwright services, entrypoint, healthcheck, build and verification |
-| [05-browser-runtime.md](05-browser-runtime.md) | the browser runtime note: launch configuration, engine switch, sandbox flags, verification and troubleshooting |
-| [06-prompt-injection-defense.md](06-prompt-injection-defense.md) | prompt injection defense: screening stages, matching mechanism, rule classes S1 to S11, severities and actions, pattern basis, unicode tiers, defence tiers and fixture baseline |
-| [07-mcp-surface.md](07-mcp-surface.md) | MCP surface and agent guidance: what a client discovers, tool naming, the instructions field, guidance versus enforcement, and availability in each mode |
-| [08-traffic-hashing.md](08-traffic-hashing.md) | traffic-integrity hashing: BLAKE3 `bodyHash` value, loopback and gatehouse `/mcp` head carriers, error shape, `webstack-hash` API, pinned vectors and open bridge decisions |
-| [09-files-and-writes.md](09-files-and-writes.md) | every file webmoat, gatehouse and the container image scripts create, rewrite, append, remove and stage as a temp file, the files they only read, and the per-event write counts |
-
-## Design rules
-
-1. The container is untrusted and disposable. It holds Firecrawl, Playwright, ungoogled Chromium and Firefox, and nothing else of value. Screening runs in webmoat, outside the zone it filters.
-2. One program runs egress: the webmoat listener, in the same process. The container has no resolver, host names travel to the listener, which resolves once and connects only to a vetted address, and TLS is never intercepted.
-3. Token holding is split. The webmoat holds the model keys and its per-process control token. Gatehouse holds the per-client bearer tokens, hashed at rest. The bridge reads no token of either kind.
-4. One queue, in webmoat. Gatehouse admits, authenticates, tracks and forwards. Quotas key on the authenticated client id, per-client host lists live in the webmoat config, and one batch holds one client's tasks so the proxy credentials bind the container to that list.
-5. The agent-facing record is a short answer, quotation-led, with source URLs from the allowlisted hosts, warnings and source details attached by code. The screened JSON object stays inside webmoat.
-6. Lifecycle has one program in charge at a time. In bridged mode the bridge owns service and container start, stop, probe and expiry; in standalone mode webmoat runs the same declared container commands itself. A running process the bridge did not start is reported as not started by the bridge and never adopted.
-7. Readiness comes from the lock (pid, canonical executable, `started`, phase), never from the status command. Plain `status` is a fixed-order display report that always exits 0 and runs off the bridge loop.
-8. The project never writes host network state: no routes, portproxy rows, firewall rules, tasks, services or DNS records, and never elevates. Network switching follows the named standards in `01`; a switch writes only the active profile.
-9. Names in this repository are plain. Parts are named by what they do, and bridge contract messages (demand, release, start request, wake) are defined where they are first used.
+| [01-system-plan.md](01-system-plan.md) | System plan: zones, topology, components, capability categories, content pipeline, network, container lifetime, deployment modes, failure modes and verification. |
+| [02-webmoat.md](02-webmoat.md) | webmoat: root, config, control endpoint and CLI, intake, queue and batches, spool, egress, blocklists, screening call, model, record, status and bridge contract. |
+| [03-gatehouse.md](03-gatehouse.md) | gatehouse: root, lock and config, token store and token CLI, MCP endpoint, `ask` and `result`, forwarding, records, quotas, status, stdio shim and bridge contract. |
+| [04-firecrawl-container.md](04-firecrawl-container.md) | Container image: current fetch-only build, target Firecrawl-centred stack, entrypoint and spool, network, sandbox, readiness, build and verification. |
+| [05-browser-runtime.md](05-browser-runtime.md) | Browser runtime: Playwright bundled with Firecrawl, engines, launch and sandbox, local control surface, integration route, troubleshooting and checklist. |
+| [06-prompt-injection-defense.md](06-prompt-injection-defense.md) | Prompt-injection screen: deterministic stages, rule classes, tiers, caps, outcome mapping, baselines and target coverage for new artifacts. |
+| [07-mcp-surface.md](07-mcp-surface.md) | MCP surface and agent guidance: what a client discovers, tool naming, guidance versus enforcement, availability and future capability surface. |
+| [08-traffic-hashing.md](08-traffic-hashing.md) | Traffic-integrity hashing: BLAKE3 `bodyHash`, loopback and `/mcp` head carriers, error shape, `webstack-hash` API, vectors and open items. |
+| [09-files-and-writes.md](09-files-and-writes.md) | Every file webmoat, gatehouse and container scripts write, stage, remove or only read, with per-event write counts. |
 
 ## Authority and reading order
 
-Read this part first, then `01` to `09` in order. `01` is the authority for the zones and for who runs the egress listener. `02` is the normative home for webmoat behaviour, `03` for gatehouse, `06` for the prompt-injection screen, `07` for the MCP surface and agent guidance, `08` for traffic-integrity hashing, and `09` for every file the programs write, stage as temp and only read. `04` pins the container image and `05` the browser launch inside it. Service-level decisions that cut across the parts live in `AGENT-NOTES-WEBCONTAINER.md`; the bridge contract itself lives in the bridge project's specsheet, parts 02, 04, 06 and 11.
+Read this part first, then `01` to `09` in order. `01` is the authority for zones and the overall architecture. `02` is normative for webmoat behavior, `03` for gatehouse, `04` for the container, `05` for the browser runtime, `06` for the prompt-injection screen, `07` for the MCP surface, `08` for traffic-integrity hashing and `09` for files and writes. Upstream Firecrawl and Playwright facts live in `docs/firecrawl-info/` and are evidence for these specifications, not separate project authority.
+
+Where a part marks a feature Target or Absent, it is required for the rebuilt product and is not yet built. Where a part marks a feature Built, the existing code implements it; verify in code and runtime before relying on it. The failure record and owner direction are in `ARCHITECTURE-FAILURE-REPORT.md` sections 6-8.

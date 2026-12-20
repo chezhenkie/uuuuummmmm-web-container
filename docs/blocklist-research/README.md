@@ -1,45 +1,21 @@
 # Blocklist research
 
-This folder records the 2026-12-12 research behind the premade
-blocklist provider menu in `webmoat blocklist providers`. Four
-research passes fetched every candidate live on 2026-12-12: threat
-feeds, ad and tracker lists, phishing and malware lists, and an
-audit of the providers already in the registry. Nothing here is a
-new normative spec. Spec 02 section 8 stays normative for matcher,
-fetch and CLI behaviour, and `src/crates/webmoat-blocklist/PERF.md`
-stays the home for measured parse and lookup numbers. This folder
-is the evidence those choices rest on.
+This folder records the 2026-12-12 research behind the premade blocklist provider menu in `webmoat blocklist providers`. Four research passes fetched every candidate live on 2026-12-12: threat feeds, ad and tracker lists, phishing and malware lists, and an audit of the providers already in the registry. Nothing here is a new normative spec. Spec 02 section 8 stays normative for matcher, fetch and CLI behaviour, and `src/crates/webmoat-blocklist/PERF.md` stays the home for measured parse and lookup numbers. This folder is the evidence those choices rest on.
 
 ## Method and hard gates
 
-Every candidate was fetched keyless over HTTPS with a plain GET on
-2026-12-12. A premade entry must pass all of these gates:
+Every candidate was fetched keyless over HTTPS with a plain GET on 2026-12-12. A premade entry must pass all of these gates:
 
-- No account, API key, signup or login of any kind. A source that
-  needs one is excluded regardless of value. The operator can still
-  add such a feed by hand as a custom index address, outside the
-  premade menu.
-- HTTPS only with redirects refused, plain GET, no auth header,
-  because `fetch_feed` in `src/bins/webmoat/src/blocklist.rs`
-  sends no credentials.
+- No account, API key, signup or login of any kind. A source that needs one is excluded regardless of value. The operator can still add such a feed by hand as a custom index address, outside the premade menu.
+- HTTPS only with redirects refused, plain GET, no auth header, because `fetch_feed` in `src/bins/webmoat/src/blocklist.rs` sends no credentials.
 - At most 16 MiB per fetch, the feed cap in the same file.
-- Parser fit for the shipped matcher: easylist `||domain` rules or
-  plain hosts lines only. Cosmetic, script, regex and path rules
-  are skipped and counted, never guessed.
-- Maintained: a fresh copy on 2026-12-12 with a current date or
-  version line in the file. A list frozen since 2023 or mid-2026
-  fails this gate.
-- A named licence or terms text at the primary source. Where the
-  evidence is weak, the registry text says so instead of inventing
-  a grant.
+- Parser fit for the shipped matcher: easylist `||domain` rules or plain hosts lines only. Cosmetic, script, regex and path rules are skipped and counted, never guessed.
+- Maintained: a fresh copy on 2026-12-12 with a current date or version line in the file. A list frozen since 2023 or mid-2026 fails this gate.
+- A named licence or terms text at the primary source. Where the evidence is weak, the registry text says so instead of inventing a grant.
 
 ## The premade menu
 
-These five entries ship in the registry. All fetch keyless, all
-fit the parser, all were measured one-core in `src/crates/webmoat-blocklist/PERF.md`
-(EasyList and EasyPrivacy on 2026-12-11 copies; StevenBlack, Peter Lowe
-and HaGeZi TIF medium on 2026-12-12 copies). No feed is enabled or shipped by
-default; the operator picks per install.
+These five entries ship in the registry. All fetch keyless, all fit the parser, all were measured one-core in `src/crates/webmoat-blocklist/PERF.md` (EasyList and EasyPrivacy on 2026-12-11 copies; StevenBlack, Peter Lowe and HaGeZi TIF medium on 2026-12-12 copies). No feed is enabled or shipped by default; the operator picks per install.
 
 | provider | purpose | format | licence evidence |
 |---|---|---|---|
@@ -49,18 +25,11 @@ default; the operator picks per install.
 | `peter-lowe` | small ad-server list | hosts | no formal licence found; main page allows combining and republishing, and the registry text says check before enabling |
 | `hagezi-tif-medium` | threat intelligence: malware, phishing, cryptojacking, scams, spam, C2 | easylist | GPL-3.0 for the lists as published; upstream source data terms stay with the operator |
 
-URLhaus held the threat slot until this research. It is out: the
-API hostfile answers 401 without an Auth-Key, the legacy export
-answers 410 gone since 2026-10-21, and obtaining a key needs an
-abuse.ch account signup. HaGeZi TIF medium takes the slot on the
-same purpose with a keyless fetch. See `threat-feeds.md`.
+URLhaus held the threat slot until this research. It is out: the API hostfile answers 401 without an Auth-Key, the legacy export answers 410 gone since 2026-10-21, and obtaining a key needs an abuse.ch account signup. HaGeZi TIF medium takes the slot on the same purpose with a keyless fetch. See `threat-feeds.md`.
 
 ## Recommended custom-address options
 
-These fetched keyless and fit on 2026-12-12 but stay out of the
-premade registry to keep the menu small. The operator can add any
-of them by hand as a custom HTTPS address in the index file. Each
-row names the reason it is not premade.
+These fetched keyless and fit on 2026-12-12 but stay out of the premade registry to keep the menu small. The operator can add any of them by hand as a custom HTTPS address in the index file. Each row names the reason it is not premade.
 
 | list | use the form | why not premade |
 |---|---|---|
@@ -91,8 +60,5 @@ row names the reason it is not premade.
 
 ## Maintenance of this research
 
-Provider URLs rot and licences change. Recheck this folder when a
-premade fetch starts failing, when `src/crates/webmoat-blocklist/PERF.md` is refreshed, or at
-least yearly: status, bytes, licence line and parser fit per
-entry, fetched keyless on the day. A feed that starts requiring
-an account leaves the premade registry the same way URLhaus did.
+Provider URLs rot and licences change. Recheck this folder when a premade fetch starts failing, when `src/crates/webmoat-blocklist/PERF.md` is refreshed, or at least yearly: status, bytes, licence line and parser fit per entry, fetched keyless on the day. A feed that starts requiring an account leaves the premade registry the same way URLhaus did.
+

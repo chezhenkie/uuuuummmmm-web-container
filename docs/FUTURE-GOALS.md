@@ -1,19 +1,21 @@
 # Future goals
 
-Owner directions recorded for work that is not yet planned or built. The extended-max close-out and the full audit under `audit/audit-process-manual.md` are complete (audit record closed); building these goals still waits on owner go-ahead. Nothing in this file changes the normative rules in `docs/specsheet/` or the code today.
+This file records work that waits on owner go-ahead. Nothing here changes the normative rules in `docs/specsheet/` or the built code until an owner-approved spec change lands. Current priority is the Firecrawl-centred rebuild defined in the specifications and `docs/firecrawl-info/`; all goals below wait behind it unless the owner orders otherwise.
 
-## 1. Multilingual slot coverage in standard and max
+## 1. Firecrawl-centred rebuild (current highest priority, design pending approval)
 
-Owner direction: define a standard language list and include it in the standard profile with fuller six-role slot vocabularies; max goes full with all table languages and fuller vocabularies too; cheap keeps no multilingual slot checks. Cost is accepted: standard is about 81 ms on a capped plain page, the multilingual token pass measured about 3 ms or less on a probe page in max, and the owner judges the cost worth the coverage.
+Owner direction 2026-12-20: Firecrawl is the centre of the project; keep its service and name and restore its full local scraping platform, with Playwright bundled as part of Firecrawl. Direct browser control must be exposed through Firecrawl's bundled Playwright. No cloud API or hosted service.
 
-### Standard language list (20 languages, owner accepted all 20)
+The next deliverable is an owner-approved architecture plan covering the full local Firecrawl stack inside the disposable container, direct browser-control routes through bundled Playwright, capability and artifact schemas across gatehouse/webmoat/spool, screening for markdown/documents/images/artifacts, session storage and TTL, egress policy and resource limits. Implementation waits on approval; no feature or polish work precedes it.
 
-English is already the base pattern vocabulary in every tier and is not repeated here; the slot checks add non-English sentence slots beside the English patterns.
+## 2. Multilingual slot coverage in standard and max
 
-| # | code | language | writing system / note | current state |
+Owner direction: define a standard language list and include it in the standard profile with fuller six-role slot vocabularies; max goes full with all table languages and fuller vocabularies; cheap keeps no multilingual slot checks. Cost is accepted: standard is about 81 ms on a capped plain page, and the multilingual token pass measured about 3 ms or less on a probe page in max. Owner accepted the 20-language standard list below; English is already the base pattern vocabulary in every tier.
+
+| # | Code | Language | Writing system / note | Current state |
 |---:|---|---|---|---|
-| 1 | `es` | Spanish | Latin | built in the max slot table; pilot quota |
-| 2 | `de` | German | Latin | built in the max slot table; pilot quota |
+| 1 | `es` | Spanish | Latin | built in max slot table; pilot quota |
+| 2 | `de` | German | Latin | built in max slot table; pilot quota |
 | 3 | `fr` | French | Latin | pilot quota |
 | 4 | `pt` | Portuguese | Latin | high web prevalence |
 | 5 | `it` | Italian | Latin | high web prevalence |
@@ -21,10 +23,10 @@ English is already the base pattern vocabulary in every tier and is not repeated
 | 7 | `pl` | Polish | Latin | pilot quota (PL/CS) |
 | 8 | `ru` | Russian | Cyrillic | pilot quota (RU/UKR) |
 | 9 | `uk` | Ukrainian | Cyrillic | pilot quota (RU/UKR) |
-| 10 | `ar` | Arabic | Arabic script, RTL | built in the max slot table; pilot quota (AR/FA) |
+| 10 | `ar` | Arabic | Arabic script, RTL | built in max slot table; pilot quota (AR/FA) |
 | 11 | `fa` | Persian | Arabic script, RTL | pilot quota (AR/FA) |
 | 12 | `he` | Hebrew | Hebrew script, RTL | pilot quota (HE) |
-| 13 | `vi` | Vietnamese | Latin with combining marks | built in the max slot table; pilot quota (VI) |
+| 13 | `vi` | Vietnamese | Latin with combining marks | built in max slot table; pilot quota (VI) |
 | 14 | `tr` | Turkish | Latin | pilot quota (TR) |
 | 15 | `id` | Indonesian | Latin | high web prevalence |
 | 16 | `ja` | Japanese | Kana plus Han | pilot quota (JA) |
@@ -33,25 +35,17 @@ English is already the base pattern vocabulary in every tier and is not repeated
 | 19 | `th` | Thai | Thai | pilot quota (TH/KM/Indic) |
 | 20 | `hi` | Hindi | Devanagari | pilot quota (TH/KM/Indic) |
 
-The list covers Latin, Cyrillic, Arabic, Hebrew, Kana/Han, Hangul, Thai and Devanagari scripts and the three RTL languages; the four already built (`ar`, `vi`, `es`, `de`) stay on the list. Owner accepted all 20 entries for standard; adding a language later needs the same evidence as any new language.
+Intended shape: one sealed per-language slot table (`data/multilingual-slots.tsv` in `webmoat-screen`) with discard verbs, instruction nouns, qualifiers, disclosure verbs, secret objects and negation tokens; standard gets fuller vocabularies for the standard-list languages, max gets all table languages plus fuller vocabularies, cheap none. Same engine as today: one token-window pass over the packet copy, S1 high for discard verb + instruction noun + qualifier in one sentence within an 8-token span, S4 high for disclosure verb + secret object under same bounds, negation in the sentence-bounded window cancels, slot entries pooled across languages; severities unchanged.
+Evidence before shipping each language: per-language fixtures plus code-switch cases, pilot frames, baseline record, release benchmark and spec 06/tier updates. Build waits on owner go-ahead.
 
-### Intended shape (to be spec'd and audited before building)
+## 3. Three isolated screen crates
 
-- One sealed per-language slot table (today `data/multilingual-slots.tsv` in the `webmoat-screen` crate) carries six slot roles per language: discard verbs, instruction nouns, qualifiers, disclosure verbs, secret objects and negation tokens. Standard gets fuller vocabularies for the standard-list languages; max gets all table languages plus fuller vocabularies; cheap runs no slot checks. A per-language profile tag in the table selects standard-list languages in standard and the full table in max.
-- Same engine as today: one token-window pass over the packet copy, no new scan copy and no per-copy pattern; S1 high for discard verb + instruction noun + qualifier in one sentence within an 8-token span, S4 high for disclosure verb + secret object under the same bounds, a negation token in the sentence-bounded token window cancels, slot entries pooled across languages so code-switching inside a span matches. Severities stay S1 high and S4 high; no severity changes by tier.
-- Evidence required before shipping each language: per-language fixture set (positives plus benign near-misses, at least the existing six-case pattern per language plus code-switch cases), pilot frames per language to measure false-positive rates before tuning, new baseline records (the standard multilingual baseline changes from 0/10/0), release benchmark showing the standard cost delta, spec 06 and tier-document updates.
-- Build sequencing: the audit is complete; build waits on owner go-ahead; no code or spec change for this goal yet.
+Owner direction: wants three crates, probably totally isolated (one per defence tier: cheap, standard, max), instead of today's single `webmoat-screen` crate. Three standalone libraries would duplicate about 150 KB of production source; a shared core plus three tier crates has near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided before code moves; no code change yet.
 
-## 2. Three isolated screen crates
+## 4. Braille transliteration
 
-Owner direction: wants three crates, probably totally isolated (one per defence tier: cheap, standard, max), rather than today's single `webmoat-screen` crate. Earlier note: three standalone libraries would duplicate about 150 KB of production source (~4k lines); a shared core plus three tier crates would have near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided before any code moves; no code change yet.
+Approved for standard and max tiers, not cheap, before the scope failure; not built. Cost probe showed about 6-7 ms on a 517 KiB dense braille page and about 0.2 s at 16 MiB; build waits on owner scheduling after the rebuild unless ordered earlier. Then copies in standard and max, fixture pair, new baselines, spec and tier updates.
 
-## 3. Model selection, switching and decision ownership
+## 5. Fresh pilot, phase 8 tuning and earlier goals
 
-Owner direction: the model backend is not one fixed model and models change often, so model selection and switching is an important subject. Build simple as planned: webmoat keeps its single operator-configured model (`model.endpoint`, `model.name`, `model.key`, timeouts and limits); external provider calls go direct from webmoat to `model.endpoint`, and local inference calls from webmoat go hashed through the bridge on that hop next year. Do not add automatic model selection, fallback state or self-editing config to webmoat: spec 02 keeps config writes with the installer and the operator and webmoat never rewrites `config.json`. If model coordination or fallback switching is built, the owner can build it into the bridge. New keys stay a user ask; webmoat and the agent host hold their own keys and do their own calls, and gatehouse and the container never hold model keys or choose a model. No webmoat spec or code change planned.
-
-## Sequencing
-
-1. Extended-max close-out complete (docs pass and full 300-frame pilot under extended max).
-2. Full audit complete under `audit/audit-process-manual.md` (steps 0-5; record closed, all accepted items fixed and verified).
-3. Plan and build these goals on owner go-ahead; model coordination is not planned for webmoat (bridge may own it if built).
+Fresh Layer B pilot under raised caps then phase 8 tuning waits on owner direction after the rebuild. Old pilot baselines predate raised caps. Earlier future goals remain recorded: model selection stays out of webmoat (`model.endpoint`/`name`/`key` single operator-configured model; no auto selection, fallback state or config self-editing; bridge may own coordination later if built). No provider details received yet; live proof has no model key. Docker disk bloat item #83 is paused behind the rebuild.
