@@ -17,7 +17,7 @@ A pass divides step 1 only and must fit one session; steps 0, 2, 3, 4 and 5 run 
 Run four lenses inside every pass:
 
 - Security: input trust, filesystem and network reach, credentials, injection, resource exhaustion.
-- Compliance: rules the product promised, licenses, privacy, retention, platform constraints, and the public surface: code, marker values and report labels use only generic product names; an external component is named only in its own contract file, never as a code entity. In step 1 this covers only what the code itself promises; the full document comparison is step 2.
+- Compliance: rules the product promised, licenses, privacy, retention, platform constraints, and the public surface: code, marker values and report labels use only generic product names; an external component is named only in the file that records its pin or definition, never as a code entity. In step 1 this covers only what the code itself promises; the full document comparison is step 2.
 - Performance: cost per event, allocations, buffers, timeouts, concurrency limits.
 - Quality: correctness of the happy path, error paths, dead code, naming, test strength, documented vs actual behavior.
 
@@ -33,7 +33,7 @@ Show the list of findings at the end of each step to the user. Triage session is
 
 Artifact check: record the built binary's hash and its format header (PE subsystem on Windows, Mach-O on macOS, ELF on Linux). Every claim about console or GUI, service, startup or version is checked against the built artifact or a run; a source comment is not evidence.
 
-Layer check: every wrapper, script, task, shim, legacy cleanup or generated file names its writer, its consumer and the failure it prevents. A legacy cleanup with no writer or live artifact, or a reason the artifact contradicts, is a finding. A documented external contract is data, not a repo entity.
+Layer check: every wrapper, script, task, shim, legacy cleanup or generated file names its writer, its consumer and the failure it prevents. A legacy cleanup with no writer or live artifact, or a reason the artifact contradicts, is a finding. The format of an external component, as documented, is data, not a repo entity.
 
 **2.** Document cross-check. Read the handoff, the docs, the specs, and the changelog. Compare every claim against the code and the artifact. Run every documented install and startup command in a scratch root and compare the generated files, tasks or units and processes. Append contradicting findings to the same audit document. A documented behavior the code does not implement is a finding, not a docs edit.
 

@@ -31,7 +31,7 @@ Owner verdict, 2026-12-20: total architecture failure, the worst failure with an
 
 ## 4. Missing Playwright 1.58.1 local capabilities
 
-All items below exist in the pinned Playwright 1.58.1 package with Node 22 and the installed browsers, and need no cloud service or API. None is exposed by our task contract.
+All items below exist in the pinned Playwright 1.58.1 package with Node 22 and the installed browsers, and need no cloud service or API. None is exposed through the task JSON fields defined in `docs/specsheet/02-webmoat.md` (`POST /v1/tasks` JSON body and spool task JSON file `in/<task-id>.json`) and `docs/specsheet/03-gatehouse.md` (gatehouse `ask` tool JSON input).
 
 ### 4.1 Screenshots and page output
 
@@ -77,7 +77,7 @@ All items below exist in the pinned Playwright 1.58.1 package with Node 22 and t
 
 ### 4.6 Context, emulation and session state
 
-- Viewport, screen, device scale factor, `hasTouch`, `isMobile` (Firefox rejects isMobile), locale, timezone, geolocation, permissions grant/clear, color scheme, reduced motion, forced colors, contrast, offline, JavaScript enabled, bypass CSP, ignore HTTPS errors, extra HTTP headers, HTTP credentials, client certificates and user agent are all context options. None is reachable from our task contract.
+- Viewport, screen, device scale factor, `hasTouch`, `isMobile` (Firefox rejects isMobile), locale, timezone, geolocation, permissions grant/clear, color scheme, reduced motion, forced colors, contrast, offline, JavaScript enabled, bypass CSP, ignore HTTPS errors, extra HTTP headers, HTTP credentials, client certificates and user agent are all context options. None is reachable through those task JSON fields (defined in `docs/specsheet/02-webmoat.md` and `docs/specsheet/03-gatehouse.md`).
 - Cookies: `cookies()`, `addCookies()`, `clearCookies()`; storageState export and import with cookies, localStorage and optional IndexedDB; sessionStorage via evaluate/addInitScript; persistent contexts via `launchPersistentContext`. Our fresh context per URL throws away all state and forces logged-out fetches every time.
 - Multiple contexts in one browser, isolated contexts, and Chromium deep control via CDP sessions (`newBrowserCDPSession`, `newCDPSession`) and JS/CSS coverage APIs.
 - Playwright launch controls lost to the fixed service wrapper: custom user agent, custom viewport, browser launch args, ignoreDefaultArgs, slowMo, downloadsPath, tracesDir, firefoxUserPrefs, `chromiumSandbox: true`, and per-context proxy instead of the extra local proxy-chain hop.
@@ -87,7 +87,7 @@ All items below exist in the pinned Playwright 1.58.1 package with Node 22 and t
 - Chromium-only in 1.58.1: `page.pdf`, CDP sessions, browser-level tracing, JS/CSS coverage, service worker introspection, branded browser channels and background pages.
 - Firefox rejects `isMobile`, has no CDP and uses Playwright's patched protocol; it supports screenshots, actions, routing, HAR, tracing, ARIA snapshots, video, dialogs, downloads and uploads.
 - WebKit is not installed in the image and cannot launch without installing the WebKit build and its system dependencies.
-- Returning screenshots, PDFs, traces, HAR or video needs a spool contract and byte-budget accounting; today the spool protocol only carries one JSON file per task and budgets only count JSON text.
+- Returning screenshots, PDFs, traces, HAR or video needs a spool file format for those artifacts and byte-budget accounting for the artifact bytes; today the spool format carries only one JSON file per task (`out/<task-id>.json`) and budgets only count JSON text.
 
 ## 5. Missing Firecrawl local stack capabilities
 

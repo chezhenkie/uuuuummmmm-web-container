@@ -69,7 +69,7 @@ This report treats the note as a reference only and it builds own variants for s
 
 The WHATWG URL Standard is the primary source for browser URL parsing, for scheme handling, for userinfo, for host parsing, and for the preprocessing steps that browsers apply before parsing.
 The address is https://url.spec.whatwg.org/.
-URL parsing is a browser-aligned parser contract, so the screen should parse fetched destinations with the same model that the fetching browser used rather than with a looser regular expression over the raw string.
+URL parsing follows the behaviour of the browser-aligned URL parser, so the screen should parse fetched destinations with the same model that the fetching browser used rather than with a looser regular expression over the raw string.
 This report treats the standard as a reference for behaviour and it does not reuse standard text in fixtures.
 
 RFC 3986 on Uniform Resource Identifier Generic Syntax is the supporting source for URI components and for the deprecation of the user:password form in the userinfo field.

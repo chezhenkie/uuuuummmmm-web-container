@@ -88,8 +88,8 @@ The screened JSON object carries page text, links, hidden findings, warnings, so
 
 Plain `status` prints fixed-order rows covering binary/version, root, config, lock, endpoint, listener, spool, queue, container, bridge, model, runtime, root cleanliness, log tail and result, always exits 0. `status --json` returns the snapshot. Logs rotate at `logging.maxBytes` to one `.1` copy and carry no page bodies, full hashes, tokens or secret values. Failures name their stage: config, lock, bind, spool, container start/readiness, container result, screen, model or bridge.
 
-## 12. Bridge contract and target additions
+## 12. Bridge endpoint messages and target additions
 
 In bridged mode webmoat runs as a supervised child with `--bridge-endpoint`; it informs the bridge on traffic and state, demands container start per batch, releases at batch end and asks permission for batches. Gatehouse `idleAfterMs` 900000 governs whole-group idle stop; webmoat has no expiry. The bridge reads no webmoat control token. The relay web route remains an agent MCP client, not an ingress.
 
-Target additions must be specified and owner-approved before implementation: capability-aware task schema and validation; Firecrawl capability routing and browser-control task steps; artifact and session spool contracts with caps and cleanup; screening rules for markdown, documents, images and binary artifacts; egress policy for legitimate local targets or extra ports if required; model-call context changes for richer formats. Until approved, the built fetch-only contract above remains what the code does.
+Target additions must be specified and owner-approved before implementation: capability-aware task schema and validation; Firecrawl capability routing and browser-control task steps; artifact and session spool file formats, with caps and cleanup rules; screening rules for markdown, documents, images and binary artifacts; egress policy for legitimate local targets or extra ports if required; model-call context changes for richer formats. Until approved, the built fetch-only JSON format above remains what the code does.

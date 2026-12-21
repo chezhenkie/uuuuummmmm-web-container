@@ -47,8 +47,8 @@ The current container holds only Firecrawl's `apps/playwright-service-ts`, ungoo
 | Part | Covers |
 |---|---|
 | [01-system-plan.md](01-system-plan.md) | System plan: zones, topology, components, capability categories, content pipeline, network, container lifetime, deployment modes, failure modes and verification. |
-| [02-webmoat.md](02-webmoat.md) | webmoat: root, config, control endpoint and CLI, intake, queue and batches, spool, egress, blocklists, screening call, model, record, status and bridge contract. |
-| [03-gatehouse.md](03-gatehouse.md) | gatehouse: root, lock and config, token store and token CLI, MCP endpoint, `ask` and `result`, forwarding, records, quotas, status, stdio shim and bridge contract. |
+| [02-webmoat.md](02-webmoat.md) | webmoat: root, config, control endpoint and CLI, intake, queue and batches, spool, egress, blocklists, screening call, model, record, status and bridge endpoint messages (section 12). |
+| [03-gatehouse.md](03-gatehouse.md) | gatehouse: root, lock and config, token store and token CLI, MCP endpoint, `ask` and `result`, forwarding, records, quotas, status, stdio shim and bridge start/stop behaviour (section 8, JSON file `bridge/gatehouse.json`). |
 | [04-firecrawl-container.md](04-firecrawl-container.md) | Container image: current fetch-only build, target Firecrawl-centred stack, entrypoint and spool, network, sandbox, readiness, build and verification. |
 | [05-browser-runtime.md](05-browser-runtime.md) | Browser runtime: Playwright bundled with Firecrawl, engines, launch and sandbox, local control surface, integration route, troubleshooting and checklist. |
 | [06-prompt-injection-defense.md](06-prompt-injection-defense.md) | Prompt-injection screen: deterministic stages, rule classes, tiers, caps, outcome mapping, baselines and target coverage for new artifacts. |

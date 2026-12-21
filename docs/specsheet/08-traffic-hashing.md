@@ -38,7 +38,7 @@ Reply sealing: every `/mcp` reply carrying a body (tool success, tool error, JSO
 
 `src/crates/webstack-hash/src/lib.rs` exports: `HEADER` = `bodyHash` and `PREFIX` = `blake3:`; `digest(&[u8]) -> String` one-shot; `Hasher::new()`, `update(&mut self, &[u8])`, `finish(self) -> String` streaming; `verify(&[u8], &str) -> Result<(), Mismatch>` verifying field over received bytes before caller parses/queues/forwards/acts, malformed returns `Mismatch` with expected `invalid`; `Mismatch { body_len, expected, actual }` whose `Display` prints length and short prefixes only.
 
-Production paths are buffered: gatehouse serializes to `Vec`, reads whole reply with `resp.bytes()` and verifies; webmoat verifies buffered request bytes and serializes replies to `Vec`. Streaming `Hasher` exists and is tested (streaming equals one-shot) but is not wired into production paths; spool read/write and egress loops keep hooks for streaming, keyed and file forms; streaming hashing is new work by spec change. Envelopes in `webstack-types` are unchanged because carrier sits beside body bytes.
+Production paths are buffered: gatehouse serializes to `Vec`, reads whole reply with `resp.bytes()` and verifies; webmoat verifies buffered request bytes and serializes replies to `Vec`. Streaming `Hasher` exists and is tested (streaming equals one-shot) but production paths do not call it; spool read/write and egress loops keep hooks for streaming, keyed and file forms; streaming hashing is new work by spec change. Envelopes in `webstack-types` are unchanged because carrier sits beside body bytes.
 
 ## 5. Vectors and tests
 

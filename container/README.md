@@ -25,10 +25,10 @@ Sandbox correction: Playwright 1.58.1 appends `--no-sandbox` to Chromium unless 
 
 Both Playwright services run with `ALLOW_LOCAL_WEBHOOKS=TRUE` because destination vetting belongs to webmoat's egress listener and the service's own local-address guard would resolve names inside a container with no resolver.
 
-## Smoke and contract checks
+## Smoke checks: `container-smoke` and `container-contract`
 
 Smoke runners live in [e2e-smoke-tests](../e2e-smoke-tests/README.md), entered through `run-linux.sh` or `run-windows.ps1`. The container smoke starts this image on a scratch spool, proves `healthy` inside the 15 s ready timeout, renders a local test page in both engines, writes one PNG per engine through `png-check.mjs`, checks `resolv.conf` has no usable nameserver and expects exit 0 on the end marker. Correction: `png-check.mjs` launches Playwright directly for the PNG proof, not through the spool entrypoint; the entrypoint writes JSON only and the shipped runtime cannot request screenshots.
-`container-contract` fetches the carrier contract pages in both engines and asserts what the capture body and hidden list carry. The default image reference is the pinned Docker digest; `IMAGE` overrides it.
+`container-contract` fetches the capture pages in `e2e-smoke-tests/smoke/contract/` in both engines and asserts what the `body` and `hidden[]` JSON fields in the spool result JSON file `out/<task-id>.json` carry. The default image reference is the pinned Docker digest; `IMAGE` overrides it.
 
 ## Runtime notes
 

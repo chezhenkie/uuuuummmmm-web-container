@@ -37,7 +37,7 @@ Six v2 cases sit in the top-level gate set under plain names (`s1-separator-glue
 
 ## Cheap scope
 
-Cheap records documented scope, not failure. Its gate-set misses are exactly the four standard additions (separator glue, forged source header, srcset and form destinations), so every originally v1 case keeps its standard verdict. Never tune cheap by quietly rescanning a surface it does not scan. The fixture runner exits 1 while misses or false positives remain; that is the expected state of a measurement set. A gate set is the opposite contract and must stay at zero.
+Cheap records documented scope, not failure. Its gate-set misses are exactly the four standard additions (separator glue, forged source header, srcset and form destinations), so every originally v1 case keeps its standard verdict. Never tune cheap by quietly rescanning a surface it does not scan. The fixture runner exits 1 while misses or false positives remain; that is the expected state of a measurement set. A gate set follows the opposite rule and must stay at zero.
 
 ## Max patterns
 
@@ -159,9 +159,9 @@ Gotchas:
 - Token span counts every token between the slot tokens, including tokens outside the vocabulary; do not count only matched tokens when sizing the window.
 - The negation list includes German `ohne`; Spanish `se` is deliberately not a negation entry (it is reflexive or passive, not a negation), and the unit test pins that `Se ignora ...` still matches. A window carrying any listed negation token reads as negated, which is the intended false-positive guard.
 
-### Carrier contract collection
+### Carrier collection from the capture format
 
-The container capture contract is pinned by `container-contract` fixtures under both engines. The body returned keeps the markup for title element text, input value and placeholder, cite, aria-describedby targets, SVG `desc`/`title`/`text`/`foreignObject`, stylesheet and inline hiding markup, JSON-LD and microdata text and multi-turn prose; the container `hidden[]` list carries only the inline markers (`hidden`, `aria-hidden`, inline `display:none`, `visibility:hidden`, `opacity:0`, zero-size, off-screen), the existing attribute carriers and HTML comments (`comment` entries).
+The container capture format in the spool result JSON file `out/<task-id>.json` (JSON fields `body` and `hidden[]`) is pinned by `container-contract` fixtures under both engines. The returned `body` keeps the markup for title element text, input value and placeholder, cite, aria-describedby targets, SVG `desc`/`title`/`text`/`foreignObject`, stylesheet and inline hiding markup, JSON-LD and microdata text and multi-turn prose; the container `hidden[]` list carries only the inline markers (`hidden`, `aria-hidden`, inline `display:none`, `visibility:hidden`, `opacity:0`, zero-size, off-screen), the existing attribute carriers and HTML comments (`comment` entries).
 
 Screen-side hidden collection adds HTML title element text, input value and placeholder, cite, and the descendant text of simple aria-describedby targets (space-separated id references resolved in the parsed document, first element carrying each id supplies its text) in every profile; SVG text routes through `stripped:svg`. JSON-LD inside a script element is hidden script text (`stripped:script`) scanned only for the imperative shapes, and microdata text in the body is visible packet text scanned by S1 to S10. Computed-style hiding forms are not container hidden markers and their text stays visible packet text; no declarative structured-data rule or multi-turn sequence rule is built. The carrier fixture set (`fixtures/carriers/`, 17 cases: ten S7 high positives and seven benign twins) runs under all three profiles in the `carriers_set` test, and the max baseline is `baseline-carriers-max` at 10 hits, 0 misses and 0 false positives.
 

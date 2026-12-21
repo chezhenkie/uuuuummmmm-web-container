@@ -58,7 +58,7 @@ Task records in `tasks.json` are metadata only: id, client, state, timestamps, o
 
 `gatehouse mcp` is a stdio shim that reads newline-delimited JSON-RPC on stdin, forwards each request to the configured MCP HTTP listener with the shim token from `tokens/local.token`, re-reads config and token on every request, and retries once after reloading on 401. The raw token stays in that file; the agent host never carries it in its own config. Shim output is newline-delimited JSON-RPC responses. Token CLI `mint --out tokens/local.token` (or rotate) provisions it.
 
-## 8. Status, logging and bridge contract
+## 8. Status, logging and bridge start/stop behaviour
 
 Plain `status` prints fixed-order rows for binary/version, root, config, lock, endpoint, MCP bind, forward target reachability, tasks, clients, tokens store and shim state, last task, root cleanliness and log tail; always exits 0. `--json` returns snapshot. Logs rotate at `logging.maxBytes` to one `.1` copy; no task content, tokens or secret values. Gatehouse logs `ready`, `stopped`, task completion, forward failures and save failures.
 

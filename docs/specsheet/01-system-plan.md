@@ -49,7 +49,7 @@ The target functionality is grouped as follows. Every category enters through th
 A task starts as an agent request to gatehouse `ask`. Gatehouse authenticates the client and forwards a serialized task body over loopback with a `bodyHash` head field. Webmoat validates admission, queues the task per client, forms single-client batches, writes request files to the host spool and starts or demands the container. The container runs the requested Firecrawl capability or browser-control steps inside the untrusted zone and writes result files to the spool.
 Webmoat reads the results, validates hosts and content types, screens every returned byte and artifact, applies caps and calls the configured model only on screened visible text. It builds a short quotation-led record; gatehouse caches it for one read by `result`.
 
-The rebuilt task schema, artifact contract, screening rules for binary and document outputs, and gatehouse surface changes require an architecture plan approved by the owner before implementation. Until then, the built task fields remain the fetch-only contract in specs 02 and 03.
+The rebuilt task schema, artifact spool file format, screening rules for binary and document outputs, and gatehouse surface changes require an architecture plan approved by the owner before implementation. Until then, the built task JSON fields remain the fetch-only fields defined in `docs/specsheet/02-webmoat.md` and `docs/specsheet/03-gatehouse.md`.
 
 ## Network behaviour
 
