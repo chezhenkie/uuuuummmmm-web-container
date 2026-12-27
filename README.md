@@ -1,5 +1,7 @@
 # web-container
 
+**Sections:** [Components](#components) | [MCP surface](#mcp-surface) | [How a task runs](#how-a-task-runs) | [Install](#install) | [Requirements](#requirements) | [Documents](#documents) | [Files](#files) | [Check](#check) | [License](#license)
+
 Local-only web scraping and browser automation for agents, centred on Firecrawl.
 Two Rust binaries run on the host: `gatehouse`, the MCP entry, and `webmoat`, which owns the prompt injection defense, egress, the spool, model keys and the record.
 One disposable Docker container holds the Firecrawl stack with its bundled Playwright and browsers.
