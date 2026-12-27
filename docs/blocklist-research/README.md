@@ -1,6 +1,6 @@
-# Blocklist research
+# Ad and malware blocker research
 
-This folder records the 2026-12-12 research behind the premade blocklist provider menu in `webmoat blocklist providers`. Four research passes fetched every candidate live on 2026-12-12: threat feeds, ad and tracker lists, phishing and malware lists, and an audit of the providers already in the registry. Nothing here is a new normative spec. Spec 02 section 8 stays normative for matcher, fetch and CLI behaviour, and `src/crates/webmoat-blocklist/PERF.md` stays the home for measured parse and lookup numbers. This folder is the evidence those choices rest on.
+This folder records the 2026-12-12 research behind the premade ad and malware blocker provider menu in `webmoat blocklist providers`. Four research passes fetched every candidate live on 2026-12-12: threat feeds, ad and tracker lists, phishing and malware lists, and an audit of the providers already in the registry. Nothing here is a new normative spec. Spec 02 section 8 stays normative for matcher, fetch and CLI behaviour, and `src/crates/webmoat-blocklist/PERF.md` stays the home for measured parse and lookup numbers. This folder is the evidence those choices rest on.
 
 ## Method and hard gates
 

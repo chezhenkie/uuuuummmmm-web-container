@@ -2,24 +2,24 @@
 
 ## Purpose and scope
 
-This project gives agents controlled local web access through Firecrawl as the centre of the stack. The target is Firecrawl's full local scraping platform plus direct Playwright browser control through Firecrawl's bundled Playwright, with screening, egress control, hashing and records supplied by the trusted host programs.
+This project gives agents controlled local web access through Firecrawl as the centre of the stack. The target is Firecrawl's full local scraping platform plus direct Playwright browser control through Firecrawl's bundled Playwright, with prompt injection defense, egress control, hashing and records supplied by the host programs.
 
-The shipped v0.7.0 container is not that platform. It carries only Firecrawl's Playwright service `apps/playwright-service-ts` and a fixed entrypoint that fetches one HTML body per URL. Its scope is rejected; the target architecture below is normative for the rebuild.
+The shipped v0.7.0 container is not that platform. It carries only Firecrawl's Playwright service `apps/playwright-service-ts` and a fixed entrypoint that fetches one HTML body per URL. The target architecture below is normative for the rebuild.
 
 ## Zones and topology
 
 | Zone | Component | Responsibility |
 |---|---|---|
 | Agent host (outside trust boundary) | MCP client and model | Sends questions and capability requests to gatehouse; never reaches the container, egress proxy or model keys directly. |
-| Trusted host | gatehouse | MCP entry, bearer authentication, admission, task ids, task metadata, result cache and quotas; holds no browser, model key or task content. |
-| Trusted host | webmoat | Owns model keys, screening, spool, egress listener, blocklists, model calls and the quotation-led record; owns the container in standalone mode and demands it from the bridge in bridged mode. |
-| Trusted host | spool and host config roots | The only data exchange between webmoat and the container; request and result files plus future artifact files under bounded caps. |
-| Untrusted container | Firecrawl local stack and bundled Playwright | Executes Firecrawl API, workers, queues and the Playwright service with ungoogled Chromium and Firefox; holds no trusted logic, key, credential, screen code or task record. |
+| Host | gatehouse | MCP entry, bearer authentication, admission, task ids, task metadata, result cache and quotas; holds no browser, model key or task content. |
+| Host | webmoat | Owns model keys, prompt defense, spool, egress listener, ad and malware blocker, model calls and the quotation-led record; owns the container in standalone mode and demands it from the bridge in bridged mode. |
+| Host | spool and host config roots | The only data exchange between webmoat and the container; request and result files plus future artifact files under bounded caps. |
+| Container | Firecrawl local stack and bundled Playwright | Executes Firecrawl API, workers, queues and the Playwright service with ungoogled Chromium and Firefox; holds no key, credential, prompt injection defense code or task record. |
 | Supervisor (bridged mode only) | bridge | Boots the environment, starts webmoat then gatehouse on demand, owns container demand and expiry; never reads webmoat control tokens. |
 
-The chain in both modes is agent -> gatehouse MCP -> webmoat loopback -> host spool -> Firecrawl container -> webmoat egress -> webmoat screen and model -> gatehouse record. The container has one configured route out: webmoat's egress listener, part of the webmoat process. There is no separate egress service and no egress component inside the container.
+The chain in both modes is agent -> gatehouse MCP -> webmoat loopback -> host spool -> Firecrawl container -> webmoat egress -> webmoat prompt injection defense and model -> gatehouse record. The container has one configured route out: webmoat's egress listener, part of the webmoat process. There is no separate egress service and no egress component inside the container.
 
-The agent stays outside the container because an agent with internet access and a model key is exactly the combination an injected page needs: a reader that can be instructed, a credential worth taking and a channel to send it. Keeping the agent outside removes the target and the channel; the container has nothing worth stealing and the worst it can do is return malicious text, which webmoat screens before any model reads it. The filter never runs inside the zone it filters.
+The agent stays outside the container because an agent with internet access and a model key is exactly the combination an injected page needs: a reader that can be instructed, a credential worth taking and a channel to send it. Keeping the agent outside removes the target and the channel; the container has nothing worth stealing and the worst it can do is return malicious text, which webmoat's prompt injection defense checks before any model reads it. The prompt injection defense never runs inside the zone it filters.
 
 ## Components
 
@@ -28,14 +28,14 @@ The agent stays outside the container because an agent with internet access and 
 | Firecrawl | Only `apps/playwright-service-ts` on Node.js, `GET /health` and `POST /scrape` | Full local Firecrawl stack: API, workers, Redis, RabbitMQ, NuQ Postgres, scrape engines, parse, map, crawl, batch, search, extract and webhooks; component detail in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md). |
 | Playwright | Bundled inside Firecrawl's Playwright service at version 1.58.1; used only to fetch HTML | Firecrawl's bundled Playwright exposed for direct local browser control (screenshots, PDF, actions, evaluate, waits, network, sessions, artifacts); details in [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md). |
 | Browsers | Ungoogled Chromium 145 and Playwright Firefox 146.0.1; Chromium currently unsandboxed due to Playwright `--no-sandbox` injection | Same engines with Chromium sandbox genuinely enabled (`chromiumSandbox: true`) and Firefox sandbox kept; WebKit is not installed. |
-| webmoat | Rust binary: config, lock, control, intake, queue, spool, egress, blocklists, screen, model, record, bridge client | Same trusted host layer with extended task schema, artifact spool and budgets for the full capability set. |
+| webmoat | Rust binary: config, lock, control, intake, queue, spool, egress, ad and malware blocker, prompt defense screen, model, record, bridge client | Same host layer with extended task schema, artifact spool and budgets for the full capability set. |
 | gatehouse | Rust binary: MCP server, tokens, admission, forward, records, quotas, stdio shim | Same MCP entry with capability surface extended only by owner-approved spec changes. |
 
 webmoat and gatehouse are Rust binaries in one Cargo workspace; all members inherit the workspace version (0.7.0). A standalone install has no Node, Python, JavaScript runtime or package manager outside the container.
 
 ## Capability categories and task flow
 
-The target functionality is grouped as follows. Every category enters through the gatehouse MCP surface, is validated by webmoat, executes only inside the container, and returns data through webmoat screening before any model call or record.
+The target functionality is grouped as follows. Every category enters through the gatehouse MCP surface, is validated by webmoat, executes only inside the container, and returns data through webmoat's prompt defense screen before any model call or record.
 
 | Category | Capability requirements | Status |
 |---|---|---|
@@ -46,16 +46,16 @@ The target functionality is grouped as follows. Every category enters through th
 | Browser control | Direct screenshots, PDF, locator actions, keyboard/mouse/touch, dialogs, downloads, frames, JavaScript evaluation, waits, network capture/routing, emulation, cookies/storage and persistent sessions, tracing, video and HAR through Firecrawl's bundled Playwright | Target; absent, though Playwright 1.58.1 supports it locally |
 | Artifacts and sessions | Bounded transport of screenshots, PDFs, traces, HAR, video, downloads and session state through spool and host store with byte budgets and screening | Target; absent; spool currently carries JSON only |
 
-A task starts as an agent request to gatehouse `ask`. Gatehouse authenticates the client and forwards a serialized task body over loopback with a `bodyHash` head field. Webmoat validates admission, queues the task per client, forms single-client batches, writes request files to the host spool and starts or demands the container. The container runs the requested Firecrawl capability or browser-control steps inside the untrusted zone and writes result files to the spool.
+A task starts as an agent request to gatehouse `ask`. Gatehouse authenticates the client and forwards a serialized task body over loopback with a `bodyHash` head field. Webmoat validates admission, queues the task per client, forms single-client batches, writes request files to the host spool and starts or demands the container. The container runs the requested Firecrawl capability or browser-control steps inside the container and writes result files to the spool.
 Webmoat reads the results, validates hosts and content types, screens every returned byte and artifact, applies caps and calls the configured model only on screened visible text. It builds a short quotation-led record; gatehouse caches it for one read by `result`.
 
-The rebuilt task schema, artifact spool file format, screening rules for binary and document outputs, and gatehouse surface changes require an architecture plan approved by the owner before implementation. Until then, the built task JSON fields remain the fetch-only fields defined in `docs/specsheet/02-webmoat.md` and `docs/specsheet/03-gatehouse.md`.
+The rebuilt task schema, artifact spool file format, prompt defense rules for binary and document outputs, and gatehouse surface changes require an approved architecture plan before implementation. Until then, the built task JSON fields remain the fetch-only fields defined in `docs/specsheet/02-webmoat.md` and `docs/specsheet/03-gatehouse.md`.
 
 ## Network behaviour
 
 The container has no usable resolver. Its runtime `/etc/resolv.conf` lists `127.0.0.1` from the Docker `--dns 127.0.0.1` flag; the image carries no resolver config. Browsers run only with the proxy context pointing at webmoat's egress listener, so host names travel to the listener, which resolves once and connects only to a vetted address. Chromium runs with DNS over HTTPS disabled. A refused host is logged with the requested name.
 
-No TLS interception: the listener tunnels HTTPS after checking the target host name and sees names and byte counts, not page content. Screening happens on returned bytes inside webmoat.
+No TLS interception: the listener tunnels HTTPS after checking the target host name and sees names and byte counts, not page content. The screen runs on returned bytes inside webmoat.
 
 Egress destination policy is per authenticated client, keyed by client id; gatehouse passes the client id unchanged and never sends a host list. One batch holds one client's tasks so the proxy credentials bind the container to that client's list. Built egress limits are ports 80 and 443 and denial of private, loopback, link-local, CGNAT and interface addresses; supporting local or intranet targets and other ports is a target decision that must be explicit and bounded.
 
@@ -65,11 +65,11 @@ No inbound traffic is published from the container, including health ports. webm
 
 1. The container produces raw provider content per requested capability: rendered HTML, raw text or JSON, markdown, links, images, attributes, document text and binary artifacts.
 2. Webmoat validates the result envelope, task id, status, page count, spool caps, requested and final hosts against the client host list, content type and charset.
-3. Webmoat runs the deterministic screen of spec 06 on visible text, hidden text, links and destinations; the screen never calls a model and never writes the screened object. High severity refuses, medium warns and drops overlapping quotations, low warns; warnings carry rule, class, severity, count and sources, never matched text.
+3. Webmoat runs deterministic prompt injection defense from spec 06 on visible text, hidden text, links and destinations; it never calls a model and never writes the screened object. High severity refuses, medium warns and drops overlapping quotations, low warns; warnings carry rule, class, severity, count and sources, never matched text.
 4. Webmoat applies byte budgets and caps, calls the single operator-configured model only on screened visible text within `model.maxInputChars`, verifies quotations against source text and builds `record-v1`.
 5. Gatehouse returns the record once. The screened JSON object and page content stay inside webmoat; the agent receives the short record, never raw page bytes.
 
-Target additions must extend the same pipeline to Firecrawl formats and browser artifacts. Binary artifacts, downloaded files, screenshots, PDFs, traces, HAR, video and session state are untrusted data: they pass host validation, size caps and the relevant screening or declared policy before any agent-facing exposure. The rebuild design must specify each artifact's path, cap and screening outcome before implementation.
+Target additions must extend the same pipeline to Firecrawl formats and browser artifacts. Binary artifacts, downloaded files, screenshots, PDFs, traces, HAR, video and session state are untrusted data: they pass host validation, size caps and the relevant prompt defense or declared policy before any agent-facing exposure. The rebuild design must specify each artifact's path, cap and screening outcome before implementation.
 
 ## Container lifetime and deployment modes
 
@@ -89,4 +89,4 @@ The built fetch-only container runs one batch of up to `batch.maxTasks` tasks se
 
 ## Open architecture decisions
 
-The following need owner-approved design before code or further spec changes: full local Firecrawl stack layout inside the one disposable container (single supervised container versus another container topology within the same untrusted boundary); how direct Playwright control is exposed through Firecrawl's bundled Playwright; capability and artifact schemas across gatehouse, webmoat and spool; screening rules for documents, images and artifacts; session storage and TTL; egress port and private-address policy for legitimate local targets; and container memory, CPU and startup limits for the larger stack. These are recorded for decision, not silently assumed.
+The following need owner-approved design before code or further spec changes: full local Firecrawl stack layout inside the one disposable container (single supervised container versus another container topology within the same container boundary); how direct Playwright control is exposed through Firecrawl's bundled Playwright; capability and artifact schemas across gatehouse, webmoat and spool; prompt defense rules for documents, images and artifacts; session storage and TTL; egress port and private-address policy for legitimate local targets; and container memory, CPU and startup limits for the larger stack. These are recorded for decision, not silently assumed.

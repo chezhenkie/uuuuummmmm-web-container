@@ -69,7 +69,7 @@ Current egress allows only ports 80 and 443 and denies private, loopback, link-l
 - Both engines launch and pass the existing smoke; Chromium genuinely runs sandboxed with `chromiumSandbox: true`; Firefox keeps its sandbox.
 - Browser control routes cover screenshots, PDF, actions, evaluate, waits, network capture, cookies and storage, traces, video, HAR, downloads and dialogs with explicit caps.
 - Every browser request uses webmoat egress only; the container has no usable resolver.
-- Artifacts return through webmoat screening and byte budgets; no unscreened page bytes or binary artifacts reach the model or record.
+- Artifacts return through webmoat prompt defense screening and byte budgets; no unscreened page bytes or binary artifacts reach the model or record.
 - Session TTL, quotas, crash recovery and container exit cleanup are verified.
 
 ## Sources

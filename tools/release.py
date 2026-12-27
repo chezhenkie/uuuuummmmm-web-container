@@ -249,7 +249,7 @@ def notes(version):
     print(
         f"""# web-container v{version}
 
-Screened web access for agents through a disposable Docker container.
+Web access for agents with prompt injection defense through a disposable Docker container.
 
 ## Assets
 

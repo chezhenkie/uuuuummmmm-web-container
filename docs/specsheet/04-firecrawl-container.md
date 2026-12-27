@@ -2,7 +2,7 @@
 
 ## Status and purpose
 
-The container is the untrusted zone. It runs Firecrawl with its bundled Playwright and browsers, reached through webmoat's egress listener only, and holds no trusted logic,  keys, credentials, screen code or task record.
+The container runs Firecrawl with its bundled Playwright and browsers, reached through webmoat's egress listener only, and holds no keys, credentials, screen code or task record.
 
 The shipped v0.7.0 image is rejected scope: it builds only Firecrawl's `apps/playwright-service-ts` component and fetches one fixed HTML body per URL. The target is the full local Firecrawl stack with direct browser control exposed through Firecrawl's bundled Playwright, with no cloud API or hosted service. Upstream component facts, environment variables and local feature gates live in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md), [../firecrawl-info/02-firecrawl-local-features.md](../firecrawl-info/02-firecrawl-local-features.md) and [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md).
 
@@ -38,15 +38,15 @@ Known defects in the current capture path: non-200 responses become error entrie
 
 ## Target container architecture
 
-The target container runs Firecrawl as Firecrawl inside the untrusted boundary. Upstream `v2.11.162` Compose defines `api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres` and optional `foundationdb`, with the `api` harness supervising the API, queue worker, extract worker, five NuQ workers, prefetch worker and reconciler. Firecrawl publishes no official single-container image or guide. The owner-approved architecture plan must settle the local container topology before code: a supervised single container with PostgreSQL 17 plus `pg_cron`, Redis, RabbitMQ, Playwright service and the Firecrawl harness,
-or another layout that stays local-only and keeps all untrusted work inside the disposable boundary.
+The target container runs Firecrawl as Firecrawl. Upstream `v2.11.162` Compose defines `api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres` and optional `foundationdb`, with the `api` harness supervising the API, queue worker, extract worker, five NuQ workers, prefetch worker and reconciler. Firecrawl publishes no official single-container image or guide. The owner-approved architecture plan must settle the local container topology before code: a supervised single container with PostgreSQL 17 plus `pg_cron`, Redis, RabbitMQ, Playwright service and the Firecrawl harness,
+or another layout that stays local-only and keeps all Firecrawl work inside the disposable container.
 
 Target requirements for the container stack:
 
 - All Firecrawl local features that work without cloud services must be reachable: scrape engines and formats, parse, map, crawl, batch, local search, local-LLM extraction and formats, webhooks and queue workers, as listed in [../firecrawl-info/02-firecrawl-local-features.md](../firecrawl-info/02-firecrawl-local-features.md).
 - Direct Playwright control must be exposed through Firecrawl's bundled Playwright and browser layer, not by dropping Firecrawl and not as a separate Playwright product. Screenshots, PDF, actions, evaluate, waits, network capture, dialogs, downloads, frames, sessions, tracing, video and HAR are required. Firecrawl's local API gates these behind hosted Fire-engine, so the route must be built inside the Firecrawl container stack as described in [05-browser-runtime.md](05-browser-runtime.md).
 - Local-only configuration: `USE_DB_AUTHENTICATION=false`, no Fire-engine URL, no cloud keys, no hosted search or extraction providers; local SearXNG and local OpenAI-compatible or Ollama endpoints are allowed where a Firecrawl feature needs them. Optional hosted services stay disabled and their absence is reported as a local gate, never hidden.
-- The stack is untrusted: it receives no model keys, client tokens, screen code or records. All returned content and artifacts leave through the spool and webmoat screening; webmoat validates final hosts and content, and never trusts a hash or manifest produced inside the container.
+- The stack receives no model keys, client tokens, screen code or records. All returned content and artifacts leave through the spool and webmoat screening; webmoat validates final hosts and content, and never trusts a hash or manifest produced inside the container.
 - Artifacts must be bounded and accounted: screenshots, PDFs, downloads, traces, HAR, video and session state are staged through the spool or an approved host-side store with explicit byte caps, TTL and cleanup. Base64 JSON blobs are not the primary transport.
 
 ## Network and sandbox

@@ -2,7 +2,7 @@
 
 ## 1. Place in the stack
 
-webmoat is the trusted Rust binary between gatehouse and the Firecrawl container. It owns model keys, the per-process control token, the deterministic screen, model calls, the spool, blocklists, the egress listener and the quotation-led record. In standalone mode it runs the container commands itself; in bridged mode it demands the container from the bridge, informs the bridge on traffic and state, and has no expiry of its own. It never reads a client token and never calls the bridge from gatehouse.
+webmoat is the Rust binary between gatehouse and the Firecrawl container. It owns model keys, the per-process control token, prompt injection defense, model calls, the spool, ad and malware blocker, the egress listener and the quotation-led record. In standalone mode it runs the container commands itself; in bridged mode it demands the container from the bridge, informs the bridge on traffic and state, and has no expiry of its own. It never reads a client token and never calls the bridge from gatehouse.
 
 ## 2. Root, lock and files
 
@@ -27,7 +27,7 @@ Strict JSON with unknown fields rejected, `v` is 1. Representative fields and ra
 | `model.endpoint`, `model.key`, `model.maxInputChars`, `model.maxOutputTokens` | absolute https URL; secret reference (env or file); 4096-65536 default 24000; output cap min with `budget.answerTokens` |
 | `container.definition` | path to owned `bridge/webmoat-container.json` |
 | `container.memoryMiB` | required, no code default, 512-16384; installer template 4096 |
-| `screen.profile` | `cheap`, `standard` or `max`, default `standard` |
+| `screen.profile` | prompt injection defense profile: `cheap`, `standard` or `max`, default `standard` |
 | `logging.maxBytes` | 1-32 MiB |
 
 Secret references are config-side only; webmoat never rewrites `config.json` and never self-edits model selection. `POST /v1/reload` and `webmoat reload` validate and apply host lists, pending caps, batch and task caps at the next batch boundary; a running batch keeps its list and limits. The definition cross-check requires `batch.maxMs + 60000 <= maxLifetimeMs`, the resolved spool mount pair read-only in and writable out, egress advertise host and port, and `container.memoryMiB` carried as `--memory` at start.
@@ -66,15 +66,15 @@ One sweep cleans both folders at run start. The spool protocol currently carries
 
 Target: the spool and host stores must carry bounded binary artifacts and session data (screenshots, PDFs, downloads, traces, HAR, video) with declared manifest paths, per-file and per-task caps, TTL, cleanup and host-side validation. No manifest or hash from inside the container is trusted; webmoat produces and verifies the manifest outside the container. Exact layout and caps require owner-approved spec before code.
 
-## 8. Egress listener and blocklists
+## 8. Egress listener; ad and malware blocker
 
 The egress listener is part of the webmoat process and is the container's only configured route out. It allows a per-client host list and refuses the rest, logging both outcomes. Client id is authenticated by the batch proxy credentials; gatehouse passes the client id unchanged. Names travel unresolved from the container; the listener resolves once and connects only to vetted addresses; private, loopback, link-local, CGNAT and interface addresses are denied; ports are restricted to 80 and 443 in the built version. No TLS interception: HTTPS is tunneled after hostname check. No published container ports and no host firewall writes.
 
-Blocklist CLI: `webmoat blocklist providers|list|enable|update|disable|check` (see spec 09 files `blocklist.json`, `blocklists/<name>.txt`). Premade providers fit the shipped matcher; custom HTTPS feeds are operator-added; `fetch_feed` accepts HTTPS only, refuses redirects, rejects non-2xx, has a 30 second timeout, 16 MiB cap and no auth; the running process never fetches on a timer; failed refresh preserves prior text; fresh failed enable saves nothing. Research evidence is in `docs/blocklist-research/`.
+Ad and malware blocker CLI: `webmoat blocklist providers|list|enable|update|disable|check` (see spec 09 files `blocklist.json`, `blocklists/<name>.txt`). Premade providers fit the shipped matcher; custom HTTPS feeds are operator-added; `fetch_feed` accepts HTTPS only, refuses redirects, rejects non-2xx, has a 30 second timeout, 16 MiB cap and no auth; the running process never fetches on a timer; failed refresh preserves prior text; fresh failed enable saves nothing. Research evidence is in `docs/blocklist-research/`.
 
-## 9. Screening call and outcome mapping
+## 9. Prompt defense call and outcome mapping
 
-Every ok page passes the deterministic screen of spec 06 in the `webmoat-screen` crate before any model input. The screen validates task id, result status, page count, caps, final and redirect hosts against the client list, and content type; accepted type is any `text/*`, `application/xhtml+xml`, `application/json` or `+json`. A final URL off the list is `host_denied`; unsupported type is `failed` reason `unsupported_type`; malformed result is `failed` reason `spool`; an internal screen error is `failed` reason `screen`. Unscreened text never passes onward.
+Every ok page passes the deterministic prompt injection defense of spec 06 in the `webmoat-screen` crate before any model input. The screen validates task id, result status, page count, caps, final and redirect hosts against the client list, and content type; accepted type is any `text/*`, `application/xhtml+xml`, `application/json` or `+json`. A final URL off the list is `host_denied`; unsupported type is `failed` reason `unsupported_type`; malformed result is `failed` reason `spool`; an internal screen error is `failed` reason `screen`. Unscreened text never passes onward.
 
 Outcome mapping: high severity refuses the screened object (task failed with the matching refusal reason); medium warns and drops quotations overlapping internal spans; low warns. Warnings carry rule, class, severity, count and source indexes, never matched text; at most 32 warnings. Severities stay v1 in every screen tier. Settings come from `screen.profile`; the screen never calls a model, never fetches and never writes the screened JSON object.
 
@@ -92,4 +92,4 @@ Plain `status` prints fixed-order rows covering binary/version, root, config, lo
 
 In bridged mode webmoat runs as a supervised child with `--bridge-endpoint`; it informs the bridge on traffic and state, demands container start per batch, releases at batch end and asks permission for batches. Gatehouse `idleAfterMs` 900000 governs whole-group idle stop; webmoat has no expiry. The bridge reads no webmoat control token. The relay web route remains an agent MCP client, not an ingress.
 
-Target additions must be specified and owner-approved before implementation: capability-aware task schema and validation; Firecrawl capability routing and browser-control task steps; artifact and session spool file formats, with caps and cleanup rules; screening rules for markdown, documents, images and binary artifacts; egress policy for legitimate local targets or extra ports if required; model-call context changes for richer formats. Until approved, the built fetch-only JSON format above remains what the code does.
+Target additions must be specified and owner-approved before implementation: capability-aware task schema and validation; Firecrawl capability routing and browser-control task steps; artifact and session spool file formats, with caps and cleanup rules; prompt defense rules for markdown, documents, images and binary artifacts; egress policy for legitimate local targets or extra ports if required; model-call context changes for richer formats. Until approved, the built fetch-only JSON format above remains what the code does.

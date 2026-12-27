@@ -654,7 +654,7 @@ qQMzrR5tbWvkVyFLexjil1R0R74L0wLvDs5BeqpifVtYeGeNs7/v73x3NE/dacJXVrue1cG8G31bmimc
 <main>
 
   <h1>web ask and return result</h1>
-  <p class="sub">An agent ask crosses the relay, gatehouse and webmoat to a container fetch; the screened record comes back the same way.</p>
+  <p class="sub">An agent ask crosses the relay, gatehouse and webmoat to a container fetch; the screened record (after prompt injection defense) comes back the same way.</p>
   <p class="note">Correction (2026-12-20): this diagram shows the rejected v0.7.0 fetch-only build. Firecrawl is the centre of the project; its full local platform (scrape engines and formats, PDF and Office parsing, map, crawl, batch, search and extraction) plus direct browser control through Firecrawl's bundled Playwright is the pending target in specsheet/00-overview.md and docs/firecrawl-info/. Chromium currently runs with Playwright-injected --no-sandbox.</p>
 
   <section>
@@ -728,8 +728,8 @@ qQMzrR5tbWvkVyFLexjil1R0R74L0wLvDs5BeqpifVtYeGeNs7/v73x3NE/dacJXVrue1cG8G31bmimc
     <div class="head">
       <h2>return result: container to agent record</h2>
     </div>
-    <p class="note">The screened JSON object never leaves webmoat. Gatehouse and relay verify the record bytes before parsing, and the agent receives only the record.</p>
-    <svg viewBox="0 0 1040 808" role="img" aria-label="Return result flow: Firecrawl container, focus webmoat screen, model call, record build, gatehouse, relay MCP server and agent in a vertical path">
+    <p class="note">The screened JSON object (the prompt injection defense output) never leaves webmoat. Gatehouse and relay verify the record bytes before parsing, and the agent receives only the record.</p>
+    <svg viewBox="0 0 1040 808" role="img" aria-label="Return result flow: Firecrawl container, focus webmoat screen (prompt injection defense), model call, record build, gatehouse, relay MCP server and agent in a vertical path">
       <defs>
         <marker id="retHead" viewBox="0 0 10 10" refX="9" refY="5"
                 markerWidth="7" markerHeight="7" orient="auto">

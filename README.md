@@ -1,62 +1,126 @@
 # web-container
 
-Local-only web scraping and browser automation for agents, centred on Firecrawl. The trusted host layer is two Rust binaries: `gatehouse` (MCP entry, client tokens, task records) and `webmoat` (egress listener, screening, spool, model calls and record). One disposable Docker container holds the untrusted Firecrawl stack with its bundled Playwright and browsers.
+Local-only web scraping and browser automation for agents, centred on Firecrawl.
+Two Rust binaries run on the host: `gatehouse`, the MCP entry, and `webmoat`, which owns the prompt injection defense, egress, the spool, model keys and the record.
+One disposable Docker container holds the Firecrawl stack with its bundled Playwright and browsers.
 
-## Current status and owner direction
+The container holds no model keys, client tokens, prompt injection defense code or task records.
+It reaches the network only through webmoat's egress listener, with no published ports and no usable resolver, and every returned page or artifact passes webmoat validation and the prompt injection defense (the screen) before a model or agent sees it.
+In these docs, prompt defense and the screen both mean the same prompt injection defense.
 
-The shipped `v0.7.0` stack is a rejected URL fetcher: its container builds only Firecrawl's Playwright service and calls one fixed `POST /scrape` per URL. The owner verdict is total architecture failure because the product has no screenshots, no browser actions, no sessions and none of Firecrawl's full local platform. See [ARCHITECTURE-FAILURE-REPORT.md](ARCHITECTURE-FAILURE-REPORT.md).
+Current release `v0.7.0`: `ask` fetches the rendered body of one to five URLs through Firecrawl's Playwright service, extracts hidden text, runs the prompt injection defense screen on it and returns a quotation-led record.
+The container ships Firecrawl's Playwright service only.
+The target adds the full local Firecrawl platform and direct Playwright browser control through the same bundled Playwright; scope and decisions are in the [specification overview](docs/specsheet/00-overview.md).
 
-The target direction is fixed: Firecrawl is the centre of the project; Playwright is bundled with Firecrawl, not separate; the container must run Firecrawl's full local scraping platform and expose direct Playwright browser control through Firecrawl's bundled Playwright, with no cloud API or hosted service. The specifications in `docs/specsheet/` and the verified upstream research in `docs/firecrawl-info/` define the target. Rebuild implementation waits on the owner-approved architecture plan.
+## Components
 
-## Principles
+| Component | Role |
+|---|---|
+| `gatehouse` | MCP entry at `/mcp` with bearer client tokens, admission, task ids, metadata-only `tasks.json` and a read-once result cache. |
+| `webmoat` | Task intake, queue and batches, host spool, egress listener, ad and malware blocker, deterministic prompt defense screen, host model call and quotation-led record. Owns the container in standalone mode. |
+| Container | Firecrawl with bundled Playwright and ungoogled Chromium and Firefox. Runs one batch at a time from the host spool; no published ports. |
 
-- The user is boss: ask and get explicit approval before building, changing scope, trimming features or making architectural decisions; report every missing or broken capability immediately.
-- Keep Firecrawl's local features and Playwright browser control available. Do not trim away functionality and keep its name; never present a hosted gate or trimmed stack as a local engine limit.
-- Standalone, local only: local APIs and services are allowed; no external services, remote endpoints, cloud requirements, Firecrawl cloud API or hosted services.
-- Container untrusted and disposable: no agent, key, credential, screen code or record inside; all egress through webmoat's proxy; no TLS interception; screening runs in webmoat.
-- Verify every capability claim in code and runtime and fix false claims in docs.
+## MCP surface
+
+Remote clients send Streamable HTTP POST to `/mcp` on `mcp.bind:mcp.port` with `Authorization: Bearer <token>`.
+Local clients run `gatehouse mcp`, a stdio shim that re-reads `config.json` and `tokens/local.token` on every request and retries once after reloading on 401.
+
+Two tools exist:
+
+| Tool | Input | Result |
+|---|---|---|
+| `ask` | `query`, 1 to 5 `urls`, optional `engine` `chromium` or `firefox` | The record when done within `task.askWaitMs`, otherwise a task id and state |
+| `result` | `taskId` | The record once, then `not_found` with reason `consumed` or `expired` |
+
+Every `/mcp` reply carrying a body carries a `bodyHash` HTTP head field over its exact bytes.
+Clients listed in `mcp.requireHashClients` must send a valid field on every POST; unlisted clients are accepted without one.
+The built surface and limits are in [spec 03](docs/specsheet/03-gatehouse.md); the target surface is in [spec 07](docs/specsheet/07-mcp-surface.md).
+
+## How a task runs
+
+1. `gatehouse` authenticates the client, records metadata in `tasks.json` and forwards the serialized task body over loopback with a `bodyHash` head field.
+2. Webmoat validates admission, queues the task per client, forms a single-client batch, writes `in/batch.json`, `in/<task-id>.json` and `in/end` to the host spool, and starts the container against the pinned image digest.
+3. The container reads the spool, calls Firecrawl's Playwright service on `127.0.0.1:3000` or `127.0.0.1:3001`, and writes `out/<task-id>.json.part`, then renames it to `out/<task-id>.json`.
+4. Webmoat validates the result, hosts, content type and caps, runs the prompt defense screen, calls the configured host model on screened text and builds `record-v1`.
+5. `gatehouse` caches the record for one read by `result`.
+
+Each batch gets one disposable container: read-only root, non-root user, dropped capabilities, tmpfs runtime, and the spool mounted `in/` read-only and `out/` writable.
+Egress allows each client's host list only, resolves names in webmoat once, connects only to vetted addresses on ports 80 and 443, and never intercepts TLS.
+
+## Install
+
+Release `v0.7.0` is published on [GitHub](https://github.com/chezhenkie/uuuuummmmm-web-container/releases).
+
+| Asset | Contents |
+|---|---|
+| `web-container-<version>-x86_64-windows.zip` | `webmoat.exe`, `gatehouse.exe`, `LICENSE` |
+| `web-container-<version>-x86_64-linux-gnu.tar.gz` | `webmoat`, `gatehouse` for Linux x86_64 glibc, `LICENSE` |
+| `webmoat-container-<version>-x86_64-docker.tar` | container image archive; image ID matches the digest pinned in the release definitions |
+| `RELEASE.md` | Release notes |
+| `SHA256SUMS` | Checksums of the other assets |
+
+1. Create the container network once: `docker network create webmoat-net`.
+2. Load the container image: `docker load -i webmoat-container-<version>-x86_64-docker.tar`.
+3. Unpack the host archive and run `webmoat install` and `gatehouse install` from the unpacked folder (add `--no-autostart` for bridge-managed roots).
+4. Mint a client token: `gatehouse token mint --client <name>`; add `--out tokens/local.token` when using the stdio shim.
+
+Config is created once by the installer and edited by the operator; running binaries never rewrite it.
+On Docker Desktop, set VM resources first and start the engine with `docker desktop start`; the egress listener binds loopback and the container reaches it through the Docker forwarder, so no firewall rule is needed.
+The project writes no firewall rule, asks for none and never elevates.
+Model settings are `model.endpoint`, `model.name` and `model.key` in webmoat config; the key lives in an environment variable or a key file and never enters the container.
+A missing key makes a task fail with reason `no_model_key`.
+
+## Requirements
+
+- Docker is the only container runtime; the operator creates `webmoat-net` once.
+- Release archives cover Windows x86_64 and Linux x86_64 glibc.
+- A local OpenAI-compatible model endpoint answers `ask` records; `webmoat` calls it with the operator's key.
+- The stack runs local only: no external service, cloud API or hosted Firecrawl service is used.
 
 ## Documents
 
-- [Specification overview and principles](docs/specsheet/00-overview.md)
-- [System plan](docs/specsheet/01-system-plan.md), [webmoat](docs/specsheet/02-webmoat.md), [gatehouse](docs/specsheet/03-gatehouse.md)
-- [Firecrawl container](docs/specsheet/04-firecrawl-container.md), [browser runtime](docs/specsheet/05-browser-runtime.md)
-- [Prompt injection defense](docs/specsheet/06-prompt-injection-defense.md), [MCP surface](docs/specsheet/07-mcp-surface.md), [traffic hashing](docs/specsheet/08-traffic-hashing.md), [files and writes](docs/specsheet/09-files-and-writes.md)
-- [Firecrawl and Playwright research](docs/firecrawl-info/README.md): [local stack](docs/firecrawl-info/01-firecrawl-local-stack.md), [local features](docs/firecrawl-info/02-firecrawl-local-features.md), [bundled Playwright](docs/firecrawl-info/03-firecrawl-playwright.md), [skills](docs/firecrawl-info/04-firecrawl-skills.md), [project gap audit](docs/firecrawl-info/05-project-gap-audit.md)
-- [Architecture failure report](ARCHITECTURE-FAILURE-REPORT.md), [decision record](AGENT-NOTES-WEBCONTAINER.md), [changelog](CHANGELOG.md), [future goals](docs/FUTURE-GOALS.md)
-- [Prompt injection defense methods](prompt-injection-defense/methods.md), [prompt injection defense index](prompt-injection-defense/README.md), [blocklist research](docs/blocklist-research/README.md), [web ask and result flow](docs/web-ask-result-flow.html)
-
-## Releases
-
-Release `v0.7.0` is published on [GitHub](https://github.com/chezhenkie/uuuuummmmm-web-container/releases). The release workflow runs on `v*` tags: it checks docs and version text, tests and builds `webmoat` and `gatehouse` on Linux and Windows, rebuilds the container image to confirm its digest matches the pin in generated definitions, and publishes archives plus checksums. The `v0.7.0` container image is the rejected fetch-only scope; it stays pinned until the Firecrawl-centred rebuild updates the container and pin through a proof run.
-
-| File | Contents |
+| Read | For |
 |---|---|
-| `web-container-<version>-x86_64-windows.zip` | `webmoat.exe`, `gatehouse.exe`, `LICENSE` |
-| `web-container-<version>-x86_64-linux-gnu.tar.gz` | `webmoat`, `gatehouse` (Linux x86_64 glibc), `LICENSE` |
-| `webmoat-container-<version>-x86_64-docker.tar` | container image archive for `docker load -i`; image ID equals the digest pinned in generated definitions |
-| `RELEASE.md` | release notes with Added, Changed and Fixed sections |
-| `SHA256SUMS` | checksums of the files above except itself |
+| [Specification overview](docs/specsheet/00-overview.md) | Index and reading order for specs 00-09 |
+| [System plan](docs/specsheet/01-system-plan.md) | Zones, components, capability categories, task flow, network and lifetime |
+| [webmoat](docs/specsheet/02-webmoat.md), [gatehouse](docs/specsheet/03-gatehouse.md) | Host binary behaviour, config, routes and files |
+| [Firecrawl container](docs/specsheet/04-firecrawl-container.md), [browser runtime](docs/specsheet/05-browser-runtime.md) | Image inputs, target stack and Playwright control surface |
+| [Prompt injection defense](docs/specsheet/06-prompt-injection-defense.md) | Stages, rules, caps and baselines |
+| [MCP surface](docs/specsheet/07-mcp-surface.md), [traffic hashing](docs/specsheet/08-traffic-hashing.md), [files and writes](docs/specsheet/09-files-and-writes.md) | Agent-facing surface, `bodyHash` carriers and write inventory |
+| [Firecrawl and Playwright research](docs/firecrawl-info/README.md) | Verified upstream stack, local features and bundled Playwright |
+| [Failure report](ARCHITECTURE-FAILURE-REPORT.md) | What the fetch-only build missed and the direction behind the rebuild |
+| [Decision record](AGENT-NOTES-WEBCONTAINER.md) | Cross-cutting service, prompt defense, network and deployment decisions |
+| [Prompt injection defense methods](prompt-injection-defense/README.md) | Methods, fixtures, results and tools |
+| [Ad and malware blocker research](docs/blocklist-research/README.md) | Provider evidence |
+| [Web ask and result flow](docs/web-ask-result-flow.html) | Diagram of the built task flow |
+| [Changelog](CHANGELOG.md), [future goals](docs/FUTURE-GOALS.md) | Version history and parked ideas |
 
-Unpack the archive for the host, run `webmoat install` and `gatehouse install` from the unpacked folder (add `--no-autostart` for bridge-managed roots), then mint a client token with `gatehouse token mint --client <name>`. Load the container image with `docker load -i webmoat-container-<version>-x86_64-docker.tar`.
+## Files
 
-## MCP surface (built v0.7.0)
+| File | Purpose |
+|---|---|
+| `src/crates/`, `src/bins/` | Rust workspace: shared crates and the `webmoat` and `gatehouse` binaries |
+| `container/` | Container image inputs: entrypoint, s6 services, Playwright patch, build script and `build.lock` |
+| `docs/specsheet/` | Specifications 00-09 |
+| `docs/firecrawl-info/` | Verified Firecrawl and Playwright research |
+| `e2e-smoke-tests/` | Smoke runners and fixtures |
+| `prompt-injection-defense/` | Prompt injection defense tools, fixtures and baselines |
+| `tools/` | `check-docs.py` and `release.py` |
+| `.github/workflows/` | Rust checks, docs check, container build and release workflows |
+| `audit/` | Closed audit records |
 
-The agent-facing surface is `gatehouse` over MCP. A remote client uses Streamable HTTP POST at configured `mcp.bind` and `mcp.port`, path `/mcp`, with a bearer token. A local client can spawn `gatehouse mcp`, the stdio shim, which re-reads config and `tokens/local.token` on every request and retries once after reloading on a 401.
+## Check
 
-Two tools exist today: `ask` takes a query, one to five URLs in the advertised schema (runtime caps follow `task.maxUrls` and `task.maxQueryChars`) and an optional engine `chromium` or `firefox`; `result` reads a task record once. Every `/mcp` reply carrying a body carries a `bodyHash` HTTP head field over exact bytes; clients in `mcp.requireHashClients` must send a valid field, while the direct stdio shim and unlisted clients remain accepted without one. The target capability surface is defined in [spec 07](docs/specsheet/07-mcp-surface.md) and [spec 03](docs/specsheet/03-gatehouse.md); it remains advisory to the agent host because an MCP server cannot disable a client's own web tools.
-
-## Docker and host network
-
-The operator creates the container network once, before the first batch:
+From the repository root:
 
 ```bash
-docker network create webmoat-net
+cargo test --workspace --locked
+python tools/check-docs.py
+python tools/release.py check v0.7.0
 ```
 
-A missing network fails standalone container start with `container_start` naming that command. On Docker Desktop, set VM resources first and start the engine with `docker desktop start`. On Docker Desktop the egress listener binds loopback (`egress.bind` `127.0.0.1:8899`, `egress.advertise` `http://host.docker.internal:8899`), reached through the Docker forwarder, so no firewall rule is needed. The project writes no firewall rule, requests none and never elevates. For a non-loopback bind, an administrator alone adds one narrow rule for the installed binary or bridge interface, TCP, the egress port and exact observed source address, with no edge traversal;
-leave any Windows firewall prompt unanswered and remove any prompt-created rule set elevated.
+Container images are built and verified by the GitHub Actions workflows in `.github/workflows/`; see [container/README.md](container/README.md) for image inputs and build details.
 
-## Checks and license
+## License
 
-`python tools/check-docs.py` (on Linux `python3 tools/check-docs.py`) checks text files for ASCII, relative links resolving and plain names; CI runs the same check. License is MIT; see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

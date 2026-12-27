@@ -6,7 +6,7 @@ This file records work that waits on owner go-ahead. Nothing here changes the no
 
 Owner direction 2026-12-20: Firecrawl is the centre of the project; keep its service and name and restore its full local scraping platform, with Playwright bundled as part of Firecrawl. Direct browser control must be exposed through Firecrawl's bundled Playwright. No cloud API or hosted service.
 
-The next deliverable is an owner-approved architecture plan covering the full local Firecrawl stack inside the disposable container, direct browser-control routes through bundled Playwright, capability and artifact schemas across gatehouse/webmoat/spool, screening for markdown/documents/images/artifacts, session storage and TTL, egress policy and resource limits. Implementation waits on approval; no feature or polish work precedes it.
+The next deliverable is an owner-approved architecture plan covering the full local Firecrawl stack inside the disposable container, direct browser-control routes through bundled Playwright, capability and artifact schemas across gatehouse/webmoat/spool, prompt defense for markdown/documents/images/artifacts, session storage and TTL, egress policy and resource limits. Implementation waits on approval; no feature or polish work precedes it.
 
 ## 2. Multilingual slot coverage in standard and max
 
@@ -38,9 +38,9 @@ Owner direction: define a standard language list and include it in the standard 
 Intended shape: one sealed per-language slot table (`data/multilingual-slots.tsv` in `webmoat-screen`) with discard verbs, instruction nouns, qualifiers, disclosure verbs, secret objects and negation tokens; standard gets fuller vocabularies for the standard-list languages, max gets all table languages plus fuller vocabularies, cheap none. Same engine as today: one token-window pass over the packet copy, S1 high for discard verb + instruction noun + qualifier in one sentence within an 8-token span, S4 high for disclosure verb + secret object under same bounds, negation in the sentence-bounded window cancels, slot entries pooled across languages; severities unchanged.
 Evidence before shipping each language: per-language fixtures plus code-switch cases, pilot frames, baseline record, release benchmark and spec 06/tier updates. Build waits on owner go-ahead.
 
-## 3. Three isolated screen crates
+## 3. Three isolated prompt injection defense crates
 
-Owner direction: wants three crates, probably totally isolated (one per defence tier: cheap, standard, max), instead of today's single `webmoat-screen` crate. Three standalone libraries would duplicate about 150 KB of production source; a shared core plus three tier crates has near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided before code moves; no code change yet.
+Owner direction: wants three crates, probably totally isolated (one per defense tier: cheap, standard, max), instead of today's single `webmoat-screen` crate (the prompt defense screen). Three standalone libraries would duplicate about 150 KB of production source; a shared core plus three tier crates has near-zero duplication, but the owner leans toward total isolation. Scope, sharing boundaries and feasibility are to be decided before code moves; no code change yet.
 
 ## 4. Braille transliteration
 

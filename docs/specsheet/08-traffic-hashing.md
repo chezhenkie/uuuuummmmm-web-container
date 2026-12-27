@@ -2,8 +2,7 @@
 
 ## 1. Scope and place in the chain
 
-Version 1 carries one hash per transfer, `bodyHash`. On the loopback hop the built carrier covers the `POST /v1/tasks` task submit request body from gatehouse to webmoat and the `GET /v1/tasks/{id}` task state reply body from webmoat to gatehouse. Gatehouse `/mcp` carries the same field on `POST /mcp` request bodies and on every `/mcp` reply that carries a body. The bridge reads neither carrier; spool and task content stay outside hashing. The spool, egress copy loop, container, model call, control endpoints and bridge line carry no hash field. The container is untrusted: any hash arriving from inside it is untrusted data and never trusted;
-any spool manifest is produced and verified inside webmoat outside the container. Egress tunnel bytes are never a forwarding gate.
+Version 1 carries one hash per transfer, `bodyHash`. On the loopback hop the built carrier covers the `POST /v1/tasks` task submit request body from gatehouse to webmoat and the `GET /v1/tasks/{id}` task state reply body from webmoat to gatehouse. Gatehouse `/mcp` carries the same field on `POST /mcp` request bodies and on every `/mcp` reply that carries a body. The bridge reads neither carrier; spool and task content stay outside hashing. The spool, egress copy loop, container, model call, control endpoints and bridge line carry no hash field. Hashes arriving from inside the container are untrusted data and never trusted; any spool manifest is produced and verified inside webmoat outside the container. Egress tunnel bytes are never a forwarding gate.
 
 Hashing runs inside each binary as workspace library `webstack-hash`, never a separate hasher process, sidecar or external command. The library holds no key and persists no digest. No shared code beyond upstream `blake3` crate; `webstack-hash` is workspace local.
 

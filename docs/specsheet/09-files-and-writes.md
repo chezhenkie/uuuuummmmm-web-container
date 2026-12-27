@@ -16,7 +16,7 @@ container results stage through `.part` and rename. One sweep removes every entr
 | `webmoat.lock`, `gatehouse.lock` | `run` acquire create at start, atomic rewrite on phase changes (`ready`, `draining`), remove on exit when pid matches; dead-pid or other-image lock replaced once |
 | `webmoat.lock.guard`, `gatehouse.lock.guard` | created or opened and locked on every lock acquire; persistent zero-byte sibling, never removed |
 | `endpoint.json` | each `run` atomic write after control bind before ready; removed on stop |
-| `webmoat.log`, `gatehouse.log` (`logging.file`) | created and appended at run start before lock; ready/stopped/batch/task/screen/egress/error lines; rotated to `.1` at `logging.maxBytes` |
+| `webmoat.log`, `gatehouse.log` (`logging.file`) | created and appended at run start before lock; ready/stopped/batch/task/screen (prompt defense)/egress/error lines; rotated to `.1` at `logging.maxBytes` |
 | `spool/in/batch.json` | per batch attempt before container start, atomic, at most 1 KiB, swept |
 | `spool/in/<task-id>.json` | per task in batch before container start, atomic, at most 32 KiB, swept |
 | `spool/in/end` | empty end marker written directly at normal batch end or stop/abort; swept |
@@ -24,8 +24,8 @@ container results stage through `.part` and rename. One sweep removes every entr
 | `tokens.json` (`tokens.file`) | token CLI `mint`, `rotate`, `revoke` atomic; server last-used flush at most once per 60 s per client and at stop (creates empty store if none); salted hashes and prefixes only |
 | `tokens.json.lock` | sibling store lock created or opened by token CLI writes and server last-used flush; persistent, never removed |
 | `tokens/local.token` (`tokens.shimFile`) or `--out` | token CLI `mint`/`rotate --out`: atomic raw token plus newline, parent dirs created; restored or removed if store save fails; revoke removes for shim client; without `--out` raw token prints once on stdout only |
-| `blocklist.json` | blocklist CLI `enable`/`update` atomic once when at least one feed succeeded; `disable` rewritten atomically; never written by `run` |
-| `blocklists/<name>.txt` | blocklist `enable`/`update` one atomic write per successful feed (full text, 16 MiB cap); failed feed leaves prior text; disable leaves file on disk |
+| `blocklist.json` | ad and malware blocker CLI `enable`/`update` atomic once when at least one feed succeeded; `disable` rewritten atomically; never written by `run` |
+| `blocklists/<name>.txt` | ad and malware blocker `enable`/`update` one atomic write per successful feed (full text, 16 MiB cap); failed feed leaves prior text; disable leaves file on disk |
 | `webmoat-managed.json`, `gatehouse-managed.json` | installer `--no-autostart` atomic `{"version":1,"mode":"managed"}`; plain install removes it; read by `ensure` |
 | `logs/<binary>-stdout.log`, `logs/<binary>-stderr.log` | `ensure` creates/appends as detached child output; deleted first when over 1 MiB |
 | installed executable and previous copies | install copies when bytes differ via temp then rename, renaming existing target to `<binary>.previous`, `.previous.2` to `.previous.9`; remove deletes them |
@@ -60,7 +60,7 @@ Service wrappers set `HOME=/tmp` so runtime/browser scratch stays in container-l
 
 Counts name target-file writes; each atomic target also stages its one temp sibling listed above; log lines are named separately. Full built rows: idle 0 writes and no log line. Start and clean stop: lock created, rewritten ready, rewritten draining, removed; guard created/opened; endpoint 1 write then removed; one probe in each spool dir; log created/appended with ready and stopped; sweep leftover spool. Submit/get/cancel/status/reload: 0.
 
-Normal batch attempt: sweep; `in/batch.json` 1 atomic; `in/<task-id>.json` 1 atomic per task; `in/end` 1 direct; after container ends sweep removes every entry in both spool dirs; logs 1 batch, 1 task per completed task, 1 screen per screened ok source, model failure warnings, 1 egress per connection or denial; each `out/<task-id>.json` written by container. Retry after container died mid-batch: sweep then fresh request set and logs as batch attempt. Stop before container ready: `in/end` direct, abort, sweep. Blocklist enable/update: 1 feed file per successful feed then 1 index when at least one succeeded; failed feed with prior text writes nothing; fresh failure saves nothing. Disable:
+Normal batch attempt: sweep; `in/batch.json` 1 atomic; `in/<task-id>.json` 1 atomic per task; `in/end` 1 direct; after container ends sweep removes every entry in both spool dirs; logs 1 batch, 1 task per completed task, 1 screen log line per screened ok source, model failure warnings, 1 egress per connection or denial; each `out/<task-id>.json` written by container. Retry after container died mid-batch: sweep then fresh request set and logs as batch attempt. Stop before container ready: `in/end` direct, abort, sweep. Ad and malware blocker enable/update: 1 feed file per successful feed then 1 index when at least one succeeded; failed feed with prior text writes nothing; fresh failure saves nothing. Ad and malware blocker disable:
 index rewrite always; feed files stay. Ensure: 0 under managed marker or live lock; otherwise creates logs if missing, deletes logs over 1 MiB, opens append/create for detached child; child run follows rows above.
 
 Gatehouse run: idle 0 writes. Start/stop: lock writes/removal; guard; endpoint 1 write/remove; startup restart marking writes `tasks.json` once only when queued/running/unread became lost; stop `flush_records` writes `tasks.json` once always; stop last-used flush writes `tokens.json` once always (creating empty store if absent) and opens lock; log ready/stopped. Authenticated non-task `/mcp` requests: 0 task files; last-used stamp rewritten when 60 s elapsed since last flush, at most once per 60 s per client. `ask` inline answered: 3 `tasks.json` writes (queued, running accepted, done read); invalid arguments 0; accepted then refused host_denied or busy 2 (queued, done read);
@@ -70,7 +70,7 @@ queued then forward failure 2 (queued, lost); wait deadline while running 2 then
 Container: start writes `/run/proxy.env` twice (wrapper and init-proxy), heartbeat once, finish hook exitcode when exiting; every 2 s while entrypoint runs 1 heartbeat write; per task one `.part` then renamed target result; over-budget result skipped with no write; each URL adds 0 writes; never writes `in/`; healthcheck and service wrappers 0 script writes.
 
 Install, `--no-autostart`, remove: dry run 0 writes and no stop/start. Plain install creates missing root/subdirs, stages validation config only when config absent, stops live instance if any, copies executable only when bytes differ (temp, rename target, optional rename existing to previous), writes config once when absent, rewrites definitions (webmoat 2, gatehouse 1), removes managed marker if present, registers startup entries and runs ensure. `--no-autostart` removes startup entries, writes managed marker once atomic, starts none.
-Remove stops verified live instance, removes matching startup entries, deletes installed executable and matching previous copies; it keeps config, definitions, tokens, tasks, logs, spool, blocklists and managed marker.
+Remove stops verified live instance, removes matching startup entries, deletes installed executable and matching previous copies; it keeps config, definitions, tokens, tasks, logs, spool, ad and malware blocker feeds and managed marker.
 
 ## Logs and reporting
 
