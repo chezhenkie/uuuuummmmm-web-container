@@ -25,6 +25,7 @@ S6_NOARCH_SHA256=42e038a9a00fc0fef70bf0bc42f625a9c14f8ecdfe77d4ad93281edf717e10c
 S6_X86_64_SHA256=8bcbc2cada58426f976b159dcc4e06cbb1454d5f39252b3bb0c778ccf71c9435
 S6_SYMLINKS_NOARCH_SHA256=5c0a28acc0aca6c86d90c9cd752361e0b69b0d57789064fbc8b066b2e21264d4
 S6_SYMLINKS_ARCH_SHA256=c99a8c5747866aedf268067c2dadd755863044c4df76429314f5f0434200c9d5
-CHEERIO_VERSION=1.2.0
+PARSE5_VERSION=8.1.1
+PARSE5_ADAPTER_VERSION=8.0.2
 APT_BUILD_PINS="ca-certificates=20260223 curl=8.18.0-1ubuntu2 xz-utils=5.8.3-1 patch=2.8-2build1"
 APT_RUNTIME_PINS="ca-certificates=20260223 curl=8.18.0-1ubuntu2 xz-utils=5.8.3-1 fonts-liberation=1:2.1.5-3build1 fontconfig=2.17.1-3ubuntu1 libnss3=2:3.120-1ubuntu2 libnspr4=2:4.38.2-1ubuntu1 libatk1.0-0t64=2.60.0-1 libatk-bridge2.0-0t64=2.60.0-1 libatspi2.0-0t64=2.60.0-1 libcups2t64=2.4.16-1ubuntu1 libdrm2=2.4.131-1 libxkbcommon0=1.13.1-1 libxcomposite1=1:0.4.6-1build1 libxdamage1=1:1.1.7-1 libxfixes3=1:6.0.0-2build2 libxrandr2=2:1.5.4-1build1 libgbm1=26.0.3-1ubuntu1 libpango-1.0-0=1.57.0-1 libcairo2=1.18.4-3 libasound2t64=1.2.15.3-1ubuntu1 libgtk-3-0t64=3.24.52-0ubuntu1 libglib2.0-0t64=2.88.0-1 libdbus-1-3=1.16.2-2ubuntu4 libxt6t64=1:1.2.1-1.3build1 libx11-xcb1=2:1.8.13-1 libxcb-shm0=1.17.0-2ubuntu1 libdbus-glib-1-2=0.114-2 libxss1=1:1.2.3-1build4 libxtst6=2:1.2.5-1build1"

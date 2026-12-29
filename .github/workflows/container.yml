@@ -108,10 +108,14 @@ jobs:
             echo "FAIL entrypoint description names the engine or spec number"
             exit 1
           fi
-          cheerio=$(docker run --rm --entrypoint node webmoat-container:0.1.0 -p "require('/opt/entrypoint/node_modules/cheerio/package.json').version")
-          want=$(sed -n 's/^CHEERIO_VERSION=//p' container/build.lock)
-          test "$cheerio" = "$want"
-          echo "PASS installed cheerio $cheerio matches CHEERIO_VERSION"
+          parse5=$(docker run --rm --entrypoint node webmoat-container:0.1.0 -p "require('/opt/entrypoint/node_modules/parse5/package.json').version")
+          want=$(sed -n 's/^PARSE5_VERSION=//p' container/build.lock)
+          test "$parse5" = "$want"
+          echo "PASS installed parse5 $parse5 matches PARSE5_VERSION"
+          adapter=$(docker run --rm --entrypoint node webmoat-container:0.1.0 -p "require('/opt/entrypoint/node_modules/parse5-htmlparser2-tree-adapter/package.json').version")
+          want=$(sed -n 's/^PARSE5_ADAPTER_VERSION=//p' container/build.lock)
+          test "$adapter" = "$want"
+          echo "PASS installed parse5-htmlparser2-tree-adapter $adapter matches PARSE5_ADAPTER_VERSION"
           echo "PASS image metadata generic"
 
       - name: Container smoke

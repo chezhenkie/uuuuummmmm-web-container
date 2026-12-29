@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+* Container entrypoint hidden-text extraction parses HTML directly with pinned `parse5` 8.1.1 and `parse5-htmlparser2-tree-adapter` 8.0.2 instead of `cheerio` 1.2.0, clearing the Dependabot alerts for `parse5` and `domutils`; extraction output is unchanged on the fixture battery and two consecutive low surrogates no longer crash the parser. The pinned image still ships the older entrypoint packages until it is rebuilt and the digest re-pinned.
+
 ## v0.7.0
 
 ### Added

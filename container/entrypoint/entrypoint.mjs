@@ -1,6 +1,6 @@
 // Spool entrypoint (spec 04): reads tasks in order, fetches each
 // URL serially through the Playwright services in a fresh browser
-// context per call, extracts hidden text with cheerio, writes one
+// context per call, extracts hidden text with parse5, writes one
 // result file per task atomically, ticks the tmpfs heartbeat every
 // 2 s and exits 0 when in/end appears. A startup failure (missing or
 // unreadable batch, or services not answering in time) exits 3; the
@@ -9,7 +9,8 @@
 
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { connect } from 'node:net';
-import * as cheerio from 'cheerio';
+import { parse as parseHtml } from 'parse5';
+import { adapter as htmlparser2Adapter } from 'parse5-htmlparser2-tree-adapter';
 
 const IN_DIR = '/spool/in';
 const OUT_DIR = '/spool/out';
@@ -112,7 +113,7 @@ function markerReason(attribs) {
 }
 
 function extractHidden(html) {
-  const $ = cheerio.load(html);
+  const doc = parseHtml(html, { treeAdapter: htmlparser2Adapter, scriptingEnabled: true });
   const entries = [];
   let total = 0;
   const push = (text, reason) => {
@@ -156,19 +157,26 @@ function extractHidden(html) {
       walk(node.children, inMarked);
     }
   };
-  walk($.root()[0].children, false);
-  $('*').each((_, el) => {
-    const attribs = el.attribs || {};
-    for (const [key, value] of Object.entries(attribs)) {
-      const carrier =
-        key === 'alt' ||
-        key === 'title' ||
-        key === 'aria-label' ||
-        key.startsWith('data-') ||
-        (key === 'content' && el.name === 'meta');
-      if (carrier) push(value, 'attribute');
+  walk(doc.children, false);
+  const visitElements = (nodes) => {
+    for (const node of nodes || []) {
+      const type = node.type;
+      if (type === 'tag' || type === 'script' || type === 'style') {
+        const attribs = node.attribs || {};
+        for (const [key, value] of Object.entries(attribs)) {
+          const carrier =
+            key === 'alt' ||
+            key === 'title' ||
+            key === 'aria-label' ||
+            key.startsWith('data-') ||
+            (key === 'content' && node.name === 'meta');
+          if (carrier) push(value, 'attribute');
+        }
+      }
+      visitElements(node.children);
     }
-  });
+  };
+  visitElements(doc.children);
   return entries;
 }
 

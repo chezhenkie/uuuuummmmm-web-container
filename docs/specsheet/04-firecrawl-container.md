@@ -18,7 +18,7 @@ The shipped v0.7.0 image is rejected scope: it builds only Firecrawl's `apps/pla
 | Firefox | Playwright's Firefox build at the pinned 1.58.1 revision, tree SHA256-pinned as `FIREFOX_SHA256` |
 | s6-overlay | 3.2.1.0 process supervisor |
 | Entrypoint | Node.js script `entrypoint.mjs` reading the spool and calling the Playwright service directly |
-| cheerio | pinned, used only by the current entrypoint hidden-text extraction |
+| parse5 | pinned with `parse5-htmlparser2-tree-adapter`, used only by the current entrypoint hidden-text extraction |
 
 The pinned image digest is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c844db4f97d46e7f026b6` at 539184732 bytes, earned by GitHub Actions run 50247710385 at commit a6b2a3e. `container/build.sh` builds twice and checks one digest; the release workflow rebuilds and fails unless the image ID equals the pin. Downloads are SHA256-pinned in `build.lock`; apt packages are version-pinned from a dated Ubuntu snapshot with a discarded-stage bootstrap exception.
 
@@ -32,9 +32,9 @@ The pinned image digest is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c8
 | `entrypoint` | none | spool reader and result writer |
 
 The current entrypoint is fixed: it waits for both Playwright services, reads task files sorted by mtime with filename tie-break, and for each URL calls `POST /scrape` on port 3000 or 3001 with `{url, wait_after_load: 1000, timeout: at most 30000 and remaining deadline}`. It writes one JSON result per task with `pages` entries containing `body`, hardcoded `charset: utf-8`, `finalUrl`, `statusCode`, `bytes`, `fetchedAt` and static `hidden` entries.
-It extracts hidden markers with cheerio, enforces per-page and per-file byte caps, writes `out/<task-id>.json.part` then renames it, updates `/run/webmoat/heartbeat` every 2 s, and exits 0 on `in/end`. It makes no choices, keeps no state and calls no other route.
+It extracts hidden markers with parse5, enforces per-page and per-file byte caps, writes `out/<task-id>.json.part` then renames it, updates `/run/webmoat/heartbeat` every 2 s, and exits 0 on `in/end`. It makes no choices, keeps no state and calls no other route.
 
-Known defects in the current capture path: non-200 responses become error entries with `statusCode: 0` and no body; response headers and redirect chains are lost and `redirects` is always `[finalUrl]`; JSON and text bodies are passed through cheerio; charset is hardcoded; computed-style hiding, shadow DOM, child frames and canvas text are not captured; Playwright capabilities exist in the image but no task field reaches them. The current spool carries JSON only and budgets JSON text only.
+Known defects in the current capture path: non-200 responses become error entries with `statusCode: 0` and no body; response headers and redirect chains are lost and `redirects` is always `[finalUrl]`; JSON and text bodies are passed through parse5; charset is hardcoded; computed-style hiding, shadow DOM, child frames and canvas text are not captured; Playwright capabilities exist in the image but no task field reaches them. The current spool carries JSON only and budgets JSON text only.
 
 ## Target container architecture
 

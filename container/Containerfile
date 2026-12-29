@@ -141,7 +141,8 @@ RUN printf 'webmoat:x:10001:10001:webmoat:/tmp:/usr/sbin/nologin\n' >> /etc/pass
 # Remove the npm cache and the Node compile cache in the same step:
 # the compile cache bytes differ between builds and must not ship.
 RUN set -eu; . /tmp/build.lock; cd /opt/entrypoint && NPM_CONFIG_CACHE=/tmp/npm-cache npm ci --omit=dev --ignore-scripts && rm -rf /tmp/npm-cache /tmp/node-compile-cache; \
-    test "$(node -p "require('/opt/entrypoint/node_modules/cheerio/package.json').version")" = "${CHEERIO_VERSION}"
+    test "$(node -p "require('/opt/entrypoint/node_modules/parse5/package.json').version")" = "${PARSE5_VERSION}"; \
+    test "$(node -p "require('/opt/entrypoint/node_modules/parse5-htmlparser2-tree-adapter/package.json').version")" = "${PARSE5_ADAPTER_VERSION}"
 COPY entrypoint/entrypoint.mjs /opt/entrypoint/entrypoint.mjs
 COPY init-proxy.mjs /usr/local/bin/init-proxy.mjs
 COPY init-proxy-run /usr/local/bin/init-proxy-run
