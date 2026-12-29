@@ -3,7 +3,7 @@
 ## Header
 
 - Purpose: the entry point to the specifications for a local-only web scraping and browser automation platform built around Firecrawl, with webmoat and gatehouse on the host and one disposable Docker container holding Firecrawl and its bundled Playwright.
-- Status: the shipped v0.7.0 stack is fetch-only: the container ships only Firecrawl's Playwright service and calls one fixed `POST /scrape` per URL. The target architecture and capability requirements below define the rebuild.
+- Status: the built stack is fetch-only: the container ships only Firecrawl's Playwright service and calls one fixed `POST /scrape` per URL. The target architecture and capability requirements below define the rebuild.
 - Stakeholders: the operator of the host, the agents that send requests, and the bridge project that supervises this stack in bridged mode.
 - Related: `README.md`, `ARCHITECTURE-FAILURE-REPORT.md`, `docs/firecrawl-info/` (verified upstream research and Playwright specifics), `AGENT-NOTES-WEBCONTAINER.md`, `CHANGELOG.md`, `LICENSE` (MIT).
 
@@ -11,7 +11,7 @@
 
 The target capability categories are defined in [01-system-plan.md](01-system-plan.md) and the upstream facts are in [../firecrawl-info/02-firecrawl-local-features.md](../firecrawl-info/02-firecrawl-local-features.md) and [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md).
 
-| Category | Target capability | Built at v0.7.0 |
+| Category | Target capability | Built |
 |---|---|---|
 | Scrape | Firecrawl scrape engines (`playwright`, `fetch`, `pdf`, `document`), output formats markdown, html, rawHtml, links, images, attributes, local-LLM formats, full scrape options | Fixed Playwright `/scrape` HTML/text fetch only |
 | Parse | `/v2/parse` multipart for PDF, Office documents and HTML; the upload-reference route is excluded as a named local gate | Absent |

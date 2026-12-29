@@ -39,13 +39,13 @@ All browser control below exists in Playwright 1.58.1 and runs locally with the 
 
 ## Exposing control through Firecrawl's bundled Playwright
 
-The rebuild architecture must choose and document one integration route for owner approval. All routes keep Firecrawl as the centre and keep browser work inside the disposable container.
+The rebuild architecture must choose and document one integration route for explicit approval. All routes keep Firecrawl as the centre and keep browser work inside the disposable container.
 
 - Extend Firecrawl's `apps/playwright-service-ts` with bounded browser-control routes and a session manager built from the same Playwright 1.58.1 and Chromium/Firefox setup. Firecrawl's API keeps using `/scrape`; a thin Firecrawl-side facade or the host stack calls the control routes. This keeps one bundled Playwright service and one browser stack.
 - Add a browser-control worker inside the same Firecrawl container stack, built from Firecrawl's bundled Playwright package and browsers with its own port and entrypoint. A separate process keeps long-lived sessions from starving the scrape pool, but it remains part of the Firecrawl container stack, not a separate Playwright product.
 - Patch Firecrawl's scrape engine path so `/v2/scrape` accepts local actions, screenshots and PDF through the bundled service. This requires API-side schema and result-transform changes and covers scripted one-shot steps, not reusable interactive sessions.
 
-Do not emulate Fire-engine and do not expose raw CDP across the container boundary. Every browser-control endpoint must force traffic through the existing webmoat egress proxy and destination vetting; `ALLOW_LOCAL_WEBHOOKS` must not be used to bypass private-address checks globally. Long-lived sessions need TTL, idle reaping, quotas and a crash cleanup policy. Artifacts (screenshot buffers, PDFs, video, HAR, traces, downloads) return through bounded spool or host-store paths, never as unbounded base64 JSON. Any `exec`-style code route is higher risk than structured actions and needs explicit owner approval plus stronger isolation.
+Do not emulate Fire-engine and do not expose raw CDP across the container boundary. Every browser-control endpoint must force traffic through the existing webmoat egress proxy and destination vetting; `ALLOW_LOCAL_WEBHOOKS` must not be used to bypass private-address checks globally. Long-lived sessions need TTL, idle reaping, quotas and a crash cleanup policy. Artifacts (screenshot buffers, PDFs, video, HAR, traces, downloads) return through bounded spool or host-store paths, never as unbounded base64 JSON. Any `exec`-style code route is higher risk than structured actions and needs explicit approval plus stronger isolation.
 
 ## Verification and troubleshooting
 

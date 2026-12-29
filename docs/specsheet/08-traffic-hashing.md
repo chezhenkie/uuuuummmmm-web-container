@@ -41,7 +41,7 @@ Production paths are buffered: gatehouse serializes to `Vec`, reads whole reply 
 
 ## 5. Vectors and tests
 
-Closed vector set published by bridge hub on 2026-12-14; `src/crates/webstack-core/tests/hash_vectors.rs` pins eight inputs with expected digests and explicit length checks for 145-byte tile, 179-byte envelope, 295-byte task submit and 583-byte record body.
+Closed vector set published by bridge hub; `src/crates/webstack-core/tests/hash_vectors.rs` pins eight inputs with expected digests and explicit length checks for 145-byte tile, 179-byte envelope, 295-byte task submit and 583-byte record body.
 
 | Name | Length | Digest |
 |---|---:|---|
@@ -64,4 +64,4 @@ Exact input bytes are in `hash_vectors.rs`: shared tile is lines joined by LF en
 - No hash field on spool files, egress bytes, container responses, external model calls, control endpoints or bridge line; no key, config file, persisted digest or separate hasher exists here.
 - `/mcp` strict client missing, wrong, malformed or tampered field answers 400 `hash-mismatch` JSON-RPC error with verifying `bodyHash` head; unlisted absent accepted; wrong or malformed fails closed for every client; every bodied reply sealed; 202 and status-only 401, 429, 405, 503 bodyless; `mcp.requireHashClients` defaults `[]` and validates ids.
 - Keying per hop is parked with transport encryption in bridge spec 12; stream chunk/trailer format and file attachment hashing are deferred to paths that own prompt attachments and result files; no carrier here.
-- Target: new artifact transfers (screenshots, PDFs, downloads, traces, HAR, video) and the rebuilt task/capability schemas must define their integrity carriers in an owner-approved spec change; no untrusted container hash is trusted.
+- Target: new artifact transfers (screenshots, PDFs, downloads, traces, HAR, video) and the rebuilt task/capability schemas must define their integrity carriers in an explicitly approved spec change; no untrusted container hash is trusted.

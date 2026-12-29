@@ -5,9 +5,7 @@ of the real feeds, fetched into scratch for the run and never
 committed (licence, staleness and size forbid baking them in). The
 run pins the harness to one core (`taskset -c 0`), uses a release
 build, and measures 300000 lookups over a deterministic probe mix
-(exact hits, subdomain hits and misses). Run dates: 2026-12-11 for
-EasyList and EasyPrivacy; 2026-12-12 for StevenBlack, Peter Lowe and
-HaGeZi TIF medium.
+(exact hits, subdomain hits and misses).
 
 | feed | text bytes | lines | accepted rules | stored domains | key bytes | parse ms | ns per lookup | lookups per sec | peak RSS |
 |---|---|---|---|---|---|---|---|---|---|
@@ -35,7 +33,7 @@ provider was removed from the registry by operator decision.
 Premade providers fetch keyless. The hosts-format path is the
 same parser the Peter Lowe list uses; the StevenBlack, Peter
 Lowe and HaGeZi TIF medium rows above are from fresh keyless
-copies fetched and measured one-core on 2026-12-12 (StevenBlack
+copies fetched and measured one-core (StevenBlack
 skipped 13 malformed lines, the localhost entries the parser
 rejects by design). No list-size
 guidance is fixed by this record: lists stay operator-chosen, off

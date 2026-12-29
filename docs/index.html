@@ -291,7 +291,7 @@
   <p>Firecrawl is the centre of this project.</p>
   <p class="sub" style="font-style:italic">An agent asks a question and a few URLs; webmoat sends the task to a disposable Docker container running Firecrawl, runs prompt injection defense (the screen) on the text and returns a short, quotation-led record.</p>
 
-  <p>Correction (2026-12-20): the diagrams on this page show the rejected v0.7.0 fetch-only build. Its container builds only Firecrawl's Playwright service, exposing no screenshots, page actions, sessions, PDF or Office parsing, search, map or crawl. The full local Firecrawl platform plus direct browser control through Firecrawl's bundled Playwright is the pending target specified in <a href="specsheet/00-overview.md">spec 00</a> and verified in <a href="firecrawl-info/README.md">docs/firecrawl-info</a>. Chromium currently runs with Playwright-injected <code>--no-sandbox</code>; Firefox keeps its sandbox.</p>
+  <p>The container builds only Firecrawl's Playwright service, exposing no screenshots, page actions, sessions, PDF or Office parsing, search, map or crawl. The full local Firecrawl platform plus direct browser control through Firecrawl's bundled Playwright is specified in <a href="specsheet/00-overview.md">spec 00</a> and documented in <a href="firecrawl-info/README.md">docs/firecrawl-info</a>. Chromium runs with Playwright-injected <code>--no-sandbox</code>; Firefox keeps its sandbox.</p>
   <p>An agent calls the MCP gatehouse with a question and up to five URLs. Gatehouse authenticates the client, mints a task and forwards it directly to webmoat over loopback. Webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver and no model key.</p>
   <p>Firecrawl returns the rendered pages to webmoat. Webmoat strips scripts, separates hidden text, runs deterministic prompt injection defense (the screen) on the visible text, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. Gatehouse holds the client token store and task metadata; webmoat holds the model key and the container's only configured route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
   <p>Two deployment modes run the same binaries. In standalone mode, webmoat starts and owns the Firecrawl container. In bridged mode, an external bridge is parent of the stack and starts the services under its policy. The container is disposable in both modes and never carries a task across a batch.</p>
@@ -476,10 +476,7 @@
     starts other services, including the relay. Before webmoat starts, the bridge decides whether the webmoat container may run: that decision is a fixed allow
     list kept in the bridge project, and this repository has no client for it. The Docker host setup is an operator step done before the first batch: the engine
     running, the webmoat-net network created, and the Docker Desktop settings applied; in bridged mode the bridge's declared start command reports the failure
-    when the network is missing. While a batch is running, a repeated demand returns the current phase and does not start the container again. Status at
-    2026-12-16: the webmoat bridge line client was built against a scripted fake first, and the run against the real bridge passed with the installer definitions
-    as written. The Docker image rebuild and smoke checks also passed, the final image digest is pinned in spec 04, the container runs its services as the
-    non-root user. Correction: Chromium runs with Playwright-injected --no-sandbox because the service never passes chromiumSandbox: true; Firefox keeps its sandbox. The full audit is closed as a historical record. The fetch-only scope it verified is rejected by the 2026-12-20 failure verdict.</p>
+    when the network is missing. While a batch is running, a repeated demand returns the current phase and does not start the container again. The image digest is pinned in spec 04, and the container runs its services as the non-root user. Chromium runs with Playwright-injected --no-sandbox because the service never passes chromiumSandbox: true; Firefox keeps its sandbox.</p>
     <svg viewBox="0 0 1200 540" role="img" aria-label="Parent-child map in bridged mode: the operating system starts the external bridge, which starts gatehouse, webmoat and the delegated Firecrawl container">
       <defs>
         <marker id="supBridgeHead" viewBox="0 0 10 10" refX="9" refY="5"
@@ -626,7 +623,7 @@
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>Firecrawl container</code></td>
           <td style="padding:8px 10px 8px 0">per batch</td>
-          <td style="padding:8px 0">Built v0.7.0: only Firecrawl's Playwright service fetches rendered HTML in Docker for one client and one batch. Target: full local Firecrawl platform plus direct browser control through its bundled Playwright.</td>
+          <td style="padding:8px 0">Only Firecrawl's Playwright service fetches rendered HTML in Docker for one client and one batch.</td>
         </tr>
       </tbody>
     </table>
@@ -649,7 +646,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
           <td style="padding:8px 10px 8px 0">external process; bridged mode only</td>
-          <td style="padding:8px 0">Starts and controls the web stack in bridged mode, including the Firecrawl container lifecycle; it never runs a web task. It decides whether the webmoat container may run before webmoat starts, using a fixed allow list of target projects kept in the bridge project. It manages two single-capacity toolchain slots and the host Firefox and ungoogled Chromium for other projects; <code>gatehouse</code> gets no Docker socket. The relay lane (version 0.7.11), the <code>bodyHash</code> fields it carries, and <code>frontAsleep</code> belong to the relay project and never enter this stack.</td>
+          <td style="padding:8px 0">Starts and controls the web stack in bridged mode, including the Firecrawl container lifecycle; it never runs a web task. It decides whether the webmoat container may run before webmoat starts, using a fixed allow list of target projects kept in the bridge project. It manages two single-capacity toolchain slots and the host Firefox and ungoogled Chromium for other projects; <code>gatehouse</code> gets no Docker socket. The relay lane, the <code>bodyHash</code> fields it carries, and <code>frontAsleep</code> belong to the relay project and never enter this stack.</td>
         </tr>
       </tbody>
     </table>
@@ -667,7 +664,7 @@
     <div class="head">
       <h2>crates: shared, webmoat and gatehouse</h2>
     </div>
-    <p class="note">There is no separate deploy binary in version 0.1.0. Each binary carries installer subcommands that write its own root folder. Crates live under
+    <p class="note">There is no separate deploy binary. Each binary carries installer subcommands that write its own root folder. Crates live under
     src/crates/ and src/bins/ with workspace files only at the repository root. Feature boxes are schematic: the <code>webmoat-queue</code> and
     <code>webmoat-blocklist</code> crates are not drawn separately. Traffic-integrity hashing ships on the loopback hop and the gatehouse <code>/mcp</code> endpoint as <code>bodyHash</code> head fields over
     the exact transferred bytes (<code>webstack-hash</code>, BLAKE3), verified before parsing; every <code>/mcp</code> reply that carries a body carries the field and clients listed in <code>mcp.requireHashClients</code> must send it. The spool, the egress copy loop and the container carry

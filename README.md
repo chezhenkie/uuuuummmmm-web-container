@@ -10,7 +10,7 @@ The container holds no model keys, client tokens, prompt injection defense code 
 It reaches the network only through webmoat's egress listener, with no published ports and no usable resolver, and every returned page or artifact passes webmoat validation and the prompt injection defense (the screen) before a model or agent sees it.
 In these docs, prompt defense and the screen both mean the same prompt injection defense.
 
-Current release `v0.7.0`: `ask` fetches the rendered body of one to five URLs through Firecrawl's Playwright service, extracts hidden text, runs the prompt injection defense screen on it and returns a quotation-led record.
+In the built stack, `ask` fetches the rendered body of one to five URLs through Firecrawl's Playwright service, extracts hidden text, runs the prompt injection defense screen on it and returns a quotation-led record.
 The container ships Firecrawl's Playwright service only.
 The target adds the full local Firecrawl platform and direct Playwright browser control through the same bundled Playwright; scope and decisions are in the [specification overview](docs/specsheet/00-overview.md).
 
@@ -51,7 +51,7 @@ Egress allows each client's host list only, resolves names in webmoat once, conn
 
 ## Install
 
-Release `v0.7.0` is published on [GitHub](https://github.com/chezhenkie/uuuuummmmm-web-container/releases).
+Release archives are published on [GitHub](https://github.com/chezhenkie/uuuuummmmm-web-container/releases).
 
 | Asset | Contents |
 |---|---|

@@ -4,7 +4,7 @@
 
 The container runs Firecrawl with its bundled Playwright and browsers, reached through webmoat's egress listener only, and holds no keys, credentials, screen code or task record.
 
-The shipped v0.7.0 image is rejected scope: it builds only Firecrawl's `apps/playwright-service-ts` component and fetches one fixed HTML body per URL. The target is the full local Firecrawl stack with direct browser control exposed through Firecrawl's bundled Playwright, with no cloud API or hosted service. Upstream component facts, environment variables and local feature gates live in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md), [../firecrawl-info/02-firecrawl-local-features.md](../firecrawl-info/02-firecrawl-local-features.md) and [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md).
+The built image is fetch-only: it builds only Firecrawl's `apps/playwright-service-ts` component and fetches one fixed HTML body per URL. The target is the full local Firecrawl stack with direct browser control exposed through Firecrawl's bundled Playwright, with no cloud API or hosted service. Upstream component facts, environment variables and local feature gates live in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md), [../firecrawl-info/02-firecrawl-local-features.md](../firecrawl-info/02-firecrawl-local-features.md) and [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md).
 
 ## Current image inputs and pins
 
@@ -20,7 +20,7 @@ The shipped v0.7.0 image is rejected scope: it builds only Firecrawl's `apps/pla
 | Entrypoint | Node.js script `entrypoint.mjs` reading the spool and calling the Playwright service directly |
 | parse5 | pinned with `parse5-htmlparser2-tree-adapter`, used only by the current entrypoint hidden-text extraction |
 
-The pinned image digest is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c844db4f97d46e7f026b6` at 539184732 bytes, earned by GitHub Actions run 50247710385 at commit a6b2a3e. `container/build.sh` builds twice and checks one digest; the release workflow rebuilds and fails unless the image ID equals the pin. Downloads are SHA256-pinned in `build.lock`; apt packages are version-pinned from a dated Ubuntu snapshot with a discarded-stage bootstrap exception.
+The pinned image digest is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c844db4f97d46e7f026b6` at 539184732 bytes. `container/build.sh` builds twice and checks one digest; the release workflow rebuilds and fails unless the image ID equals the pin. Downloads are SHA256-pinned in `build.lock`; apt packages are version-pinned from a dated Ubuntu snapshot with a discarded-stage bootstrap exception.
 
 ## Current services and entrypoint
 
@@ -38,7 +38,7 @@ Known defects in the current capture path: non-200 responses become error entrie
 
 ## Target container architecture
 
-The target container runs Firecrawl as Firecrawl. Upstream `v2.11.162` Compose defines `api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres` and optional `foundationdb`, with the `api` harness supervising the API, queue worker, extract worker, five NuQ workers, prefetch worker and reconciler. Firecrawl publishes no official single-container image or guide. The owner-approved architecture plan must settle the local container topology before code: a supervised single container with PostgreSQL 17 plus `pg_cron`, Redis, RabbitMQ, Playwright service and the Firecrawl harness,
+The target container runs Firecrawl as Firecrawl. Upstream `v2.11.162` Compose defines `api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres` and optional `foundationdb`, with the `api` harness supervising the API, queue worker, extract worker, five NuQ workers, prefetch worker and reconciler. Firecrawl publishes no official single-container image or guide. The explicitly approved architecture plan must settle the local container topology before code: a supervised single container with PostgreSQL 17 plus `pg_cron`, Redis, RabbitMQ, Playwright service and the Firecrawl harness,
 or another layout that stays local-only and keeps all Firecrawl work inside the disposable container.
 
 Target requirements for the container stack:
@@ -54,7 +54,7 @@ Target requirements for the container stack:
 - Nothing is published from the container. Services listen on loopback or the internal container network; the entrypoint reaches Playwright services internally and webmoat reads results from the host spool.
 - The container has no resolver: `--dns 127.0.0.1` produces `resolv.conf` listing only `127.0.0.1`; the image carries no resolver config. Browsers run only with the proxy context pointing at webmoat's egress listener; host names travel to the listener. Chromium launches with DNS over HTTPS disabled. Docker Desktop adds `--add-host host.docker.internal:host-gateway` and reaches the loopback-bound listener through the Docker forwarder; native Linux uses the gateway address. Operator creates `webmoat-net`; a missing network fails container start naming the create command. No TLS interception and no project-written firewall or network state.
 - The built definition uses `--read-only`, tmpfs for runtime files and browser profiles, `--cap-drop ALL` with only `SETUID`, `SETGID` and `KILL` added back, `--no-new-privileges`, non-root user `webmoat` (uid 10001) for entrypoint, proxy init and Playwright services, and tmpfs `/tmp`.
-- Sandbox correction: Playwright 1.58.1 appends `--no-sandbox` to Chromium unless `chromiumSandbox: true` is passed, and Firecrawl's service also passes `--no-sandbox` and `--disable-setuid-sandbox` explicitly. The current container therefore runs Chromium unsandboxed despite a patch removing the literal flag; Firefox keeps its sandbox. The target must pass `chromiumSandbox: true`, remove the explicit no-sandbox flags, and verify namespace and seccomp support; see [05-browser-runtime.md](05-browser-runtime.md).
+- Playwright 1.58.1 appends `--no-sandbox` to Chromium unless `chromiumSandbox: true` is passed, and Firecrawl's service also passes `--no-sandbox` and `--disable-setuid-sandbox` explicitly. The current container therefore runs Chromium unsandboxed despite a patch removing the literal flag; Firefox keeps its sandbox. The target must pass `chromiumSandbox: true`, remove the explicit no-sandbox flags, and verify namespace and seccomp support; see [05-browser-runtime.md](05-browser-runtime.md).
 
 ## Readiness and build verification
 
@@ -62,4 +62,4 @@ Current readiness uses a 5 s HEALTHCHECK with 2 s timeout, 10 s start period and
 
 Verification today: `container-smoke` starts the pinned image, checks health, renders a local page in both engines and writes one PNG per engine through `png-check.mjs` (direct Playwright launch, not through the spool entrypoint), checks the spool result, `resolv.conf` and exit 0; `container-contract` pins the existing capture body and hidden markers in both engines. The target checklist adds: full local Firecrawl endpoints on localhost only; no cloud calls or keys; direct browser control through bundled Playwright; sandbox verification; artifact caps and screening; worker supervision and graceful shutdown; reproducibility digest check in GitHub Actions.
 
-Build commands live in `container/build.sh` and `container/README.md`. Never build, pull, load or run Docker images locally unless a Docker task was explicitly requested; container proofs go through `.github/workflows/container.yml` workflow_dispatch (owner approved) or the release workflow.
+Build commands live in `container/build.sh` and `container/README.md`. Never build, pull, load or run Docker images locally unless a Docker task was explicitly requested; container proofs go through `.github/workflows/container.yml` workflow_dispatch (explicitly approved) or the release workflow.

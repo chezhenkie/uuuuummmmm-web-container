@@ -4,7 +4,7 @@
 
 This project gives agents controlled local web access through Firecrawl as the centre of the stack. The target is Firecrawl's full local scraping platform plus direct Playwright browser control through Firecrawl's bundled Playwright, with prompt injection defense, egress control, hashing and records supplied by the host programs.
 
-The shipped v0.7.0 container is not that platform. It carries only Firecrawl's Playwright service `apps/playwright-service-ts` and a fixed entrypoint that fetches one HTML body per URL. The target architecture below is normative for the rebuild.
+The built container is not that platform. It carries only Firecrawl's Playwright service `apps/playwright-service-ts` and a fixed entrypoint that fetches one HTML body per URL. The target architecture below is normative for the rebuild.
 
 ## Zones and topology
 
@@ -23,13 +23,13 @@ The agent stays outside the container because an agent with internet access and 
 
 ## Components
 
-| Component | Built at v0.7.0 | Target |
+| Component | Built | Target |
 |---|---|---|
 | Firecrawl | Only `apps/playwright-service-ts` on Node.js, `GET /health` and `POST /scrape` | Full local Firecrawl stack: API, workers, Redis, RabbitMQ, NuQ Postgres, scrape engines, parse, map, crawl, batch, search, extract and webhooks; component detail in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md). |
 | Playwright | Bundled inside Firecrawl's Playwright service at version 1.58.1; used only to fetch HTML | Firecrawl's bundled Playwright exposed for direct local browser control (screenshots, PDF, actions, evaluate, waits, network, sessions, artifacts); details in [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md). |
 | Browsers | Ungoogled Chromium 145 and Playwright Firefox 146.0.1; Chromium currently unsandboxed due to Playwright `--no-sandbox` injection | Same engines with Chromium sandbox genuinely enabled (`chromiumSandbox: true`) and Firefox sandbox kept; WebKit is not installed. |
 | webmoat | Rust binary: config, lock, control, intake, queue, spool, egress, ad and malware blocker, prompt defense screen, model, record, bridge client | Same host layer with extended task schema, artifact spool and budgets for the full capability set. |
-| gatehouse | Rust binary: MCP server, tokens, admission, forward, records, quotas, stdio shim | Same MCP entry with capability surface extended only by owner-approved spec changes. |
+| gatehouse | Rust binary: MCP server, tokens, admission, forward, records, quotas, stdio shim | Same MCP entry with capability surface extended only by explicitly approved spec changes. |
 
 webmoat and gatehouse are Rust binaries in one Cargo workspace; all members inherit the workspace version (0.7.0). A standalone install has no Node, Python, JavaScript runtime or package manager outside the container.
 
@@ -77,16 +77,16 @@ Container lifecycle has one program in charge at a time. In standalone mode webm
 
 In bridged mode the bridge is the only boot process. It starts the relay first and keeps webmoat, gatehouse and the container on demand; gatehouse `idleAfterMs` 900000 is the whole-group idle stop, webmoat has no expiry of its own, and the bridge owns container demand and release. The first web ask arrives on relay lane `bridge:web`; the bridge starts webmoat first, waits for lock phase `ready`, then gatehouse, then answers. Gatehouse has no bridge contact and never calls the bridge. The mode is install state, never a runtime switch.
 
-The built fetch-only container runs one batch of up to `batch.maxTasks` tasks serially. The rebuilt container with the full Firecrawl stack may need more memory and longer startup; its resource envelope, readiness bound and internal supervision are part of the owner-approved architecture plan. The current Compose reference limits are 4 CPU/8G for `api` and 2 CPU/4G for Playwright plus queue services; Firecrawl publishes no verified minimum host size.
+The built fetch-only container runs one batch of up to `batch.maxTasks` tasks serially. The rebuilt container with the full Firecrawl stack may need more memory and longer startup; its resource envelope, readiness bound and internal supervision are part of the explicitly approved architecture plan. The current Compose reference limits are 4 CPU/8G for `api` and 2 CPU/4G for Playwright plus queue services; Firecrawl publishes no verified minimum host size.
 
 ## Failure modes and verification
 
 - Missing egress, container start or readiness failure marks the batch `busy` or fails it with a named reason; no unscreened content reaches the model.
 - Spool malformed or oversized results produce `failed` with reason `spool` or `oversize`; individual failed pages keep `partial:true`; a task fails only when every page fails.
 - An internal screen error completes the task `failed` with reason `screen`; unscreened text is never passed onward.
-- No model key yields `failed` with reason `no_model_key`; live proof in `.proof-live` reached the model stage but never produced an answered record.
+- No model key yields `failed` with reason `no_model_key`.
 - Target verification must prove in code and runtime: full local Firecrawl capabilities with no cloud service; Firecrawl's bundled Playwright direct control; genuine Chromium and Firefox sandboxes; artifact caps and screening; egress-only networking; session TTL and crash cleanup; and an answered record end to end.
 
 ## Open architecture decisions
 
-The following need owner-approved design before code or further spec changes: full local Firecrawl stack layout inside the one disposable container (single supervised container versus another container topology within the same container boundary); how direct Playwright control is exposed through Firecrawl's bundled Playwright; capability and artifact schemas across gatehouse, webmoat and spool; prompt defense rules for documents, images and artifacts; session storage and TTL; egress port and private-address policy for legitimate local targets; and container memory, CPU and startup limits for the larger stack. These are recorded for decision, not silently assumed.
+The following need explicitly approved design before code or further spec changes: full local Firecrawl stack layout inside the one disposable container (single supervised container versus another container topology within the same container boundary); how direct Playwright control is exposed through Firecrawl's bundled Playwright; capability and artifact schemas across gatehouse, webmoat and spool; prompt defense rules for documents, images and artifacts; session storage and TTL; egress port and private-address policy for legitimate local targets; and container memory, CPU and startup limits for the larger stack. These are recorded for decision, not silently assumed.
