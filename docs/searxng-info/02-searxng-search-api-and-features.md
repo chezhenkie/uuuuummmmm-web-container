@@ -32,7 +32,7 @@ Count: 362 entries, 98 inactive, 82 non-inactive not disabled; `ahmia`/`torch` (
 
 ## Engine failure and suspension
 
-Engine requests time out at 3.0 s default; timeouts add `timeout` to `unresponsive_engines`. SSL/request, CAPTCHA, access-denied and too-many-requests errors suspend the engine in memory; other errors do not [src: searx/search/__init__.py, searx/search/processors/online.py, searx/settings.yml].
+Engine requests time out at 3.0 s default. SSL errors, request timeouts (curl/asyncio), other request exceptions, CAPTCHA, access-denied and too-many-requests errors suspend the engine in memory; a search thread still running when the wait ends adds `timeout` to `unresponsive_engines` without suspension, and other errors do not suspend [src: searx/search/__init__.py, searx/search/processors/online.py, searx/search/processors/abstract.py, searx/settings.yml].
 
 - AccessDenied/Captcha/TooManyRequests read `search.suspended_times.*` [src: searx/exceptions.py]. Shipped seconds: AccessDenied 180, Captcha 3600, TooManyRequests 180, cf CAPTCHA 1296000, cf AccessDenied 86400, reCAPTCHA 604800; docs/defaults show 86400/86400/3600 for the first three [src: searx/settings.yml; docs: /admin/settings/settings_search.html]. Others use `min(max_ban_time_on_fail, ban_time_on_fail)` = 5 s default [src: searx/search/processors/abstract.py].
 - Suspended engines are skipped and listed `Suspended: <reason>`; success clears suspension/errors; state is per-process memory [inference]; `display_error_messages: false` hides entries [src: searx/search/processors/abstract.py, searx/results.py].
@@ -50,7 +50,7 @@ Other text passes verbatim: `site:`, `-site:`, `filetype:`, `intitle:`, `inurl:`
 - Autocomplete `/autocompleter`: `search.autocomplete` default `duckduckgo` (`""` off; external backends), only when called; JSON `suggestions` is from engines [src: searx/webapp.py, searx/autocomplete.py, searx/settings.yml].
 - Favicon resolver default `""`; enabling adds external calls/cache and `/favicon_proxy` [src: searx/settings.yml; docs: /admin/searx.favicons.html]. Image proxy `/image?url=&h=` is HTML-only (HMAC; default off); JSON URLs unproxied [src: searx/webapp.py, searx/settings.yml].
 - Limiter `server.limiter`/`public_instance` default false; needs Valkey and header/IP-rate checks; `webapp.init()` exits outside debug if `server.secret_key` is `ultrasecretkey` [src: searx/webapp.py, searx/settings.yml; docs: /admin/searx.limiter.html].
-- Ops: `/healthz` (`OK`); `/config` JSON engine list; `/stats` HTML, `/stats/errors` JSON; `/metrics` password-gated by `general.open_metrics` (404/401); `/preferences` HTML cookie form [src: searx/webapp.py, searx/settings.yml; docs: /admin/api.html].
+- Ops: `/healthz` (`OK`); `/config` JSON engine list; `/stats` HTML, `/stats/errors` JSON; `/metrics` needs `general.enable_metrics` true plus a `general.open_metrics` password (404/401); `/preferences` HTML cookie form [src: searx/webapp.py, searx/settings.yml; docs: /admin/api.html].
 
 Loopback [inference]: enable `json`; use `/healthz`, `/config`, `/stats`, `/stats/errors`, optional `/metrics`. Avoid autocomplete (`""`), favicon resolver, image proxy, limiter/public_instance (Valkey; localhost rate limits), HTML `/preferences`/`/stats`. Plugins still alter JSON (self_info exposes IP/UA; time_zone calls externally).
 
