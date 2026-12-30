@@ -27,7 +27,7 @@ The chain is agent to gatehouse over MCP, gatehouse to webmoat over loopback, we
 
 Three parts: the agent host; the host programs webmoat and gatehouse, with webmoat owning the model keys, prompt injection defense, spool, egress listener with ad and malware blocker and model calls, and gatehouse owning MCP admission, client tokens and task metadata; and the container holding Firecrawl's local stack and its bundled Playwright and browsers.
 
-The current container holds only Firecrawl's `apps/playwright-service-ts`, ungoogled Chromium and Firefox, and a fixed entrypoint that turns one `POST /scrape` per URL into a JSON spool result. The target container holds the full local Firecrawl stack and a bounded browser-control route through Firecrawl's bundled Playwright, sized and supervised after approval of the architecture plan. Research and exact upstream components are in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md).
+The current container holds only Firecrawl's `apps/playwright-service-ts`, ungoogled Chromium and Firefox, and a fixed entrypoint that turns one `POST /scrape` per URL into a JSON spool result. The target container holds the full local Firecrawl stack and a bounded browser-control route through Firecrawl's bundled Playwright, sized and supervised per the architecture plan. Research and exact upstream components are in [../firecrawl-info/01-firecrawl-local-stack.md](../firecrawl-info/01-firecrawl-local-stack.md).
 
 ## Specification index
 

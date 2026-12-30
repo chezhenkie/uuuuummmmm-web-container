@@ -2,7 +2,7 @@
 
 ## Header and principle
 
-Scope: every file webmoat, gatehouse and container image scripts create, rewrite, append, remove or stage as temp; where it lives, when it is written and how often; files only read; per-event write counts. Status: built state for the fetch-only stack. Target artifact and session stores will be added to this inventory by the explicitly approved rebuild spec before implementation.
+Scope: every file webmoat, gatehouse and container image scripts create, rewrite, append, remove or stage as temp; where it lives, when it is written and how often; files only read; per-event write counts. Status: built state for the fetch-only stack. Target artifact and session stores will be added to this inventory by the rebuild spec before implementation.
 
 webmoat and gatehouse running processes write regular files only in their root folder. The container writes only tmpfs files under `/run`, results through mounted `out/`, and container-local scratch under tmpfs (`HOME=/tmp`), which vanishes with the container. Outside the root, installers write only OS startup entries, the Windows user environment variable when unset and one transient validation config in OS temp; gatehouse token CLI writes the operator-named `--out` path. Nothing writes another project's folder.
 
@@ -97,4 +97,4 @@ Log lines carry ids, client names, host names, ports, counts, byte sizes, durati
 
 ## Target additions
 
-The rebuilt container and host stores must add explicit entries for any artifact or session paths created by the full Firecrawl stack and bundled Playwright control: where screenshots, PDFs, downloads, traces, HAR, video and session profiles live inside the container tmpfs or host spool, caps, TTL and cleanup, and per-event write counts. Those paths cannot be introduced until the explicitly approved architecture plan defines them; this document remains the current built inventory.
+The rebuilt container and host stores must add explicit entries for any artifact or session paths created by the full Firecrawl stack and bundled Playwright control: where screenshots, PDFs, downloads, traces, HAR, video and session profiles live inside the container tmpfs or host spool, caps, TTL and cleanup, and per-event write counts. Those paths cannot be introduced until the architecture plan defines them; this document remains the current built inventory.

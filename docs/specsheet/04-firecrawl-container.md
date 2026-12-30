@@ -20,7 +20,7 @@ The built image is fetch-only: it builds only Firecrawl's `apps/playwright-servi
 | Entrypoint | Node.js script `entrypoint.mjs` reading the spool and calling the Playwright service directly |
 | parse5 | pinned with `parse5-htmlparser2-tree-adapter`, used only by the current entrypoint hidden-text extraction |
 
-The pinned image digest is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c844db4f97d46e7f026b6` at 539184732 bytes. `container/build.sh` builds twice and checks one digest; the release workflow rebuilds and fails unless the image ID equals the pin. Downloads are SHA256-pinned in `build.lock`; apt packages are version-pinned from a dated Ubuntu snapshot with a discarded-stage bootstrap exception.
+The pinned image digest is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c844db4f97d46e7f026b6` at 539184732 bytes, earned by GitHub Actions run 50247710385 at commit a6b2a3e. `container/build.sh` builds twice and checks one digest; the release workflow rebuilds and fails unless the image ID equals the pin. Downloads are SHA256-pinned in `build.lock`; apt packages are version-pinned from a dated Ubuntu snapshot with a discarded-stage bootstrap exception.
 
 ## Current services and entrypoint
 
@@ -38,7 +38,7 @@ Known defects in the current capture path: non-200 responses become error entrie
 
 ## Target container architecture
 
-The target container runs Firecrawl as Firecrawl. Upstream `v2.11.162` Compose defines `api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres` and optional `foundationdb`, with the `api` harness supervising the API, queue worker, extract worker, five NuQ workers, prefetch worker and reconciler. Firecrawl publishes no official single-container image or guide. The explicitly approved architecture plan must settle the local container topology before code: a supervised single container with PostgreSQL 17 plus `pg_cron`, Redis, RabbitMQ, Playwright service and the Firecrawl harness,
+The target container runs Firecrawl as Firecrawl. Upstream `v2.11.162` Compose defines `api`, `playwright-service`, `redis`, `rabbitmq`, `nuq-postgres` and optional `foundationdb`, with the `api` harness supervising the API, queue worker, extract worker, five NuQ workers, prefetch worker and reconciler. Firecrawl publishes no official single-container image or guide. The architecture plan must settle the local container topology before code: a supervised single container with PostgreSQL 17 plus `pg_cron`, Redis, RabbitMQ, Playwright service and the Firecrawl harness,
 or another layout that stays local-only and keeps all Firecrawl work inside the disposable container.
 
 Target requirements for the container stack:
@@ -47,7 +47,7 @@ Target requirements for the container stack:
 - Direct Playwright control must be exposed through Firecrawl's bundled Playwright and browser layer, not by dropping Firecrawl and not as a separate Playwright product. Screenshots, PDF, actions, evaluate, waits, network capture, dialogs, downloads, frames, sessions, tracing, video and HAR are required. Firecrawl's local API gates these behind hosted Fire-engine, so the route must be built inside the Firecrawl container stack as described in [05-browser-runtime.md](05-browser-runtime.md).
 - Local-only configuration: `USE_DB_AUTHENTICATION=false`, no Fire-engine URL, no cloud keys, no hosted search or extraction providers; local SearXNG and local OpenAI-compatible or Ollama endpoints are allowed where a Firecrawl feature needs them. Optional hosted services stay disabled and their absence is reported as a local gate, never hidden.
 - The stack receives no model keys, client tokens, screen code or records. All returned content and artifacts leave through the spool and webmoat screening; webmoat validates final hosts and content, and never trusts a hash or manifest produced inside the container.
-- Artifacts must be bounded and accounted: screenshots, PDFs, downloads, traces, HAR, video and session state are staged through the spool or an approved host-side store with explicit byte caps, TTL and cleanup. Base64 JSON blobs are not the primary transport.
+- Artifacts must be bounded and accounted: screenshots, PDFs, downloads, traces, HAR, video and session state are staged through the spool or a host-side store with explicit byte caps, TTL and cleanup. Base64 JSON blobs are not the primary transport.
 
 ## Network and sandbox
 
@@ -58,8 +58,8 @@ Target requirements for the container stack:
 
 ## Readiness and build verification
 
-Current readiness uses a 5 s HEALTHCHECK with 2 s timeout, 10 s start period and 3 retries, succeeding only when `/run/webmoat/heartbeat` is at most 15 s old, `/spool/in` is readable and TCP connects to 3000 and 3001 succeed. The Docker probe must reach healthy within the definition `readyTimeoutMs` 15000 ms. The larger Firecrawl stack will need its own readiness bound and probe in the approved plan.
+Current readiness uses a 5 s HEALTHCHECK with 2 s timeout, 10 s start period and 3 retries, succeeding only when `/run/webmoat/heartbeat` is at most 15 s old, `/spool/in` is readable and TCP connects to 3000 and 3001 succeed. The Docker probe must reach healthy within the definition `readyTimeoutMs` 15000 ms. The larger Firecrawl stack will need its own readiness bound and probe in the architecture plan.
 
 Verification today: `container-smoke` starts the pinned image, checks health, renders a local page in both engines and writes one PNG per engine through `png-check.mjs` (direct Playwright launch, not through the spool entrypoint), checks the spool result, `resolv.conf` and exit 0; `container-contract` pins the existing capture body and hidden markers in both engines. The target checklist adds: full local Firecrawl endpoints on localhost only; no cloud calls or keys; direct browser control through bundled Playwright; sandbox verification; artifact caps and screening; worker supervision and graceful shutdown; reproducibility digest check in GitHub Actions.
 
-Build commands live in `container/build.sh` and `container/README.md`. Never build, pull, load or run Docker images locally unless a Docker task was explicitly requested; container proofs go through `.github/workflows/container.yml` workflow_dispatch (explicitly approved) or the release workflow.
+Build commands live in `container/build.sh` and `container/README.md`. Never build, pull, load or run Docker images locally unless a Docker task was explicitly requested; container proofs go through `.github/workflows/container.yml` workflow_dispatch or the release workflow.

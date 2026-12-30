@@ -29,7 +29,7 @@ The agent stays outside the container because an agent with internet access and 
 | Playwright | Bundled inside Firecrawl's Playwright service at version 1.58.1; used only to fetch HTML | Firecrawl's bundled Playwright exposed for direct local browser control (screenshots, PDF, actions, evaluate, waits, network, sessions, artifacts); details in [../firecrawl-info/03-firecrawl-playwright.md](../firecrawl-info/03-firecrawl-playwright.md). |
 | Browsers | Ungoogled Chromium 145 and Playwright Firefox 146.0.1; Chromium currently unsandboxed due to Playwright `--no-sandbox` injection | Same engines with Chromium sandbox genuinely enabled (`chromiumSandbox: true`) and Firefox sandbox kept; WebKit is not installed. |
 | webmoat | Rust binary: config, lock, control, intake, queue, spool, egress, ad and malware blocker, prompt defense screen, model, record, bridge client | Same host layer with extended task schema, artifact spool and budgets for the full capability set. |
-| gatehouse | Rust binary: MCP server, tokens, admission, forward, records, quotas, stdio shim | Same MCP entry with capability surface extended only by explicitly approved spec changes. |
+| gatehouse | Rust binary: MCP server, tokens, admission, forward, records, quotas, stdio shim | Same MCP entry with capability surface extended only by spec changes. |
 
 webmoat and gatehouse are Rust binaries in one Cargo workspace; all members inherit the workspace version (0.7.0). A standalone install has no Node, Python, JavaScript runtime or package manager outside the container.
 
@@ -49,7 +49,7 @@ The target functionality is grouped as follows. Every category enters through th
 A task starts as an agent request to gatehouse `ask`. Gatehouse authenticates the client and forwards a serialized task body over loopback with a `bodyHash` head field. Webmoat validates admission, queues the task per client, forms single-client batches, writes request files to the host spool and starts or demands the container. The container runs the requested Firecrawl capability or browser-control steps inside the container and writes result files to the spool.
 Webmoat reads the results, validates hosts and content types, screens every returned byte and artifact, applies caps and calls the configured model only on screened visible text. It builds a short quotation-led record; gatehouse caches it for one read by `result`.
 
-The rebuilt task schema, artifact spool file format, prompt defense rules for binary and document outputs, and gatehouse surface changes require an approved architecture plan before implementation. Until then, the built task JSON fields remain the fetch-only fields defined in `docs/specsheet/02-webmoat.md` and `docs/specsheet/03-gatehouse.md`.
+The rebuilt task schema, artifact spool file format, prompt defense rules for binary and document outputs, and gatehouse surface changes require an architecture plan before implementation. Until then, the built task JSON fields remain the fetch-only fields defined in `docs/specsheet/02-webmoat.md` and `docs/specsheet/03-gatehouse.md`.
 
 ## Network behaviour
 
@@ -77,7 +77,7 @@ Container lifecycle has one program in charge at a time. In standalone mode webm
 
 In bridged mode the bridge is the only boot process. It starts the relay first and keeps webmoat, gatehouse and the container on demand; gatehouse `idleAfterMs` 900000 is the whole-group idle stop, webmoat has no expiry of its own, and the bridge owns container demand and release. The first web ask arrives on relay lane `bridge:web`; the bridge starts webmoat first, waits for lock phase `ready`, then gatehouse, then answers. Gatehouse has no bridge contact and never calls the bridge. The mode is install state, never a runtime switch.
 
-The built fetch-only container runs one batch of up to `batch.maxTasks` tasks serially. The rebuilt container with the full Firecrawl stack may need more memory and longer startup; its resource envelope, readiness bound and internal supervision are part of the explicitly approved architecture plan. The current Compose reference limits are 4 CPU/8G for `api` and 2 CPU/4G for Playwright plus queue services; Firecrawl publishes no verified minimum host size.
+The built fetch-only container runs one batch of up to `batch.maxTasks` tasks serially. The rebuilt container with the full Firecrawl stack may need more memory and longer startup; its resource envelope, readiness bound and internal supervision are part of the architecture plan. The current Compose reference limits are 4 CPU/8G for `api` and 2 CPU/4G for Playwright plus queue services; Firecrawl publishes no verified minimum host size.
 
 ## Failure modes and verification
 
@@ -89,4 +89,4 @@ The built fetch-only container runs one batch of up to `batch.maxTasks` tasks se
 
 ## Open architecture decisions
 
-The following need explicitly approved design before code or further spec changes: full local Firecrawl stack layout inside the one disposable container (single supervised container versus another container topology within the same container boundary); how direct Playwright control is exposed through Firecrawl's bundled Playwright; capability and artifact schemas across gatehouse, webmoat and spool; prompt defense rules for documents, images and artifacts; session storage and TTL; egress port and private-address policy for legitimate local targets; and container memory, CPU and startup limits for the larger stack. These are recorded for decision, not silently assumed.
+The following need design before code or further spec changes: full local Firecrawl stack layout inside the one disposable container (single supervised container versus another container topology within the same container boundary); how direct Playwright control is exposed through Firecrawl's bundled Playwright; capability and artifact schemas across gatehouse, webmoat and spool; prompt defense rules for documents, images and artifacts; session storage and TTL; egress port and private-address policy for legitimate local targets; and container memory, CPU and startup limits for the larger stack. These are recorded for decision, not silently assumed.

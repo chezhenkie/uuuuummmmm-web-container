@@ -26,13 +26,13 @@ The surface informs; the agent host enforces. An MCP server cannot disable, repl
 
 The stack guarantee is bounded by that policy. Every request that reaches `ask` is screened, recorded and returned through the chain in spec 01. The stack makes no claim about a page the agent fetches outside it, and no record, warning or log from this stack can describe that fetch. Container-only web access is a property of the deployment, never of the MCP surface.
 
-If the operator wants the route rule in the surface too, the `instructions` field or the `ask` description is the place; both are advisory and the code does not check obedience. A client that mixes routes sends the outside part of its traffic with no screen, record or egress line from this stack.
+The `instructions` field or the `ask` description is the place for the route rule; both are advisory and the code does not check obedience. A client that mixes routes sends the outside part of its traffic with no screen, record or egress line from this stack.
 
 ## Availability in each mode
 
 - Standalone: gatehouse runs under the service manager or the five-minute `ensure` command; the surface is reachable once lock phase is `ready` (spec 01, deployment modes).
 - Bridged: the bridge is the only boot process and parent. Gatehouse stays stopped until the first web ask arrives on relay lane `bridge:web`; the bridge starts webmoat, waits for lock phase `ready`, starts gatehouse, waits for `ready`, then answers (spec 01 and spec 02 section 6). The MCP surface cannot start the stack and has no lifecycle tool.
-- While the stack is down, a configured client sees a refused connection; that is the expected state between sessions, not a fault to retry in a loop. After start the surface is identical in both modes; only supervisor and container ownership differ.
+- While the stack is down, a configured client sees a refused connection; that is the expected state between sessions, not a fault to retry in a loop. After start the surface is identical in both modes; only supervisor and container owner differ.
 
 ## What the surface does not give
 
@@ -40,7 +40,7 @@ No model key, browser, container access, host list, spool path or record file. T
 
 ## Target capability surface
 
-The rebuilt product extends this same gatehouse MCP surface to the full local platform while keeping the same authentication, body-hash carrier, task record and screening boundaries. The explicitly approved architecture plan must settle exact tool names, schemas and artifact result shapes before implementation; they are required target capability, not built today.
+The rebuilt product extends this same gatehouse MCP surface to the full local platform while keeping the same authentication, body-hash carrier, task record and screening boundaries. The architecture plan must settle exact tool names, schemas and artifact result shapes before implementation; they are required target capability, not built today.
 
 | Capability group | Required agent-facing surface |
 |---|---|

@@ -80,7 +80,7 @@ Firecrawl runs as its API plus background workers, with the supporting services 
 
 **The services beside it.** PostgreSQL 17 with `pg_cron` and the NuQ schema is the job queue. Redis holds crawl progress, rate limits and BullMQ job state. RabbitMQ is the message broker for Firecrawl job notifications. SearXNG provides web search. Workers: `api` answers requests; five `nuq-worker` processes run crawl, batch and search jobs; `nuq-prefetch-worker` prepares queued URLs; `nuq-reconciler-worker` recovers jobs left by a crash; `queue-worker` runs the BullMQ worker process.
 
-Not in the container: cloud Firecrawl engines, cloud browser or agent services, cloud search, OCR services and hosted extraction. Also excluded by decision: extract, deep research, llms.txt, webhooks and monitors; upstream removed the first three from the newest Firecrawl tag (`v2.11.987`), job completion comes back through the spool and MCP `result`, and monitors need outside services.
+Not in the container: cloud Firecrawl engines, cloud browser or agent services, cloud search, OCR services and hosted extraction. Also excluded: extract, deep research, llms.txt, webhooks and monitors; upstream removed the first three from the newest Firecrawl tag (`v2.11.987`), job completion comes back through the spool and MCP `result`, and monitors need outside services.
 
 ### Playwright: the bundled browser driver
 
@@ -101,7 +101,7 @@ Playwright ships inside Firecrawl, as the browser driver for its `playwright` sc
 - Sessions and state: cookies, storage state export and import, multiple isolated contexts, persistent context; host-held session snapshots between batches.
 - Tracing and coverage: Playwright traces with screenshots and DOM snapshots, Chromium-only JS and CSS coverage, bounded internal CDP helpers.
 
-Excluded by decision: video recording and Firecrawl's audio and video formats, and WebKit.
+Excluded: video recording and Firecrawl's audio and video formats, and WebKit.
 
 **The entrypoint.** A small dispatcher inside the container reads each request file from the spool, calls Firecrawl's API or the Playwright control routes on loopback, writes result files and artifacts as `.part` then renames them, and keeps a heartbeat every two seconds. When the host writes the end marker it exits cleanly.
 

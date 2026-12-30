@@ -623,7 +623,7 @@
         <tr>
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>Firecrawl container</code></td>
           <td style="padding:8px 10px 8px 0">per batch</td>
-          <td style="padding:8px 0">Only Firecrawl's Playwright service fetches rendered HTML in Docker for one client and one batch.</td>
+          <td style="padding:8px 0">Only Firecrawl's Playwright service fetches rendered HTML in Docker for one client and one batch. Target: full local Firecrawl platform plus direct browser control through its bundled Playwright.</td>
         </tr>
       </tbody>
     </table>
@@ -646,7 +646,7 @@
         <tr style="border-bottom:1px solid var(--page-line)">
           <td style="padding:8px 10px 8px 0;white-space:nowrap"><code>bridge</code></td>
           <td style="padding:8px 10px 8px 0">external process; bridged mode only</td>
-          <td style="padding:8px 0">Starts and controls the web stack in bridged mode, including the Firecrawl container lifecycle; it never runs a web task. It decides whether the webmoat container may run before webmoat starts, using a fixed allow list of target projects kept in the bridge project. It manages two single-capacity toolchain slots and the host Firefox and ungoogled Chromium for other projects; <code>gatehouse</code> gets no Docker socket. The relay lane, the <code>bodyHash</code> fields it carries, and <code>frontAsleep</code> belong to the relay project and never enter this stack.</td>
+          <td style="padding:8px 0">Starts and controls the web stack in bridged mode, including the Firecrawl container lifecycle; it never runs a web task. It decides whether the webmoat container may run before webmoat starts, using a fixed allow list of target projects kept in the bridge project. It manages two single-capacity toolchain slots and the host Firefox and ungoogled Chromium for other projects; <code>gatehouse</code> gets no Docker socket. The relay lane (version 0.7.11), the <code>bodyHash</code> fields it carries, and <code>frontAsleep</code> belong to the relay project and never enter this stack.</td>
         </tr>
       </tbody>
     </table>

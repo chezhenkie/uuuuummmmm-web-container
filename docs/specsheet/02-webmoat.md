@@ -51,7 +51,7 @@ The stop sequence: stop accepting, finish or cancel the in-flight batch, request
 
 `POST /v1/tasks` accepts a JSON body with `v: 1`, `taskId` matching `^[A-Za-z0-9_-]{8,64}$`, `client` (configured id, unknown is 403 `unknown_client`), `query` (1 to `task.maxQueryChars`, no NUL), `urls` (1 to `maxUrls`, http or https, no userinfo, max 2048 chars, no fragment), `engine` (`chromium` or `firefox`, default chromium), `budget.bodyBytes` (`task.minBodyBytes` to `task.maxBodyBytes`), `budget.answerTokens` (128-1024 default 512), `deadlineMs` (min to max, default), `schema` (`record-v1` required, anything else `invalid`), and `createdAt` ISO UTC. Unknown fields fail. Admission failures are refused with code and details; webmoat never creates a record for a refused task.
 
-This schema is the built fetch-only scope. The target schema adds capability selection and Firecrawl or browser-control fields, artifact requests, session references and uploads after the explicitly approved architecture plan; field names and bounds must be specified, validated and tested before implementation.
+This schema is the built fetch-only scope. The target schema adds capability selection and Firecrawl or browser-control fields, artifact requests, session references and uploads after the architecture plan; field names and bounds must be specified, validated and tested before implementation.
 
 ## 6. Queue, batches and container lifecycle
 
@@ -64,7 +64,7 @@ Cancel on a queued task removes it and completes `cancelled`; a running task is 
 The host spool has `in/` read-only to the container and `out/` writable. Webmoat writes `in/batch.json` (at most 1 KiB), `in/<task-id>.json` (at most 32 KiB) and the empty `in/end` marker atomically or directly at batch end; the container writes `out/<task-id>.json.part` then renames it to `out/<task-id>.json`; webmoat reads, validates and deletes every file in both folders after each batch and before retry. Request and result caps are enforced as UTF-8 bytes; result files up to 16 MiB; a malformed or oversized result becomes `failed` with reason `spool` or `oversize`.
 One sweep cleans both folders at run start. The spool protocol currently carries one JSON file per task and budgets JSON text only.
 
-Target: the spool and host stores must carry bounded binary artifacts and session data (screenshots, PDFs, downloads, traces, HAR, video) with declared manifest paths, per-file and per-task caps, TTL, cleanup and host-side validation. No manifest or hash from inside the container is trusted; webmoat produces and verifies the manifest outside the container. Exact layout and caps require explicitly approved spec before code.
+Target: the spool and host stores must carry bounded binary artifacts and session data (screenshots, PDFs, downloads, traces, HAR, video) with declared manifest paths, per-file and per-task caps, TTL, cleanup and host-side validation. No manifest or hash from inside the container is trusted; webmoat produces and verifies the manifest outside the container. Exact layout and caps require a spec before code.
 
 ## 8. Egress listener; ad and malware blocker
 
@@ -92,4 +92,4 @@ Plain `status` prints fixed-order rows covering binary/version, root, config, lo
 
 In bridged mode webmoat runs as a supervised child with `--bridge-endpoint`; it informs the bridge on traffic and state, demands container start per batch, releases at batch end and asks permission for batches. Gatehouse `idleAfterMs` 900000 governs whole-group idle stop; webmoat has no expiry. The bridge reads no webmoat control token. The relay web route remains an agent MCP client, not an ingress.
 
-Target additions must be specified and explicitly approved before implementation: capability-aware task schema and validation; Firecrawl capability routing and browser-control task steps; artifact and session spool file formats, with caps and cleanup rules; prompt defense rules for markdown, documents, images and binary artifacts; egress policy for legitimate local targets or extra ports if required; model-call context changes for richer formats. Until approved, the built fetch-only JSON format above remains what the code does.
+Target additions must be specified before implementation: capability-aware task schema and validation; Firecrawl capability routing and browser-control task steps; artifact and session spool file formats, with caps and cleanup rules; prompt defense rules for markdown, documents, images and binary artifacts; egress policy for legitimate local targets or extra ports if required; model-call context changes for richer formats. The built fetch-only JSON format above remains what the code does.

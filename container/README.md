@@ -7,10 +7,10 @@ The target is the full local Firecrawl stack with direct browser control through
 
 The image pins Ubuntu 26.04 by digest, Node.js 22, pnpm, s6-overlay, Firecrawl `v2.11.162` source, ungoogled Chromium and Playwright 1.58.1 inside Firecrawl's bundled Playwright service; Firefox is Playwright's own build at the pinned revision through the ubuntu24.04 platform override because Playwright 1.58.1 registers no ubuntu26.04 Firefox host. Direct tarball downloads are SHA256-pinned in `build.lock`; Firefox tree is pinned as `FIREFOX_SHA256`; apt packages are version-pinned from a dated Ubuntu snapshot with a discarded-stage `ca-certificates` bootstrap. The entrypoint package versions are checked against `PARSE5_VERSION` and `PARSE5_ADAPTER_VERSION`. No Python runs in the runtime image.
 
-The current image digest pin is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c844db4f97d46e7f026b6` at 539184732 bytes. Each release archive carries the image saved with `docker save`; the release workflow builds it once and fails unless the image ID equals the pinned digest. `docker load -i` loads it under build tag `webmoat-container:0.1.0` with that image ID.
+The current image digest pin is `sha256:167c2a9659855b13a1ea6a75ee9c0946f051c5e1000c844db4f97d46e7f026b6` at 539184732 bytes from GitHub Actions two-build proof run 50247710385. Each release archive carries the image saved with `docker save`; the release workflow builds it once and fails unless the image ID equals the pinned digest. `docker load -i` loads it under build tag `webmoat-container:0.1.0` with that image ID.
 
 `./build.sh` selects the container binary from `DOCKER` (default `docker`), refuses to build with under 10 GiB free, checks every required pin in `build.lock`, and builds twice-checked reproducible output: pinned epoch goes in as `SOURCE_DATE_EPOCH` with `rewrite-timestamp=true` on the image exporter so the `HEALTHCHECK` stays in image config. Two builds from the same pins must produce one digest. Generated files embedding build time or randomness are removed or rewritten to the pinned epoch during build.
-Container proofs run through `.github/workflows/container.yml` workflow_dispatch only. Never build, pull, load or run Docker images locally unless a Docker task was explicitly requested.
+The current reference commit is a6b2a3e; container proofs run through `.github/workflows/container.yml` workflow_dispatch only. Never build, pull, load or run Docker images locally unless a Docker task was explicitly requested.
 
 ## Patch and current behavior
 
