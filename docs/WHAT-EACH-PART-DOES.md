@@ -76,7 +76,7 @@ Firecrawl runs as its API plus background workers, with the supporting services 
 
 **Batch scrape.** Scrape a list of URLs as one asynchronous job, with append, concurrency, status, errors and cancel.
 
-**Search.** Local web search through SearXNG inside the container (the DuckDuckGo page-scrape fallback stays as a backup), with language, country, category and domain filters, and optional scraping of the results. Image and news search use SearXNG's image and news categories, with direct Playwright browser control as the fallback when results are empty or a page needs interaction (direction to be recorded at G1.7).
+**Search.** Local web search through SearXNG inside the container (the DuckDuckGo page-scrape fallback stays as a backup), with language, country, category and domain filters, and optional scraping of the results. Image and news search use SearXNG's image and news categories, with direct Playwright browser control as the fallback when results are empty or a page needs interaction (owner decision 2026-12-30, recorded in the architecture plan).
 
 **The services beside it.** PostgreSQL 17 with `pg_cron` and the NuQ schema is the job queue. Redis holds crawl progress, rate limits and BullMQ job state. RabbitMQ is the message broker for Firecrawl job notifications. SearXNG provides web, image and news search. Workers: `api` answers requests; five `nuq-worker` processes run crawl, batch and search jobs; `nuq-prefetch-worker` prepares queued URLs; `nuq-reconciler-worker` recovers jobs left by a crash; `queue-worker` runs the BullMQ worker process.
 

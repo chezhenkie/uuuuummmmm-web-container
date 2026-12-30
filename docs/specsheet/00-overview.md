@@ -16,7 +16,7 @@ The target capability categories are defined in [01-system-plan.md](01-system-pl
 | Scrape | Firecrawl scrape engines (`playwright`, `fetch`, `pdf`, `document`), output formats markdown, html, rawHtml, links, images, attributes, local-LLM formats, full scrape options | Fixed Playwright `/scrape` HTML/text fetch only |
 | Parse | `/v2/parse` multipart for PDF, Office documents and HTML; the upload-reference route is excluded as a named local gate | Absent |
 | Discovery | Map, crawl, batch scrape, sitemap and robots handling, webhooks and queue workers | Absent |
-| Search and local-LLM formats | SearXNG web search with DuckDuckGo fallback and result scraping; image and news categories with Playwright fallback (direction for 1.7); local-LLM scrape formats through local OpenAI-compatible or Ollama endpoints | Absent |
+| Search and local-LLM formats | SearXNG web search with DuckDuckGo fallback and result scraping; image and news categories with Playwright fallback (owner decision 2026-12-30); local-LLM scrape formats through local OpenAI-compatible or Ollama endpoints | Absent |
 | Browser control | Direct screenshots, PDF, actions, evaluate, waits, network control, dialogs, downloads, frames, sessions and artifacts through Firecrawl's bundled Playwright | Absent |
 | Prompt injection defense and record | Deterministic prompt defense screen, egress allowlist with ad and malware blocker, body hashing, quotation-led record | Built for fetched text only |
 | Deployment | Standalone and bridged modes, gatehouse MCP `ask`/`result`, token store, locks, status, installers | Built |
