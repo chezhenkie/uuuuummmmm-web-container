@@ -76,9 +76,9 @@ Firecrawl runs as its API plus background workers, with the supporting services 
 
 **Batch scrape.** Scrape a list of URLs as one asynchronous job, with append, concurrency, status, errors and cancel.
 
-**Search.** Local web search through SearXNG inside the container (the DuckDuckGo page-scrape fallback stays as a backup), with language, country, category and domain filters, and optional scraping of the results.
+**Search.** Local web search through SearXNG inside the container (the DuckDuckGo page-scrape fallback stays as a backup), with language, country, category and domain filters, and optional scraping of the results. Image and news search use SearXNG's image and news categories, with direct Playwright browser control as the fallback when results are empty or a page needs interaction (direction to be recorded at G1.7).
 
-**The services beside it.** PostgreSQL 17 with `pg_cron` and the NuQ schema is the job queue. Redis holds crawl progress, rate limits and BullMQ job state. RabbitMQ is the message broker for Firecrawl job notifications. SearXNG provides web search. Workers: `api` answers requests; five `nuq-worker` processes run crawl, batch and search jobs; `nuq-prefetch-worker` prepares queued URLs; `nuq-reconciler-worker` recovers jobs left by a crash; `queue-worker` runs the BullMQ worker process.
+**The services beside it.** PostgreSQL 17 with `pg_cron` and the NuQ schema is the job queue. Redis holds crawl progress, rate limits and BullMQ job state. RabbitMQ is the message broker for Firecrawl job notifications. SearXNG provides web, image and news search. Workers: `api` answers requests; five `nuq-worker` processes run crawl, batch and search jobs; `nuq-prefetch-worker` prepares queued URLs; `nuq-reconciler-worker` recovers jobs left by a crash; `queue-worker` runs the BullMQ worker process.
 
 Not in the container: cloud Firecrawl engines, cloud browser or agent services, cloud search, OCR services and hosted extraction. Also excluded: extract, deep research, llms.txt, webhooks and monitors; upstream removed the first three from the newest Firecrawl tag (`v2.11.987`), job completion comes back through the spool and MCP `result`, and monitors need outside services.
 

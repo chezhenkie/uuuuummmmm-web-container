@@ -2,7 +2,7 @@
 
 ## Header
 
-- Purpose: the entry point to the specifications for a local-only web scraping and browser automation platform built around Firecrawl, with webmoat and gatehouse on the host and one disposable Docker container holding Firecrawl and its bundled Playwright.
+- Purpose: the entry point to the specifications for a local-only web scraping and browser automation platform built around Firecrawl, with webmoat and gatehouse on the host and one disposable Docker container holding Firecrawl, its bundled Playwright and SearXNG.
 - Status: the built stack is fetch-only: the container ships only Firecrawl's Playwright service and calls one fixed `POST /scrape` per URL. The target architecture and capability requirements below define the rebuild.
 - Stakeholders: the operator of the host, the agents that send requests, and the bridge project that supervises this stack in bridged mode.
 - Related: `README.md`, `ARCHITECTURE-FAILURE-REPORT.md`, `docs/firecrawl-info/` (verified upstream research and Playwright specifics), `docs/searxng-info/` (verified SearXNG upstream research), `AGENT-NOTES-WEBCONTAINER.md`, `CHANGELOG.md`, `LICENSE` (MIT).
@@ -16,7 +16,7 @@ The target capability categories are defined in [01-system-plan.md](01-system-pl
 | Scrape | Firecrawl scrape engines (`playwright`, `fetch`, `pdf`, `document`), output formats markdown, html, rawHtml, links, images, attributes, local-LLM formats, full scrape options | Fixed Playwright `/scrape` HTML/text fetch only |
 | Parse | `/v2/parse` multipart for PDF, Office documents and HTML; the upload-reference route is excluded as a named local gate | Absent |
 | Discovery | Map, crawl, batch scrape, sitemap and robots handling, webhooks and queue workers | Absent |
-| Search and extract | SearXNG web, image and news search with Playwright fallback, DuckDuckGo fallback and result scraping; LLM extraction through local OpenAI-compatible or Ollama endpoints | Absent |
+| Search and local-LLM formats | SearXNG web search with DuckDuckGo fallback and result scraping; image and news categories with Playwright fallback (direction for 1.7); local-LLM scrape formats through local OpenAI-compatible or Ollama endpoints | Absent |
 | Browser control | Direct screenshots, PDF, actions, evaluate, waits, network control, dialogs, downloads, frames, sessions and artifacts through Firecrawl's bundled Playwright | Absent |
 | Prompt injection defense and record | Deterministic prompt defense screen, egress allowlist with ad and malware blocker, body hashing, quotation-led record | Built for fetched text only |
 | Deployment | Standalone and bridged modes, gatehouse MCP `ask`/`result`, token store, locks, status, installers | Built |

@@ -1,6 +1,6 @@
 # SearXNG information
 
-This folder holds the verified research and technical specifics for SearXNG, checked 2026-12-30 for the rebuild. SearXNG is in the product and runs inside the single disposable, s6-overlay-supervised container alongside Firecrawl's local stack and its bundled Playwright. It is the local metasearch backend for Firecrawl web search and the primary path for image and news search; bundled Playwright direct browser control is the fallback and escalation path. The product stays local only: no search API key, no hosted search service and no Fire-engine dependency.
+This folder holds the verified research and technical specifics for SearXNG, checked 2026-12-30 for the rebuild. SearXNG is in the product and is planned to run inside the single disposable, s6-overlay-supervised container alongside Firecrawl's local stack and its bundled Playwright. It is the local metasearch backend for Firecrawl web search; its image and news categories as the primary path with bundled Playwright direct browser control as fallback and escalation are the direction to be recorded at G1.7. The product stays local only: no search API key, no hosted search service and no Fire-engine dependency.
 
 The upstream pin is SearXNG commit `66aa12c6f5fa1a76d4be1918c6c1cd296f18a749` (2026-12-29), docs build `2026.12.29+66aa12c6f`, Docker tag `2026.12.29-66aa12c6f`. SearXNG is rolling on master with date-based version strings; the GitHub tags and releases APIs returned empty at check time. Source links point at the pinned commit unless stated.
 
