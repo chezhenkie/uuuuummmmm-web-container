@@ -83,13 +83,15 @@ A missing key makes a task fail with reason `no_model_key`.
 
 | Read | For |
 |---|---|
-| [Specification overview](docs/specsheet/00-overview.md) | Index and reading order for specs 00-09 |
+| [Specification overview](docs/specsheet/00-overview.md) | Index and reading order for specs 00-10 |
 | [System plan](docs/specsheet/01-system-plan.md) | Zones, components, capability categories, task flow, network and lifetime |
 | [webmoat](docs/specsheet/02-webmoat.md), [gatehouse](docs/specsheet/03-gatehouse.md) | Host binary behaviour, config, routes and files |
 | [Firecrawl container](docs/specsheet/04-firecrawl-container.md), [browser runtime](docs/specsheet/05-browser-runtime.md) | Image inputs, target stack and Playwright control surface |
 | [Prompt injection defense](docs/specsheet/06-prompt-injection-defense.md) | Stages, rules, caps and baselines |
 | [MCP surface](docs/specsheet/07-mcp-surface.md), [traffic hashing](docs/specsheet/08-traffic-hashing.md), [files and writes](docs/specsheet/09-files-and-writes.md) | Agent-facing surface, `bodyHash` carriers and write inventory |
+| [SearXNG](docs/specsheet/10-searxng.md) | Local metasearch in the container: role, config profile, build, screening and verification |
 | [Firecrawl and Playwright research](docs/firecrawl-info/README.md) | Verified upstream stack, local features and bundled Playwright |
+| [SearXNG research](docs/searxng-info/README.md) | Verified upstream SearXNG stack, API, settings and container build |
 | [Failure report](ARCHITECTURE-FAILURE-REPORT.md) | What the fetch-only build missed and the direction behind the rebuild |
 | [Decision record](AGENT-NOTES-WEBCONTAINER.md) | Cross-cutting service, prompt defense, network and deployment decisions |
 | [Prompt injection defense methods](prompt-injection-defense/README.md) | Methods, fixtures, results and tools |
@@ -103,8 +105,9 @@ A missing key makes a task fail with reason `no_model_key`.
 |---|---|
 | `src/crates/`, `src/bins/` | Rust workspace: shared crates and the `webmoat` and `gatehouse` binaries |
 | `container/` | Container image inputs: entrypoint, s6 services, Playwright patch, build script and `build.lock` |
-| `docs/specsheet/` | Specifications 00-09 |
+| `docs/specsheet/` | Specifications 00-10 |
 | `docs/firecrawl-info/` | Verified Firecrawl and Playwright research |
+| `docs/searxng-info/` | Verified SearXNG research |
 | `e2e-smoke-tests/` | Smoke runners and fixtures |
 | `prompt-injection-defense/` | Prompt injection defense tools, fixtures and baselines |
 | `tools/` | `check-docs.py` and `release.py` |
