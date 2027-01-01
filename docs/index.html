@@ -294,7 +294,16 @@
   <p>The container builds only Firecrawl's Playwright service, exposing no screenshots, page actions, sessions, PDF or Office parsing, search, map or crawl. The full local Firecrawl platform plus direct browser control through Firecrawl's bundled Playwright is specified in <a href="specsheet/00-overview.md">spec 00</a> and documented in <a href="firecrawl-info/README.md">docs/firecrawl-info</a>. Chromium runs with Playwright-injected <code>--no-sandbox</code>; Firefox keeps its sandbox.</p>
   <p>An agent calls the MCP gatehouse with a question and up to five URLs. Gatehouse authenticates the client, mints a task and forwards it directly to webmoat over loopback. Webmoat fills a spool with the task. The batch's Firecrawl container is created, and webmoat binds that batch to the client's host list at its egress listener. The container runs Firecrawl with Playwright, ungoogled Chromium and Firefox behind that listener. It has no resolver and no model key.</p>
   <p>Firecrawl returns the rendered pages to webmoat. Webmoat strips scripts, separates hidden text, runs deterministic prompt injection defense (the screen) on the visible text, calls the model with the remaining text and builds the record. The record carries the answer, verified quotations, source URLs, warnings and provenance. Gatehouse holds the client token store and task metadata; webmoat holds the model key and the container's only configured route out; the Firecrawl container holds no token, no task metadata and no model key.</p>
-  <p>Two deployment modes run the same binaries. In standalone mode, webmoat starts and owns the Firecrawl container. In bridged mode, an external bridge is parent of the stack and starts the services under its policy. The container is disposable in both modes and never carries a task across a batch.</p>
+  <section>
+    <div class="head">
+      <h2>standalone and bridged (managed) mode deployment</h2>
+    </div>
+    <p>Two deployment modes run the same binaries. The container is disposable in both modes and never carries a task across a batch.</p>
+    <ul>
+      <li>Standalone mode: webmoat starts and owns the Firecrawl container; the installer registers OS startup entries.</li>
+      <li>Bridged (managed) mode: an external bridge is parent of the stack and starts the services under its policy; roots are installed with --no-autostart, carry the managed marker (<code>{"version":1,"mode":"managed"}</code>), and register no OS startup entries.</li>
+    </ul>
+  </section>
 
   <section>
     <div class="head">
@@ -313,7 +322,7 @@
     <div class="head">
       <h2>processes: long-running services and commands that run once and exit</h2>
     </div>
-    <p class="note">Webmoat and gatehouse are long-running service processes. The stdio shim and the Firecrawl container live only as long as their client or batch. The bridge is an external process and runs only in bridged mode. Other bridge work stays outside this drawing: the bridge decides whether the webmoat container may run (a fixed allow list kept in the bridge project; this repository has no client for that decision), manages two toolchain slots and host browsers for other projects, and connects to the agent over the relay lane, which never enters webmoat, the spool or the container.</p>
+    <p class="note">Webmoat and gatehouse are long-running service processes: in standalone mode the OS startup entry and the five-minute ensure keep them running; in bridged mode the bridge starts them on demand and stops gatehouse after whole-group idle (idleAfterMs 900000, 15 minutes), while webmoat has no expiry of its own. The stdio shim and the Firecrawl container live only as long as their client or batch. The bridge is an external process and runs only in bridged mode. Other bridge work stays outside this drawing: the bridge decides whether the webmoat container may run (a fixed allow list kept in the bridge project; this repository has no client for that decision), manages two toolchain slots and host browsers for other projects, and connects to the agent over the relay lane, which never enters webmoat, the spool or the container.</p>
     <svg viewBox="0 0 1200 1050" role="img" aria-label="Map of the web stack: gatehouse and webmoat service processes, the per-batch Firecrawl container, the external bridge, the commands that run once and exit, and the root folders">
       <defs>
         <marker id="procHead" viewBox="0 0 10 10" refX="9" refY="5"
